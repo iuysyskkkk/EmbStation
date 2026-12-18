@@ -521,7 +521,7 @@ QString formatTerminalStyledText(const QByteArray &bytes, bool darkTheme)
 
     int i = 0;
     const int n = cells.size();
-    bool prevWasSpace = false;
+    bool prevWasSpace = true; // Preserve leading spaces cleanly in HTML/StyledText
 
     while (i < n) {
         const TermStyle runStyle = cells.at(i).style;
@@ -543,7 +543,7 @@ QString formatTerminalStyledText(const QByteArray &bytes, bool darkTheme)
         for (int k = i; k < j; ++k) {
             const QChar ch = cells.at(k).ch;
             appendHtmlEscaped(out, ch, prevWasSpace);
-            prevWasSpace = (ch == QLatin1Char(' '));
+            prevWasSpace = (ch == QLatin1Char(' ') || ch == QLatin1Char('\n'));
         }
 
         if (runStyle.underline)
@@ -552,6 +552,139 @@ QString formatTerminalStyledText(const QByteArray &bytes, bool darkTheme)
             out.append(QStringLiteral("</b>"));
         if (!colorHex.isEmpty())
             out.append(QStringLiteral("</font>"));
+
+        i = j;
+    }
+
+    return out;
+}
+
+QString formatPlainHighlightedHtml(const QString &plainText,
+                                   const QRegularExpression &regex,
+                                   const QString &matchBgHex,
+                                   const QString &matchFgHex)
+{
+    if (plainText.isEmpty())
+        return QString();
+
+    const int n = plainText.size();
+    QVector<bool> isMatch(n, false);
+    if (regex.isValid() && !regex.pattern().isEmpty()) {
+        auto it = regex.globalMatch(plainText);
+        while (it.hasNext()) {
+            const QRegularExpressionMatch m = it.next();
+            const int start = m.capturedStart();
+            const int len = m.capturedLength();
+            if (start >= 0 && len > 0) {
+                const int end = qMin(n, start + len);
+                for (int p = start; p < end; ++p)
+                    isMatch[p] = true;
+            }
+        }
+    }
+
+    QString out;
+    out.reserve(n + 64);
+    bool prevWasSpace = true;
+    int i = 0;
+    while (i < n) {
+        const bool hit = isMatch.at(i);
+        int j = i + 1;
+        while (j < n && isMatch.at(j) == hit)
+            ++j;
+
+        if (hit) {
+            out.append(QStringLiteral("<span style=\"background-color:%1;color:%2;font-weight:bold;\">")
+                           .arg(matchBgHex, matchFgHex));
+        }
+        for (int k = i; k < j; ++k) {
+            const QChar ch = plainText.at(k);
+            appendHtmlEscaped(out, ch, prevWasSpace);
+            prevWasSpace = (ch == QLatin1Char(' ') || ch == QLatin1Char('\n'));
+        }
+        if (hit)
+            out.append(QStringLiteral("</span>"));
+
+        i = j;
+    }
+    return out;
+}
+
+QString formatTerminalHighlightedHtml(const QByteArray &bytes,
+                                      bool darkTheme,
+                                      const QRegularExpression &regex,
+                                      const QString &matchBgHex,
+                                      const QString &matchFgHex)
+{
+    if (bytes.isEmpty())
+        return QString();
+
+    const QVector<TermCell> cells = renderTerminalCells(bytes);
+    if (cells.isEmpty())
+        return QString();
+
+    const int n = cells.size();
+    QString plain;
+    plain.reserve(n);
+    for (const TermCell &cell : cells)
+        plain.append(cell.ch);
+
+    QVector<bool> isMatch(n, false);
+    if (regex.isValid() && !regex.pattern().isEmpty()) {
+        auto it = regex.globalMatch(plain);
+        while (it.hasNext()) {
+            const QRegularExpressionMatch m = it.next();
+            const int start = m.capturedStart();
+            const int len = m.capturedLength();
+            if (start >= 0 && len > 0) {
+                const int end = qMin(n, start + len);
+                for (int p = start; p < end; ++p)
+                    isMatch[p] = true;
+            }
+        }
+    }
+
+    QString out;
+    out.reserve(n + 96);
+    bool prevWasSpace = true;
+    int i = 0;
+    while (i < n) {
+        const bool hit = isMatch.at(i);
+        const TermStyle runStyle = cells.at(i).style;
+        int j = i + 1;
+        while (j < n && isMatch.at(j) == hit && (hit || cells.at(j).style == runStyle))
+            ++j;
+
+        if (hit) {
+            out.append(QStringLiteral("<span style=\"background-color:%1;color:%2;font-weight:bold;\">")
+                           .arg(matchBgHex, matchFgHex));
+            for (int k = i; k < j; ++k) {
+                const QChar ch = cells.at(k).ch;
+                appendHtmlEscaped(out, ch, prevWasSpace);
+                prevWasSpace = (ch == QLatin1Char(' ') || ch == QLatin1Char('\n'));
+            }
+            out.append(QStringLiteral("</span>"));
+        } else {
+            const QString colorHex = resolveStyleColorHex(runStyle, darkTheme);
+            const bool needSpan = !colorHex.isEmpty() || runStyle.bold || runStyle.underline;
+            if (needSpan) {
+                out.append(QStringLiteral("<span style=\""));
+                if (!colorHex.isEmpty())
+                    out.append(QStringLiteral("color:%1;").arg(colorHex));
+                if (runStyle.bold)
+                    out.append(QStringLiteral("font-weight:bold;"));
+                if (runStyle.underline)
+                    out.append(QStringLiteral("text-decoration:underline;"));
+                out.append(QStringLiteral("\">"));
+            }
+            for (int k = i; k < j; ++k) {
+                const QChar ch = cells.at(k).ch;
+                appendHtmlEscaped(out, ch, prevWasSpace);
+                prevWasSpace = (ch == QLatin1Char(' ') || ch == QLatin1Char('\n'));
+            }
+            if (needSpan)
+                out.append(QStringLiteral("</span>"));
+        }
 
         i = j;
     }

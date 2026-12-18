@@ -48,8 +48,41 @@ QVariant SerialLogModel::data(const QModelIndex &index, int role) const
         return currentHitRow() == row;
     case FormattedLineRole:
         return formatFullLine(entry, m_viewMode, m_showTimestamp);
-    case StyledTextRole:
+    case StyledTextRole: {
+        if (m_hasActiveSearch && !m_searchHitRows.isEmpty()
+            && std::binary_search(m_searchHitRows.cbegin(), m_searchHitRows.cend(), row)) {
+            const bool isCurrent = (currentHitRow() == row);
+            const QString matchBg = isCurrent
+                ? (m_darkTheme ? QStringLiteral("#FF9F0A") : QStringLiteral("#FFB300"))
+                : (m_darkTheme ? QStringLiteral("#7A5C00") : QStringLiteral("#FFE57F"));
+            const QString matchFg = isCurrent
+                ? QStringLiteral("#000000")
+                : (m_darkTheme ? QStringLiteral("#FFFFFF") : QStringLiteral("#000000"));
+            if (!entry.hasRawBytes) {
+                return ProtocolUtils::formatPlainHighlightedHtml(entry.message, m_searchRegex, matchBg, matchFg);
+            }
+            if (m_viewMode == QStringLiteral("HEX")) {
+                return ProtocolUtils::formatPlainHighlightedHtml(
+                    ProtocolUtils::formatHex(entry.rawBytes), m_searchRegex, matchBg, matchFg);
+            }
+            if (m_viewMode == QStringLiteral("BOTH")) {
+                const QString hexHtml = ProtocolUtils::formatPlainHighlightedHtml(
+                    ProtocolUtils::formatHex(entry.rawBytes), m_searchRegex, matchBg, matchFg);
+                const QString asciiHtml = ProtocolUtils::formatTerminalHighlightedHtml(
+                    entry.rawBytes, m_darkTheme, m_searchRegex, matchBg, matchFg);
+                const QString muted = m_darkTheme ? QStringLiteral("#8E8E93") : QStringLiteral("#6E6E73");
+                return QStringLiteral("<span style=\"color:%1;\">%2 \u00A0|\u00A0 </span>%3")
+                    .arg(muted, hexHtml, asciiHtml);
+            }
+            const QString termHtml = ProtocolUtils::formatTerminalHighlightedHtml(
+                entry.rawBytes, m_darkTheme, m_searchRegex, matchBg, matchFg);
+            if (!termHtml.isEmpty())
+                return termHtml;
+            return ProtocolUtils::formatPlainHighlightedHtml(
+                ProtocolUtils::formatHex(entry.rawBytes), m_searchRegex, matchBg, matchFg);
+        }
         return formatStyledPayload(entry, m_viewMode, m_darkTheme);
+    }
     default:
         return QVariant();
     }
@@ -349,9 +382,9 @@ void SerialLogModel::nextSearchHit()
     const int nextRow = currentHitRow();
 
     if (prevRow >= 0 && prevRow < m_visibleIndices.size())
-        emit dataChanged(index(prevRow), index(prevRow), { IsCurrentHitRole });
+        emit dataChanged(index(prevRow), index(prevRow), { IsCurrentHitRole, StyledTextRole });
     if (nextRow >= 0 && nextRow < m_visibleIndices.size())
-        emit dataChanged(index(nextRow), index(nextRow), { IsCurrentHitRole });
+        emit dataChanged(index(nextRow), index(nextRow), { IsCurrentHitRole, StyledTextRole });
     emit searchHitsChanged();
 }
 
@@ -367,9 +400,9 @@ void SerialLogModel::prevSearchHit()
     const int nextRow = currentHitRow();
 
     if (prevRow >= 0 && prevRow < m_visibleIndices.size())
-        emit dataChanged(index(prevRow), index(prevRow), { IsCurrentHitRole });
+        emit dataChanged(index(prevRow), index(prevRow), { IsCurrentHitRole, StyledTextRole });
     if (nextRow >= 0 && nextRow < m_visibleIndices.size())
-        emit dataChanged(index(nextRow), index(nextRow), { IsCurrentHitRole });
+        emit dataChanged(index(nextRow), index(nextRow), { IsCurrentHitRole, StyledTextRole });
     emit searchHitsChanged();
 }
 
@@ -525,7 +558,7 @@ void SerialLogModel::rebuildSearchHits(bool resetCurrent)
 
     if (!m_visibleIndices.isEmpty()) {
         emit dataChanged(index(0), index(m_visibleIndices.size() - 1),
-                         { IsSearchHitRole, IsCurrentHitRole });
+                         { IsSearchHitRole, IsCurrentHitRole, StyledTextRole });
     }
     emit searchHitsChanged();
 }

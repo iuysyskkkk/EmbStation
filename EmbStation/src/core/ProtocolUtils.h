@@ -2,6 +2,7 @@
 #define PROTOCOLUTILS_H
 
 #include <QByteArray>
+#include <QRegularExpression>
 #include <QString>
 
 namespace ProtocolUtils {
@@ -12,6 +13,15 @@ QString formatAscii(const QByteArray &bytes);
 bool hasAnsiEscape(const QByteArray &bytes);
 QString formatTerminalPlainText(const QByteArray &bytes);
 QString formatTerminalStyledText(const QByteArray &bytes, bool darkTheme = true);
+QString formatTerminalHighlightedHtml(const QByteArray &bytes,
+                                      bool darkTheme,
+                                      const QRegularExpression &regex,
+                                      const QString &matchBgHex,
+                                      const QString &matchFgHex);
+QString formatPlainHighlightedHtml(const QString &plainText,
+                                   const QRegularExpression &regex,
+                                   const QString &matchBgHex,
+                                   const QString &matchFgHex);
 QByteArray applyNewline(QByteArray payload, const QString &newlineMode);
 
 quint16 crc16Modbus(const QByteArray &data);

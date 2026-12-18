@@ -1430,19 +1430,30 @@ void TestWorkbench::testAnsiTerminalRenderingAndSearch()
     // Lossless raw bytes remain intact in HEX role
     QVERIFY(model.data(model.index(0), SerialLogModel::HexTextRole).toString().startsWith(QStringLiteral("1B 5B 31 3B 33 32 6D")));
 
-    // Search matches cleaned text in ASCII mode
-    model.setSearchKeyword(QStringLiteral("<wrn> ICM45606"));
+    // Search matches cleaned text in ASCII mode AND highlights matched characters in RichText
+    model.setSearchKeyword(QStringLiteral("err"));
     QCOMPARE(model.searchHitCount(), 1);
     QCOMPARE(model.currentHitRow(), 0);
+    const QString hitHtml = model.data(model.index(0), SerialLogModel::StyledTextRole).toString();
+    QVERIFY(hitHtml.contains(QStringLiteral("background-color:#FF9F0A")));
+    QVERIFY(hitHtml.contains(QStringLiteral(">err</span>")));
+    QVERIFY(hitHtml.contains(QStringLiteral("color:#FFD60A")));
+
+    // Clear search -> returns to lightweight StyledText without background-color span
+    model.setSearchKeyword(QString());
+    QVERIFY(!model.data(model.index(0), SerialLogModel::StyledTextRole).toString().contains(QStringLiteral("background-color")));
 
     // Theme toggle refreshes styled palette
     model.setDarkTheme(false);
     QVERIFY(model.data(model.index(0), SerialLogModel::StyledTextRole).toString().contains(QStringLiteral("#A85D00")));
 
-    // HEX mode disables styled rendering and shows exact raw hex bytes
+    // HEX mode disables ANSI styled rendering when not searching, but highlights HEX search hits
     model.setViewMode(QStringLiteral("HEX"));
     QCOMPARE(model.data(model.index(0), SerialLogModel::StyledTextRole).toString(), QString());
     QVERIFY(model.data(model.index(0), SerialLogModel::DisplayTextRole).toString().startsWith(QStringLiteral("1B 5B 31 3B 33 32 6D")));
+    model.setSearchKeyword(QStringLiteral("1B 5B"));
+    QCOMPARE(model.searchHitCount(), 1);
+    QVERIFY(model.data(model.index(0), SerialLogModel::StyledTextRole).toString().contains(QStringLiteral(">1B 5B</span>")));
 }
 
 QTEST_MAIN(TestWorkbench)

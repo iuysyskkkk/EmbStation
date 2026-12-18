@@ -13,6 +13,8 @@ Page {
 
     property bool periodicSending: false
     property bool autoScrollLog: true
+    property bool programmaticScroll: false
+    property real lastLogContentY: 0
     property bool quickToolsVisible: false
     property int editQuickIndex: -1
     property string quickGroupFilter: "All"
@@ -442,15 +444,28 @@ Page {
         }
     }
 
+    function scrollToBottom() {
+        if (!logListView || logListView.count <= 0) return
+        programmaticScroll = true
+        logListView.positionViewAtEnd()
+        lastLogContentY = logListView.contentY
+        programmaticScroll = false
+    }
+
     Connections {
         target: logModel
         function onCountChanged() {
             if (autoScrollLog && logModel && !logModel.paused && logModel.count > 0)
-                Qt.callLater(function() { logListView.positionViewAtEnd() })
+                Qt.callLater(scrollToBottom)
         }
         function onSearchHitsChanged() {
-            if (logModel && logModel.currentHitRow >= 0)
+            if (logModel && logModel.currentHitRow >= 0) {
+                autoScrollLog = false
+                programmaticScroll = true
                 logListView.positionViewAtIndex(logModel.currentHitRow, ListView.Center)
+                lastLogContentY = logListView.contentY
+                programmaticScroll = false
+            }
         }
     }
 
@@ -641,7 +656,7 @@ Page {
                 anchors.margins: 14
                 spacing: 10
 
-                // Console Top Bar: Display Mode, Search & Filters (clean, uncluttered)
+                // Console Top Bar: Display Mode, On-Demand Search & Compact Tag Filters
                 Flow {
                     Layout.fillWidth: true
                     spacing: 8
@@ -659,57 +674,183 @@ Page {
                                 }
                             }
                         }
-                        AppleTextField {
-                            width: 170
-                            placeholderText: "Search console..."
-                            onTextChanged: if (logModel) logModel.searchKeyword = text
-                            Keys.onReturnPressed: if (logModel) logModel.nextSearchHit()
-                        }
-                        AppleButton {
-                            variant: "ghost"; pill: false; implicitWidth: 26; text: "▲"
-                            enabled: logModel && logModel.searchHitCount > 0
-                            onClicked: logModel.prevSearchHit()
-                        }
-                        AppleButton {
-                            variant: "ghost"; pill: false; implicitWidth: 26; text: "▼"
-                            enabled: logModel && logModel.searchHitCount > 0
-                            onClicked: logModel.nextSearchHit()
-                        }
-                        Label {
+
+                        Rectangle {
+                            width: 184
                             height: AppleTheme.controlHeight
-                            verticalAlignment: Text.AlignVCenter
-                            text: (logModel && logModel.searchHitCount > 0)
-                                  ? ((logModel.searchCurrentIndex + 1) + "/" + logModel.searchHitCount)
-                                  : "0/0"
-                            font.family: AppleTheme.fontMono
-                            font.pixelSize: 11
-                            color: AppleTheme.textTertiary
+                            radius: AppleTheme.radiusSm
+                            color: searchField.activeFocus ? AppleTheme.inputFocusBg : AppleTheme.inputBg
+                            border.width: searchField.activeFocus ? 2 : 1
+                            border.color: searchField.activeFocus ? AppleTheme.accent : AppleTheme.hairline
+
+                            RowLayout {
+                                anchors.fill: parent
+                                anchors.leftMargin: 8
+                                anchors.rightMargin: 6
+                                spacing: 4
+
+                                TextField {
+                                    id: searchField
+                                    Layout.fillWidth: true
+                                    Layout.fillHeight: true
+                                    leftPadding: 0
+                                    rightPadding: 0
+                                    topPadding: 0
+                                    bottomPadding: 0
+                                    verticalAlignment: TextInput.AlignVCenter
+                                    placeholderText: "Search console..."
+                                    placeholderTextColor: AppleTheme.textTertiary
+                                    color: AppleTheme.textPrimary
+                                    font.family: AppleTheme.fontSans
+                                    font.pixelSize: 12
+                                    selectByMouse: true
+                                    background: null
+                                    onTextChanged: if (logModel) logModel.searchKeyword = text
+                                    Keys.onPressed: function(event) {
+                                        if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+                                            if (logModel) {
+                                                if (event.modifiers & Qt.ShiftModifier)
+                                                    logModel.prevSearchHit()
+                                                else
+                                                    logModel.nextSearchHit()
+                                            }
+                                            event.accepted = true
+                                        } else if (event.key === Qt.Key_Escape && text !== "") {
+                                            text = ""
+                                            event.accepted = true
+                                        }
+                                    }
+                                }
+
+                                Item {
+                                    visible: searchField.text !== ""
+                                    Layout.preferredWidth: 16
+                                    Layout.preferredHeight: 16
+                                    Layout.alignment: Qt.AlignVCenter
+                                    Label {
+                                        anchors.centerIn: parent
+                                        text: "×"
+                                        font.pixelSize: 13
+                                        color: clearSearchMouse.containsMouse ? AppleTheme.textPrimary : AppleTheme.textTertiary
+                                    }
+                                    MouseArea {
+                                        id: clearSearchMouse
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: searchField.text = ""
+                                    }
+                                }
+                            }
                         }
-                        AppleCheckBox {
-                            text: "Aa"
-                            checked: logModel ? logModel.searchCaseSensitive : false
-                            onToggled: if (logModel) logModel.searchCaseSensitive = checked
-                        }
-                        AppleCheckBox {
-                            text: "Word"
-                            checked: logModel ? logModel.searchWholeWord : false
-                            onToggled: if (logModel) logModel.searchWholeWord = checked
+
+                        // On-demand search navigation & options (visible only while searching)
+                        Row {
+                            visible: searchField.text.length > 0
+                            spacing: 4
+                            height: AppleTheme.controlHeight
+
+                            Label {
+                                height: AppleTheme.controlHeight
+                                verticalAlignment: Text.AlignVCenter
+                                text: (logModel && logModel.searchHitCount > 0)
+                                      ? ((logModel.searchCurrentIndex + 1) + "/" + logModel.searchHitCount)
+                                      : "0/0"
+                                font.family: AppleTheme.fontMono
+                                font.pixelSize: 11
+                                color: (logModel && logModel.searchHitCount > 0) ? AppleTheme.textSecondary : AppleTheme.danger
+                            }
+                            AppleButton {
+                                variant: "ghost"; pill: false; implicitWidth: 24; text: "▲"
+                                enabled: logModel && logModel.searchHitCount > 0
+                                onClicked: logModel.prevSearchHit()
+                            }
+                            AppleButton {
+                                variant: "ghost"; pill: false; implicitWidth: 24; text: "▼"
+                                enabled: logModel && logModel.searchHitCount > 0
+                                onClicked: logModel.nextSearchHit()
+                            }
+                            AppleButton {
+                                variant: "secondary"; pill: false; implicitWidth: 30; text: "Aa"
+                                active: logModel && logModel.searchCaseSensitive
+                                ToolTip.visible: hovered
+                                ToolTip.text: "Match Case"
+                                onClicked: if (logModel) logModel.searchCaseSensitive = !logModel.searchCaseSensitive
+                            }
+                            AppleButton {
+                                variant: "secondary"; pill: false; implicitWidth: 44; text: "Word"
+                                active: logModel && logModel.searchWholeWord
+                                ToolTip.visible: hovered
+                                ToolTip.text: "Match Whole Word"
+                                onClicked: if (logModel) logModel.searchWholeWord = !logModel.searchWholeWord
+                            }
                         }
                     }
 
-                    // Group 2: Tag & View Filters
+                    // Group 2: Compact Tag Filter Pills & Timestamp Toggle
                     Row {
-                        spacing: 6
-                        AppleCheckBox { text: "RX"; checked: logModel ? logModel.filterRx : true; onToggled: if (logModel) logModel.filterRx = checked }
-                        AppleCheckBox { text: "TX"; checked: logModel ? logModel.filterTx : true; onToggled: if (logModel) logModel.filterTx = checked }
-                        AppleCheckBox { text: "ERR"; checked: logModel ? logModel.filterErr : true; onToggled: if (logModel) logModel.filterErr = checked }
-                        AppleCheckBox { text: "INFO"; checked: logModel ? logModel.filterInfo : true; onToggled: if (logModel) logModel.filterInfo = checked }
+                        spacing: 5
+                        height: AppleTheme.controlHeight
+
+                        Repeater {
+                            model: [
+                                { key: "RX",   label: "RX",   tint: AppleTheme.successTint, fg: AppleTheme.success },
+                                { key: "TX",   label: "TX",   tint: AppleTheme.accentTint,  fg: AppleTheme.accent },
+                                { key: "ERR",  label: "ERR",  tint: AppleTheme.dangerTint,  fg: AppleTheme.danger },
+                                { key: "INFO", label: "INFO", tint: AppleTheme.purpleTint,  fg: AppleTheme.purple }
+                            ]
+                            delegate: Rectangle {
+                                readonly property bool isOn: {
+                                    if (!logModel) return true
+                                    if (modelData.key === "RX") return logModel.filterRx
+                                    if (modelData.key === "TX") return logModel.filterTx
+                                    if (modelData.key === "ERR") return logModel.filterErr
+                                    return logModel.filterInfo
+                                }
+                                anchors.verticalCenter: parent.verticalCenter
+                                implicitWidth: tagLbl.implicitWidth + 14
+                                height: 24
+                                radius: 12
+                                color: isOn ? modelData.tint : "transparent"
+                                border.width: 1
+                                border.color: isOn ? modelData.fg : AppleTheme.hairline
+                                opacity: isOn ? 1.0 : 0.55
+
+                                Label {
+                                    id: tagLbl
+                                    anchors.centerIn: parent
+                                    text: modelData.label
+                                    font.family: AppleTheme.fontMono
+                                    font.pixelSize: 10
+                                    font.bold: true
+                                    color: isOn ? modelData.fg : AppleTheme.textTertiary
+                                }
+                                MouseArea {
+                                    id: tagFilterMouse
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: {
+                                        if (!logModel) return
+                                        if (modelData.key === "RX") logModel.filterRx = !logModel.filterRx
+                                        else if (modelData.key === "TX") logModel.filterTx = !logModel.filterTx
+                                        else if (modelData.key === "ERR") logModel.filterErr = !logModel.filterErr
+                                        else logModel.filterInfo = !logModel.filterInfo
+                                    }
+                                }
+                                ToolTip.visible: tagFilterMouse.containsMouse
+                                ToolTip.text: (isOn ? "Hide " : "Show ") + modelData.label + " rows"
+                            }
+                        }
+
                         Rectangle {
                             width: 1; height: 16
                             anchors.verticalCenter: parent.verticalCenter
                             color: AppleTheme.hairline
                         }
+
                         AppleCheckBox {
+                            anchors.verticalCenter: parent.verticalCenter
                             text: "Time"
                             checked: logModel ? logModel.showTimestamp : true
                             onToggled: {
@@ -719,11 +860,10 @@ Page {
                                 }
                             }
                         }
-                        AppleCheckBox { text: "Scroll"; checked: autoScrollLog; onToggled: autoScrollLog = checked }
                     }
                 }
 
-                // Virtualized Console View
+                // Virtualized Console View (with Smart Auto-Follow)
                 Rectangle {
                     Layout.fillWidth: true
                     Layout.fillHeight: true
@@ -732,13 +872,31 @@ Page {
 
                     ListView {
                         id: logListView
+                        readonly property bool atBottom: contentHeight <= height + 4
+                                                         || (contentY + height >= contentHeight - 16)
                         anchors.fill: parent
                         anchors.margins: 4
                         clip: true
                         model: logModel
                         spacing: 0
                         boundsBehavior: Flickable.StopAtBounds
-                        ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+                        ScrollBar.vertical: ScrollBar {
+                            id: logScrollBar
+                            policy: ScrollBar.AsNeeded
+                        }
+                        onContentYChanged: {
+                            if (programmaticScroll) {
+                                lastLogContentY = contentY
+                                return
+                            }
+                            if (contentHeight > height + 4) {
+                                if (contentY < lastLogContentY - 1 && !atBottom)
+                                    autoScrollLog = false
+                                else if (atBottom)
+                                    autoScrollLog = true
+                            }
+                            lastLogContentY = contentY
+                        }
 
                         delegate: Rectangle {
                             width: logListView.width - 6
@@ -812,9 +970,10 @@ Page {
 
                                 Text {
                                     Layout.fillWidth: true
-                                    readonly property bool useStyled: logModel && logModel.viewMode !== "HEX" && model.styledText !== ""
-                                    text: useStyled ? model.styledText : model.displayText
-                                    textFormat: useStyled ? Text.StyledText : Text.PlainText
+                                    readonly property bool useRich: model.isSearchHit && model.styledText !== ""
+                                    readonly property bool useStyled: !useRich && logModel && logModel.viewMode !== "HEX" && model.styledText !== ""
+                                    text: (useRich || useStyled) ? model.styledText : model.displayText
+                                    textFormat: useRich ? Text.RichText : (useStyled ? Text.StyledText : Text.PlainText)
                                     font.family: AppleTheme.fontMono
                                     font.pixelSize: AppleTheme.logFontSize
                                     lineHeight: 1.15
@@ -828,29 +987,50 @@ Page {
                             anchors.centerIn: parent
                             visible: logListView.count === 0
                             text: connected
-                                  ? ("Listening on " + serialapp.activePort + " · " + serialapp.activeBaudRate + " bps")
-                                  : "Choose a port above and click Connect."
+                                  ? ("Listening on " + serialapp.activePort
+                                     + (serialapp.activeBaudRate > 0 ? (" · " + serialapp.activeBaudRate + " bps") : ""))
+                                  : "Choose a port or J-Link RTT target above and click Connect."
                             font.family: AppleTheme.fontSans
                             font.pixelSize: 13
                             color: AppleTheme.textTertiary
                         }
                     }
+
+                    // Floating "Jump to Bottom" pill shown only when scrolled up away from tail
+                    AppleButton {
+                        visible: !autoScrollLog && logListView.count > 0 && !logListView.atBottom
+                                 && !(logModel && logModel.paused)
+                        anchors.right: parent.right
+                        anchors.bottom: parent.bottom
+                        anchors.rightMargin: 16
+                        anchors.bottomMargin: 10
+                        variant: "secondary"
+                        text: "↓ Latest"
+                        onClicked: {
+                            autoScrollLog = true
+                            scrollToBottom()
+                        }
+                    }
                 }
 
-                // Console Bottom Bar: Telemetry on Left + Uniform Console Action Pills on Right
+                // Console Bottom Bar: Clean Telemetry on Left + 4 Core Action Pills on Right
                 Flow {
                     Layout.fillWidth: true
-                    spacing: 8
+                    spacing: 10
 
                     Row {
-                        spacing: 10
+                        spacing: 8
                         height: AppleTheme.controlHeight
 
                         AppleBadge {
                             anchors.verticalCenter: parent.verticalCenter
                             tone: connected ? "success" : "neutral"
                             showDot: true
-                            text: connected ? (serialapp.activePort + " · " + serialapp.activeBaudRate) : "Disconnected"
+                            text: connected
+                                  ? (serialapp.activeBaudRate > 0
+                                     ? (serialapp.activePort + " · " + serialapp.activeBaudRate)
+                                     : serialapp.activePort)
+                                  : "Disconnected"
                         }
                         Label {
                             anchors.verticalCenter: parent.verticalCenter
@@ -865,6 +1045,31 @@ Page {
                             font.family: AppleTheme.fontMono
                             font.pixelSize: 11
                             color: AppleTheme.textSecondary
+                        }
+                        Item {
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: 20
+                            height: 20
+                            Rectangle {
+                                anchors.fill: parent
+                                radius: 10
+                                color: resetStatMouse.containsMouse ? AppleTheme.surfaceHover : "transparent"
+                            }
+                            Label {
+                                anchors.centerIn: parent
+                                text: "↺"
+                                font.pixelSize: 12
+                                color: resetStatMouse.containsMouse ? AppleTheme.textPrimary : AppleTheme.textTertiary
+                            }
+                            MouseArea {
+                                id: resetStatMouse
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: if (serialapp) serialapp.resetStats()
+                            }
+                            ToolTip.visible: resetStatMouse.containsMouse
+                            ToolTip.text: "Reset RX/TX byte counters"
                         }
                         Label {
                             anchors.verticalCenter: parent.verticalCenter
@@ -893,32 +1098,24 @@ Page {
                             text: (logModel && logModel.paused)
                                   ? ("Resume" + (logModel.pausedNewCount > 0 ? (" +" + logModel.pausedNewCount) : ""))
                                   : "Pause"
-                            onClicked: if (logModel) logModel.paused = !logModel.paused
-                        }
-                        AppleButton {
-                            variant: "secondary"
-                            active: serialapp && serialapp.capturing
-                            text: serialapp && serialapp.capturing ? "Stop Capture" : "Capture"
+                            ToolTip.visible: hovered
+                            ToolTip.text: (logModel && logModel.paused)
+                                          ? "Resume live display and flush buffered logs"
+                                          : "Freeze log display while buffering incoming data"
                             onClicked: {
-                                if (serialapp.capturing) {
-                                    serialapp.stopCapture()
-                                    setToast("Capture stopped", false)
-                                } else {
-                                    triggerCaptureStart()
+                                if (!logModel) return
+                                logModel.paused = !logModel.paused
+                                if (!logModel.paused) {
+                                    autoScrollLog = true
+                                    Qt.callLater(scrollToBottom)
                                 }
                             }
                         }
                         AppleButton {
                             variant: "secondary"
-                            text: serialapp && serialapp.exporting ? "Exporting..." : "Export"
-                            enabled: !serialapp || !serialapp.exporting
-                            ToolTip.visible: hovered
-                            ToolTip.text: "Export log (default " + (exportService ? exportService.defaultFormat : "TXT") + "; configure in Preferences)"
-                            onClicked: triggerDirectExport()
-                        }
-                        AppleButton {
-                            variant: "secondary"
                             text: "Copy"
+                            ToolTip.visible: hovered
+                            ToolTip.text: "Copy visible logs (tip: double-click any row to copy 1 line)"
                             onClicked: {
                                 if (logModel && serialapp) {
                                     serialapp.copyToClipboard(logModel.allVisibleText(2000))
@@ -928,13 +1125,101 @@ Page {
                         }
                         AppleButton {
                             variant: "secondary"
-                            text: "Clear RX"
-                            onClicked: if (serialapp) serialapp.clearLog()
+                            text: "Clear"
+                            ToolTip.visible: hovered
+                            ToolTip.text: "Clear console log"
+                            onClicked: {
+                                if (serialapp) serialapp.clearLog()
+                                autoScrollLog = true
+                            }
                         }
                         AppleButton {
-                            variant: "secondary"
-                            text: "Reset Stats"
-                            onClicked: if (serialapp) serialapp.resetStats()
+                            id: saveMenuBtn
+                            variant: (serialapp && serialapp.capturing) ? "danger" : "secondary"
+                            text: (serialapp && serialapp.capturing)
+                                  ? "● Stop Capture"
+                                  : ((serialapp && serialapp.exporting) ? "Exporting..." : "Save ▾")
+                            enabled: !serialapp || !serialapp.exporting
+                            ToolTip.visible: hovered
+                            ToolTip.text: (serialapp && serialapp.capturing)
+                                          ? ("Recording to: " + serialapp.capturePath)
+                                          : "Export log snapshot or stream capture to file"
+                            onClicked: {
+                                if (serialapp && serialapp.capturing) {
+                                    serialapp.stopCapture()
+                                    setToast("Capture stopped", false)
+                                } else {
+                                    savePopup.open()
+                                }
+                            }
+
+                            Popup {
+                                id: savePopup
+                                x: parent.width - width
+                                y: -height - 6
+                                width: 224
+                                padding: 6
+                                closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent
+                                background: Rectangle {
+                                    radius: AppleTheme.radiusMd
+                                    color: AppleTheme.cardBg
+                                    border.width: 1
+                                    border.color: AppleTheme.border
+                                }
+                                contentItem: ColumnLayout {
+                                    spacing: 4
+
+                                    Rectangle {
+                                        Layout.fillWidth: true
+                                        height: 30
+                                        radius: 6
+                                        color: expItemMouse.containsMouse ? AppleTheme.surfaceHover : "transparent"
+                                        Label {
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            anchors.left: parent.left
+                                            anchors.leftMargin: 10
+                                            text: "Export Snapshot (" + (exportService ? exportService.defaultFormat : "TXT") + ")…"
+                                            font.pixelSize: 12
+                                            color: AppleTheme.textPrimary
+                                        }
+                                        MouseArea {
+                                            id: expItemMouse
+                                            anchors.fill: parent
+                                            hoverEnabled: true
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: {
+                                                savePopup.close()
+                                                triggerDirectExport()
+                                            }
+                                        }
+                                    }
+
+                                    Rectangle {
+                                        Layout.fillWidth: true
+                                        height: 30
+                                        radius: 6
+                                        color: capItemMouse.containsMouse ? AppleTheme.surfaceHover : "transparent"
+                                        Label {
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            anchors.left: parent.left
+                                            anchors.leftMargin: 10
+                                            text: "Stream Capture to File…"
+                                            font.pixelSize: 12
+                                            color: AppleTheme.textPrimary
+                                        }
+                                        MouseArea {
+                                            id: capItemMouse
+                                            anchors.fill: parent
+                                            hoverEnabled: true
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: {
+                                                savePopup.close()
+                                                triggerCaptureStart()
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }

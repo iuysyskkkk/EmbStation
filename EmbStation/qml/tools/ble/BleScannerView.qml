@@ -355,6 +355,15 @@ Item {
                 color: AppleTheme.textSecondary
             }
 
+            AppleButton {
+                visible: hasActiveQuickFilter
+                variant: "ghost"
+                implicitHeight: 22
+                font.pixelSize: 11
+                text: "Reset Filters"
+                onClicked: resetAllFilters()
+            }
+
             Item { Layout.fillWidth: true }
 
             Label {

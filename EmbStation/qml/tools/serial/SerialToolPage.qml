@@ -516,15 +516,6 @@ Page {
         return p + " · " + b
     }
 
-    readonly property string compactTxOptSummary: {
-        var parts = []
-        if (txHexMode.checked) parts.push("HEX")
-        if (newlineCombo.currentText !== "None") parts.push(newlineCombo.currentText)
-        if (checksumCombo.currentText !== "None") parts.push(checksumCombo.currentText)
-        if (periodicSending) parts.push("Loop " + (intervalField.text || "200") + "ms")
-        return parts.length > 0 ? parts.join(" · ") : "TXT"
-    }
-
     background: Rectangle { color: AppleTheme.windowBg }
 
     ColumnLayout {
@@ -670,12 +661,12 @@ Page {
                                         }
                                     }
 
-                                    // Native SEGGER J-Link RTT Settings (Up/Down channels live-switchable while connected!)
+                                    // Native SEGGER J-Link RTT Settings (all fields visible inside popover; Up/Down live-switchable)
                                     JLinkRttConfigBar {
                                         id: serialRttBar
                                         visible: serialapp && serialapp.transportMode === "J-Link RTT"
                                         Layout.fillWidth: true
-                                        allowSharedReuse: connected
+                                        allowSharedReuse: false
                                         controlsEnabled: !connected
                                         channelsEnabled: true
                                         sessionConnected: connected
@@ -1098,13 +1089,14 @@ Page {
                     }
                 }
 
-                // Console Bottom Bar: Compact Telemetry on Left + 4 Core Action Pills on Right
-                RowLayout {
+                // Console & TX Control Strip: Telemetry + Inline TX Options + Console Actions (zero wasted space!)
+                Flow {
                     Layout.fillWidth: true
-                    spacing: 8
+                    spacing: 6
 
+                    // Telemetry
                     Row {
-                        spacing: 8
+                        spacing: 6
                         height: AppleTheme.controlHeight
 
                         Label {
@@ -1160,12 +1152,13 @@ Page {
                             color: ((serialapp && serialapp.lastError !== "") || actionIsError) ? AppleTheme.danger : AppleTheme.textSecondary
                             font.pixelSize: 11
                             elide: Text.ElideRight
-                            width: Math.min(implicitWidth, 220)
+                            width: Math.min(implicitWidth, 180)
                         }
                     }
 
-                    Item { Layout.fillWidth: true }
+                    Rectangle { width: 1; height: 18; y: 5; color: AppleTheme.hairline }
 
+                    // Console Actions
                     Row {
                         spacing: 5
 
@@ -1424,121 +1417,64 @@ Page {
                             }
                         }
                     }
+
+                    Rectangle { width: 1; height: 18; y: 5; color: AppleTheme.hairline }
+
+                    // Inline TX Options (uses the open space directly above the command bar — zero popup needed!)
+                    Row {
+                        spacing: 5
+                        height: AppleTheme.controlHeight
+
+                        AppleCheckBox {
+                            id: txHexMode
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: "HEX"
+                            onToggled: serialUiSettings.lastTxHex = checked
+                        }
+                        AppleComboBox {
+                            id: newlineCombo
+                            width: 72
+                            model: ["None", "CR", "LF", "CRLF"]
+                            onActivated: serialUiSettings.lastNewlineIdx = currentIndex
+                        }
+                        AppleComboBox {
+                            id: checksumCombo
+                            width: 122
+                            model: ["None", "CRC16-Modbus", "CRC16-Modbus-BE", "CRC16-CCITT", "Sum8", "XOR8"]
+                            onActivated: serialUiSettings.lastChecksumIdx = currentIndex
+                        }
+                        AppleBadge {
+                            visible: previewChecksum !== ""
+                            anchors.verticalCenter: parent.verticalCenter
+                            tone: "accent"
+                            text: "+" + previewChecksum
+                        }
+                        AppleTextField {
+                            id: intervalField
+                            text: "200"
+                            validator: IntValidator { bottom: 20; top: 600000 }
+                            width: 54
+                            horizontalAlignment: Text.AlignHCenter
+                            ToolTip.visible: hovered
+                            ToolTip.text: "Periodic loop interval (ms)"
+                            onEditingFinished: serialUiSettings.lastLoopMs = Math.max(20, Number(text) || 200)
+                        }
+                        AppleButton {
+                            variant: periodicSending ? "danger" : "secondary"
+                            implicitHeight: AppleTheme.controlHeight
+                            font.pixelSize: 11
+                            text: periodicSending ? "Stop Loop" : "Loop"
+                            enabled: connected
+                            onClicked: periodicSending = !periodicSending
+                        }
+                    }
                 }
-            }
-        }
 
-        // ── 2. Ultra-Compact Single-Row TX Bar (+ On-Demand Options Popover & Quick Drawer) ─
-        AppleCard {
-            Layout.fillWidth: true
-            Layout.preferredHeight: quickToolsVisible
-                                    ? Math.max(260, composerCol.implicitHeight + 14)
-                                    : 44
-
-            ColumnLayout {
-                id: composerCol
-                anchors.fill: parent
-                anchors.leftMargin: 8
-                anchors.rightMargin: 8
-                anchors.topMargin: 6
-                anchors.bottomMargin: 6
-                spacing: 6
-
-                // Single-Line TX Command Row: [Options Pill ▾] [ › Command Input × ] [Quick] [Send]
+                // Single-Line Terminal Input Bar (integrated seamlessly into the bottom of the Console Card!)
                 RowLayout {
                     Layout.fillWidth: true
                     Layout.preferredHeight: 32
                     spacing: 6
-
-                    AppleButton {
-                        id: txOptBtn
-                        variant: periodicSending ? "danger" : ((txHexMode.checked || checksumCombo.currentIndex > 0) ? "tinted" : "secondary")
-                        implicitHeight: 30
-                        font.pixelSize: 11
-                        text: "⚙ " + serialPage.compactTxOptSummary + " ▾"
-                        ToolTip.visible: hovered && !txOptPopup.visible
-                        ToolTip.text: "TX options: HEX mode, line ending, checksum & periodic loop"
-                        onClicked: txOptPopup.open()
-
-                        Popup {
-                            id: txOptPopup
-                            x: 0
-                            y: -height - 6
-                            width: 390
-                            padding: 10
-                            closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent
-
-                            background: Rectangle {
-                                radius: AppleTheme.radiusMd
-                                color: AppleTheme.cardBg
-                                border.width: 1
-                                border.color: AppleTheme.border
-                            }
-
-                            contentItem: ColumnLayout {
-                                spacing: 8
-
-                                RowLayout {
-                                    Layout.fillWidth: true
-                                    spacing: 6
-                                    AppleCheckBox {
-                                        id: txHexMode
-                                        text: "HEX"
-                                        onToggled: serialUiSettings.lastTxHex = checked
-                                    }
-                                    AppleComboBox {
-                                        id: newlineCombo
-                                        width: 78
-                                        model: ["None", "CR", "LF", "CRLF"]
-                                        onActivated: serialUiSettings.lastNewlineIdx = currentIndex
-                                    }
-                                    AppleComboBox {
-                                        id: checksumCombo
-                                        Layout.fillWidth: true
-                                        model: ["None", "CRC16-Modbus", "CRC16-Modbus-BE", "CRC16-CCITT", "Sum8", "XOR8"]
-                                        onActivated: serialUiSettings.lastChecksumIdx = currentIndex
-                                    }
-                                    AppleBadge {
-                                        visible: previewChecksum !== ""
-                                        tone: "accent"
-                                        text: "+" + previewChecksum
-                                    }
-                                }
-
-                                RowLayout {
-                                    Layout.fillWidth: true
-                                    spacing: 6
-                                    Label {
-                                        text: "Loop (ms)"
-                                        font.pixelSize: 11
-                                        color: AppleTheme.textSecondary
-                                    }
-                                    AppleTextField {
-                                        id: intervalField
-                                        text: "200"
-                                        validator: IntValidator { bottom: 20; top: 600000 }
-                                        width: 72
-                                        horizontalAlignment: Text.AlignHCenter
-                                        onEditingFinished: serialUiSettings.lastLoopMs = Math.max(20, Number(text) || 200)
-                                    }
-                                    AppleButton {
-                                        variant: periodicSending ? "danger" : "secondary"
-                                        text: periodicSending ? "Stop Loop" : "Start Loop"
-                                        enabled: connected
-                                        onClicked: periodicSending = !periodicSending
-                                    }
-                                    Item { Layout.fillWidth: true }
-                                    Label {
-                                        text: hexValid ? (Math.max(0, previewBytes) + " B") : "Invalid HEX"
-                                        font.family: AppleTheme.fontMono
-                                        font.pixelSize: 11
-                                        font.bold: !hexValid
-                                        color: hexValid ? AppleTheme.textTertiary : AppleTheme.danger
-                                    }
-                                }
-                            }
-                        }
-                    }
 
                     Rectangle {
                         Layout.fillWidth: true
@@ -1555,13 +1491,36 @@ Page {
                             anchors.rightMargin: 6
                             spacing: 6
 
-                            Label {
-                                text: txHexMode.checked ? "0x" : "›"
-                                font.family: AppleTheme.fontMono
-                                font.pixelSize: txHexMode.checked ? 11 : 15
-                                font.bold: true
-                                color: connected ? AppleTheme.accent : AppleTheme.textTertiary
+                            Rectangle {
+                                implicitWidth: txModePrefixLbl.implicitWidth + 8
+                                implicitHeight: 20
+                                radius: 4
+                                color: txHexMode.checked
+                                       ? AppleTheme.accentTint
+                                       : (txModePrefixMouse.containsMouse ? AppleTheme.surfaceHover : "transparent")
                                 Layout.alignment: Qt.AlignVCenter
+
+                                Label {
+                                    id: txModePrefixLbl
+                                    anchors.centerIn: parent
+                                    text: txHexMode.checked ? "HEX" : "›"
+                                    font.family: AppleTheme.fontMono
+                                    font.pixelSize: txHexMode.checked ? 10 : 15
+                                    font.bold: true
+                                    color: txHexMode.checked ? AppleTheme.accent : (connected ? AppleTheme.accent : AppleTheme.textTertiary)
+                                }
+                                MouseArea {
+                                    id: txModePrefixMouse
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: {
+                                        txHexMode.checked = !txHexMode.checked
+                                        serialUiSettings.lastTxHex = txHexMode.checked
+                                    }
+                                }
+                                ToolTip.visible: txModePrefixMouse.containsMouse
+                                ToolTip.text: txHexMode.checked ? "HEX input mode (click to switch to ASCII)" : "ASCII input mode (click to switch to HEX)"
                             }
 
                             TextField {
@@ -1599,6 +1558,16 @@ Page {
                                         event.accepted = true
                                     }
                                 }
+                            }
+
+                            Label {
+                                visible: !hexValid || sendArea.text !== ""
+                                text: hexValid ? (Math.max(0, previewBytes) + "B") : "Invalid HEX"
+                                font.family: AppleTheme.fontMono
+                                font.pixelSize: 10
+                                font.bold: !hexValid
+                                color: hexValid ? AppleTheme.textTertiary : AppleTheme.danger
+                                Layout.alignment: Qt.AlignVCenter
                             }
 
                             Label {
@@ -1657,12 +1626,12 @@ Page {
                     }
                 }
 
-                // Quick Send Manager
+                // Quick Send Manager (expandable drawer inside the same unified Console Card)
                 ColumnLayout {
                     visible: quickToolsVisible
                     Layout.fillWidth: true
-                    Layout.fillHeight: quickToolsVisible
-                    spacing: 8
+                    Layout.preferredHeight: quickToolsVisible ? 190 : 0
+                    spacing: 6
 
                     Rectangle { Layout.fillWidth: true; height: 1; color: AppleTheme.hairline }
 

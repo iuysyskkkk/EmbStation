@@ -115,7 +115,12 @@ Page {
                             variant: "secondary"
                             implicitHeight: AppleTheme.controlHeight
                             font.pixelSize: 11
-                            text: "⚙ " + (fwDiff ? fwDiff.fileAFormat : "Auto") + " ▾"
+                            text: {
+                                if (!fwDiff) return "⚙ Auto ▾"
+                                if (fwDiff.fileAIsBin && fwDiff.fileABaseAddr !== "")
+                                    return "BIN @ " + fwDiff.fileABaseAddr + " ▾"
+                                return "⚙ " + fwDiff.fileAFormat + " ▾"
+                            }
                             ToolTip.visible: hovered && !optAPopup.visible
                             ToolTip.text: (fwDiff && fwDiff.fileASummary !== "")
                                           ? fwDiff.fileASummary
@@ -142,7 +147,7 @@ Page {
                                         spacing: 6
                                         Label { text: "Format"; font.pixelSize: 11; color: AppleTheme.textSecondary }
                                         AppleComboBox {
-                                            width: 84
+                                            Layout.preferredWidth: 88
                                             model: ["Auto", "BIN", "HEX", "S19"]
                                             currentIndex: {
                                                 var f = fwDiff ? fwDiff.fileAFormat : "Auto"
@@ -277,7 +282,12 @@ Page {
                             variant: "secondary"
                             implicitHeight: AppleTheme.controlHeight
                             font.pixelSize: 11
-                            text: "⚙ " + (fwDiff ? fwDiff.fileBFormat : "Auto") + " ▾"
+                            text: {
+                                if (!fwDiff) return "⚙ Auto ▾"
+                                if (fwDiff.fileBIsBin && fwDiff.fileBBaseAddr !== "")
+                                    return "BIN @ " + fwDiff.fileBBaseAddr + " ▾"
+                                return "⚙ " + fwDiff.fileBFormat + " ▾"
+                            }
                             ToolTip.visible: hovered && !optBPopup.visible
                             ToolTip.text: (fwDiff && fwDiff.fileBSummary !== "")
                                           ? fwDiff.fileBSummary
@@ -304,7 +314,7 @@ Page {
                                         spacing: 6
                                         Label { text: "Format"; font.pixelSize: 11; color: AppleTheme.textSecondary }
                                         AppleComboBox {
-                                            width: 84
+                                            Layout.preferredWidth: 88
                                             model: ["Auto", "BIN", "HEX", "S19"]
                                             currentIndex: {
                                                 var f = fwDiff ? fwDiff.fileBFormat : "Auto"

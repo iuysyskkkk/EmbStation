@@ -97,7 +97,10 @@ Flow {
         text: {
             if (typeof jlinkHub === "undefined" || !jlinkHub)
                 return "Shared J-Link"
+            var addr = jlinkHub.activeRttAddress || ""
             return "Shared · " + (jlinkHub.activeDevice || rttBar.device || "J-Link")
+                   + " (" + (jlinkHub.activeInterface || "SWD") + " " + (jlinkHub.activeSpeedKhz || 4000) + "k"
+                   + (addr !== "" ? (" · " + addr) : "") + ")"
         }
         ToolTip.visible: sharedBadgeMouse.containsMouse
         ToolTip.text: (typeof jlinkHub !== "undefined" && jlinkHub)

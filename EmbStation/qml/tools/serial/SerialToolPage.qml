@@ -1473,12 +1473,16 @@ Page {
                 // Single-Line Terminal Input Bar (integrated seamlessly into the bottom of the Console Card!)
                 RowLayout {
                     Layout.fillWidth: true
+                    Layout.fillHeight: false
                     Layout.preferredHeight: 32
+                    Layout.minimumHeight: 32
+                    Layout.maximumHeight: 32
                     spacing: 6
 
                     Rectangle {
                         Layout.fillWidth: true
-                        Layout.fillHeight: true
+                        Layout.preferredHeight: 32
+                        Layout.maximumHeight: 32
                         radius: AppleTheme.radiusSm
                         color: sendArea.activeFocus ? AppleTheme.inputFocusBg : AppleTheme.inputBg
                         border.width: (!hexValid || sendArea.activeFocus) ? 2 : 1
@@ -1630,13 +1634,17 @@ Page {
                 ColumnLayout {
                     visible: quickToolsVisible
                     Layout.fillWidth: true
+                    Layout.fillHeight: false
                     Layout.preferredHeight: quickToolsVisible ? 190 : 0
+                    Layout.maximumHeight: quickToolsVisible ? 220 : 0
                     spacing: 6
 
                     Rectangle { Layout.fillWidth: true; height: 1; color: AppleTheme.hairline }
 
                     RowLayout {
                         Layout.fillWidth: true
+                        Layout.fillHeight: false
+                        Layout.maximumHeight: 32
                         spacing: 6
 
                         AppleComboBox {

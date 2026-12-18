@@ -1,0 +1,164 @@
+#ifndef SERIALVIEWMODEL_H
+#define SERIALVIEWMODEL_H
+
+#include <QHash>
+#include <QObject>
+#include <QStringList>
+#include <QThread>
+#include <QTimer>
+
+#include "SerialLogModel.h"
+#include "SerialWorker.h"
+
+class ClipboardHelper;
+class ExportService;
+
+class SerialViewModel : public QObject
+{
+    Q_OBJECT
+    Q_PROPERTY(QStringList availablePorts READ availablePorts NOTIFY availablePortsChanged)
+    Q_PROPERTY(QStringList availablePortsDisplay READ availablePortsDisplay NOTIFY availablePortsChanged)
+    Q_PROPERTY(bool connected READ connected NOTIFY connectedChanged)
+    Q_PROPERTY(QString activePort READ activePort NOTIFY activePortChanged)
+    Q_PROPERTY(int activeBaudRate READ activeBaudRate NOTIFY activePortChanged)
+    Q_PROPERTY(qint64 rxBytes READ rxBytes NOTIFY statsChanged)
+    Q_PROPERTY(qint64 txBytes READ txBytes NOTIFY statsChanged)
+    Q_PROPERTY(QString rxRateText READ rxRateText NOTIFY rateChanged)
+    Q_PROPERTY(QString txRateText READ txRateText NOTIFY rateChanged)
+    Q_PROPERTY(bool dtr READ dtr WRITE setDtr NOTIFY lineControlChanged)
+    Q_PROPERTY(bool rts READ rts WRITE setRts NOTIFY lineControlChanged)
+    Q_PROPERTY(int frameTimeoutMs READ frameTimeoutMs WRITE setFrameTimeoutMs NOTIFY settingsChanged)
+    Q_PROPERTY(int batchFlushMs READ batchFlushMs WRITE setBatchFlushMs NOTIFY settingsChanged)
+    Q_PROPERTY(bool capturing READ capturing NOTIFY captureChanged)
+    Q_PROPERTY(QString capturePath READ capturePath NOTIFY captureChanged)
+    Q_PROPERTY(bool exporting READ exporting NOTIFY exportingChanged)
+    Q_PROPERTY(QString lastError READ lastError NOTIFY lastErrorChanged)
+    Q_PROPERTY(SerialLogModel* logModel READ logModel CONSTANT)
+
+public:
+    explicit SerialViewModel(ExportService *exportService,
+                             ClipboardHelper *clipboard,
+                             QObject *parent = nullptr);
+    ~SerialViewModel() override;
+
+    QStringList availablePorts() const { return m_ports; }
+    QStringList availablePortsDisplay() const { return m_portDisplay; }
+    bool connected() const { return m_connected; }
+    QString activePort() const { return m_activePort; }
+    int activeBaudRate() const { return m_activeBaudRate; }
+    qint64 rxBytes() const { return m_rxBytes; }
+    qint64 txBytes() const { return m_txBytes; }
+    QString rxRateText() const { return m_rxRateText; }
+    QString txRateText() const { return m_txRateText; }
+    bool dtr() const { return m_dtr; }
+    bool rts() const { return m_rts; }
+    int frameTimeoutMs() const { return m_frameTimeoutMs; }
+    int batchFlushMs() const { return m_batchFlushMs; }
+    bool capturing() const { return m_capturing; }
+    QString capturePath() const { return m_capturePath; }
+    bool exporting() const { return m_exporting; }
+    QString lastError() const { return m_lastError; }
+    SerialLogModel *logModel() { return &m_logModel; }
+
+    Q_INVOKABLE void refreshPorts();
+    Q_INVOKABLE QString portNameAt(int index) const;
+    Q_INVOKABLE int indexOfPort(const QString &portName) const;
+    Q_INVOKABLE bool openPort(const QString &portName,
+                              int baudRate,
+                              int dataBits,
+                              int stopBits,
+                              int parity,
+                              int flowControl);
+    Q_INVOKABLE void closePort();
+    Q_INVOKABLE bool sendText(const QString &text,
+                              bool asHex,
+                              const QString &newlineMode,
+                              const QString &checksumMode = QStringLiteral("None"));
+    Q_INVOKABLE bool validateHex(const QString &text) const;
+    Q_INVOKABLE int previewByteCount(const QString &text,
+                                     bool asHex,
+                                     const QString &newlineMode,
+                                     const QString &checksumMode = QStringLiteral("None")) const;
+    Q_INVOKABLE QString previewChecksumHex(const QString &text,
+                                           bool asHex,
+                                           const QString &newlineMode,
+                                           const QString &checksumMode) const;
+    Q_INVOKABLE void setDtr(bool enabled);
+    Q_INVOKABLE void setRts(bool enabled);
+    Q_INVOKABLE void setFrameTimeoutMs(int ms);
+    Q_INVOKABLE void setBatchFlushMs(int ms);
+    Q_INVOKABLE void startCapture(const QString &filePath);
+    Q_INVOKABLE void stopCapture();
+    Q_INVOKABLE void clearLog();
+    Q_INVOKABLE void resetStats();
+    Q_INVOKABLE void exportLogAsync(const QString &format, const QString &targetPath = QString());
+    Q_INVOKABLE QString exportQuickSendConfig(const QString &jsonContent, const QString &targetPath = QString());
+    Q_INVOKABLE QString importQuickSendConfig(const QString &sourcePath);
+    Q_INVOKABLE void copyToClipboard(const QString &text) const;
+
+signals:
+    void availablePortsChanged();
+    void connectedChanged();
+    void activePortChanged();
+    void statsChanged();
+    void rateChanged();
+    void lineControlChanged();
+    void settingsChanged();
+    void captureChanged();
+    void exportingChanged();
+    void lastErrorChanged();
+    void exportFinished(bool ok, const QString &path, const QString &error);
+
+private slots:
+    void onWorkerOpened(const QString &portName, int baudRate);
+    void onWorkerClosed(const QString &portName, const QString &reason);
+    void onWorkerError(const QString &message);
+    void onWorkerEntriesReady(const QVector<SerialLogEntry> &entries, qint64 rxDelta, qint64 txDelta);
+    void onWorkerCaptureChanged(bool active, const QString &path, const QString &error);
+    void onRateTick();
+    void onHotplugTick();
+
+private:
+    void setLastError(const QString &error);
+    QByteArray buildPayload(const QString &text,
+                            bool asHex,
+                            const QString &newlineMode,
+                            const QString &checksumMode,
+                            bool *ok) const;
+
+    ExportService *m_exportService = nullptr;
+    ClipboardHelper *m_clipboard = nullptr;
+    QThread m_workerThread;
+    SerialWorker *m_worker = nullptr;
+    SerialLogModel m_logModel;
+
+    QStringList m_ports;
+    QStringList m_portDisplay;
+    QHash<QString, QString> m_portHints;
+
+    bool m_connected = false;
+    QString m_activePort;
+    int m_activeBaudRate = 115200;
+
+    qint64 m_rxBytes = 0;
+    qint64 m_txBytes = 0;
+    qint64 m_rxWindowBytes = 0;
+    qint64 m_txWindowBytes = 0;
+    QString m_rxRateText = QStringLiteral("0 B/s");
+    QString m_txRateText = QStringLiteral("0 B/s");
+
+    bool m_dtr = true;
+    bool m_rts = false;
+    int m_frameTimeoutMs = 25;
+    int m_batchFlushMs = 25;
+
+    bool m_capturing = false;
+    QString m_capturePath;
+    bool m_exporting = false;
+    QString m_lastError;
+
+    QTimer m_rateTimer;
+    QTimer m_hotplugTimer;
+};
+
+#endif // SERIALVIEWMODEL_H

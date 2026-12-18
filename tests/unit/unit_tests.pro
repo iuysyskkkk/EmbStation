@@ -1,0 +1,36 @@
+QT += core gui testlib bluetooth
+
+CONFIG += c++17 console testcase
+CONFIG -= app_bundle
+
+TARGET = tst_workbench
+
+INCLUDEPATH += ../../EmbStation/src
+
+SOURCES += \
+    tst_workbench.cpp \
+    ../../EmbStation/src/app/ToolRegistry.cpp \
+    ../../EmbStation/src/core/ExportService.cpp \
+    ../../EmbStation/src/core/ProtocolUtils.cpp \
+    ../../EmbStation/src/tools/serial/SerialLogModel.cpp \
+    ../../EmbStation/src/tools/scope/TelemetryProtocol.cpp \
+    ../../EmbStation/src/tools/scope/ScopeDataStore.cpp \
+    ../../EmbStation/src/tools/ble/GattUuidRegistry.cpp \
+    ../../EmbStation/src/tools/utility/firmware_diff/FirmwareImage.cpp \
+    ../../EmbStation/src/tools/utility/firmware_diff/FirmwareDiffModel.cpp \
+    ../../EmbStation/src/tools/utility/crypto/CryptoEngine.cpp
+
+HEADERS += \
+    ../../EmbStation/src/app/ToolDescriptor.h \
+    ../../EmbStation/src/app/ToolRegistry.h \
+    ../../EmbStation/src/core/ExportService.h \
+    ../../EmbStation/src/core/ProtocolUtils.h \
+    ../../EmbStation/src/tools/serial/SerialLogModel.h \
+    ../../EmbStation/src/tools/scope/TelemetryProtocol.h \
+    ../../EmbStation/src/tools/scope/ScopeDataStore.h \
+    ../../EmbStation/src/tools/ble/GattUuidRegistry.h \
+    ../../EmbStation/src/tools/utility/firmware_diff/FirmwareImage.h \
+    ../../EmbStation/src/tools/utility/firmware_diff/FirmwareDiffModel.h \
+    ../../EmbStation/src/tools/utility/crypto/CryptoEngine.h
+
+win32: LIBS += -lcomdlg32 -lole32 -lshell32

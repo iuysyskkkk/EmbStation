@@ -1,0 +1,710 @@
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+import AppleTheme 1.0
+import "qrc:/components"
+
+Page {
+    id: fwDiffPage
+
+    property int selectedRow: -1
+    property var selectedDetail: ({})
+
+    background: Rectangle { color: AppleTheme.windowBg }
+
+    // Keep RichText diff highlight palette synchronized with Light / Dark mode
+    Binding {
+        target: fwDiff ? fwDiff.diffModel : null
+        property: "darkTheme"
+        value: AppleTheme.dark
+    }
+
+    function selectAndScrollTo(row) {
+        if (row < 0 || !fwDiff || !fwDiff.diffModel || row >= fwDiff.diffModel.count)
+            return
+        selectedRow = row
+        selectedDetail = fwDiff.inspectRow(row)
+        diffListView.positionViewAtIndex(row, ListView.Center)
+    }
+
+    Connections {
+        target: fwDiff
+        function onStateChanged() {
+            if (selectedRow >= 0 && fwDiff && fwDiff.diffModel && selectedRow < fwDiff.diffModel.count)
+                selectedDetail = fwDiff.inspectRow(selectedRow)
+            else {
+                selectedRow = -1
+                selectedDetail = ({})
+            }
+        }
+    }
+
+    ColumnLayout {
+        anchors.fill: parent
+        anchors.margins: 16
+        spacing: 12
+
+        // ── 1. Dual File Drop Cards (File A ⇄ File B) ────────
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: 10
+
+            // File A Card
+            AppleCard {
+                id: cardA
+                Layout.fillWidth: true
+                implicitHeight: colA.implicitHeight + 22
+                border.color: dropA.containsDrag ? AppleTheme.accent : AppleTheme.hairline
+                border.width: dropA.containsDrag ? 2 : 1
+                color: dropA.containsDrag ? AppleTheme.accentTint : AppleTheme.cardBg
+
+                DropArea {
+                    id: dropA
+                    anchors.fill: parent
+                    keys: ["text/uri-list"]
+                    onDropped: function(drop) {
+                        if (drop.hasUrls && fwDiff)
+                            fwDiff.handleDroppedUrls(drop.urls, 0)
+                    }
+                }
+
+                ColumnLayout {
+                    id: colA
+                    anchors.fill: parent
+                    anchors.margins: 11
+                    spacing: 8
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 8
+
+                        AppleBadge { tone: "accent"; text: "FILE A" }
+
+                        Label {
+                            Layout.fillWidth: true
+                            text: (fwDiff && fwDiff.fileAName !== "")
+                                  ? fwDiff.fileAName
+                                  : "Drop .bin / .hex / .s19 here or click Open..."
+                            font.family: AppleTheme.fontSans
+                            font.pixelSize: 13
+                            font.weight: (fwDiff && fwDiff.fileALoaded) ? Font.DemiBold : Font.Normal
+                            color: (fwDiff && fwDiff.fileALoaded) ? AppleTheme.textPrimary : AppleTheme.textTertiary
+                            elide: Text.ElideMiddle
+                        }
+
+                        AppleButton {
+                            variant: "secondary"
+                            implicitHeight: 28
+                            text: "Open..."
+                            onClicked: if (fwDiff) fwDiff.pickFileA()
+                        }
+                    }
+
+                    Flow {
+                        Layout.fillWidth: true
+                        spacing: 8
+
+                        AppleComboBox {
+                            width: 82
+                            model: ["Auto", "BIN", "HEX", "S19"]
+                            currentIndex: {
+                                var f = fwDiff ? fwDiff.fileAFormat : "Auto"
+                                var idx = model.indexOf(f)
+                                return idx >= 0 ? idx : 0
+                            }
+                            onActivated: if (fwDiff) fwDiff.fileAFormat = currentText
+                        }
+
+                        Row {
+                            spacing: 6
+                            Label {
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: "Base Addr"
+                                font.pixelSize: 11
+                                color: (fwDiff && fwDiff.fileAIsBin) ? AppleTheme.textSecondary : AppleTheme.textTertiary
+                            }
+                            AppleTextField {
+                                id: baseAddrA
+                                width: 120
+                                implicitHeight: 28
+                                font.family: AppleTheme.fontMono
+                                font.pixelSize: 11
+                                text: fwDiff ? fwDiff.fileABaseAddr : "0x00000000"
+                                placeholderText: "0x00000000"
+                                enabled: !fwDiff || fwDiff.fileAIsBin || !fwDiff.fileALoaded
+                                onEditingFinished: if (fwDiff) fwDiff.fileABaseAddr = text
+                            }
+                        }
+                    }
+
+                    Label {
+                        Layout.fillWidth: true
+                        font.family: AppleTheme.fontMono
+                        font.pixelSize: 10
+                        elide: Text.ElideRight
+                        color: (fwDiff && fwDiff.fileAError !== "") ? AppleTheme.danger : AppleTheme.textSecondary
+                        text: {
+                            if (!fwDiff) return ""
+                            if (fwDiff.fileAError !== "") return fwDiff.fileAError
+                            if (fwDiff.fileASummary !== "") return fwDiff.fileASummary
+                            return "Supports BIN (custom base addr), Intel HEX, Motorola S19/S28/S37"
+                        }
+                    }
+                }
+            }
+
+            // Center Swap Button
+            AppleButton {
+                variant: "secondary"
+                pill: false
+                implicitWidth: 34
+                implicitHeight: 34
+                text: "⇄"
+                ToolTip.visible: hovered
+                ToolTip.text: "Swap File A and File B"
+                enabled: fwDiff && (fwDiff.fileALoaded || fwDiff.fileBLoaded)
+                onClicked: if (fwDiff) fwDiff.swapFiles()
+            }
+
+            // File B Card
+            AppleCard {
+                id: cardB
+                Layout.fillWidth: true
+                implicitHeight: colB.implicitHeight + 22
+                border.color: dropB.containsDrag ? AppleTheme.accent : AppleTheme.hairline
+                border.width: dropB.containsDrag ? 2 : 1
+                color: dropB.containsDrag ? AppleTheme.accentTint : AppleTheme.cardBg
+
+                DropArea {
+                    id: dropB
+                    anchors.fill: parent
+                    keys: ["text/uri-list"]
+                    onDropped: function(drop) {
+                        if (drop.hasUrls && fwDiff)
+                            fwDiff.handleDroppedUrls(drop.urls, 1)
+                    }
+                }
+
+                ColumnLayout {
+                    id: colB
+                    anchors.fill: parent
+                    anchors.margins: 11
+                    spacing: 8
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 8
+
+                        AppleBadge { tone: "success"; text: "FILE B" }
+
+                        Label {
+                            Layout.fillWidth: true
+                            text: (fwDiff && fwDiff.fileBName !== "")
+                                  ? fwDiff.fileBName
+                                  : "Drop .bin / .hex / .s19 here or click Open..."
+                            font.family: AppleTheme.fontSans
+                            font.pixelSize: 13
+                            font.weight: (fwDiff && fwDiff.fileBLoaded) ? Font.DemiBold : Font.Normal
+                            color: (fwDiff && fwDiff.fileBLoaded) ? AppleTheme.textPrimary : AppleTheme.textTertiary
+                            elide: Text.ElideMiddle
+                        }
+
+                        AppleButton {
+                            variant: "secondary"
+                            implicitHeight: 28
+                            text: "Open..."
+                            onClicked: if (fwDiff) fwDiff.pickFileB()
+                        }
+                    }
+
+                    Flow {
+                        Layout.fillWidth: true
+                        spacing: 8
+
+                        AppleComboBox {
+                            width: 82
+                            model: ["Auto", "BIN", "HEX", "S19"]
+                            currentIndex: {
+                                var f = fwDiff ? fwDiff.fileBFormat : "Auto"
+                                var idx = model.indexOf(f)
+                                return idx >= 0 ? idx : 0
+                            }
+                            onActivated: if (fwDiff) fwDiff.fileBFormat = currentText
+                        }
+
+                        Row {
+                            spacing: 6
+                            Label {
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: "Base Addr"
+                                font.pixelSize: 11
+                                color: (fwDiff && fwDiff.fileBIsBin) ? AppleTheme.textSecondary : AppleTheme.textTertiary
+                            }
+                            AppleTextField {
+                                id: baseAddrB
+                                width: 120
+                                implicitHeight: 28
+                                font.family: AppleTheme.fontMono
+                                font.pixelSize: 11
+                                text: fwDiff ? fwDiff.fileBBaseAddr : "0x00000000"
+                                placeholderText: "0x00000000"
+                                enabled: !fwDiff || fwDiff.fileBIsBin || !fwDiff.fileBLoaded
+                                onEditingFinished: if (fwDiff) fwDiff.fileBBaseAddr = text
+                            }
+                        }
+                    }
+
+                    Label {
+                        Layout.fillWidth: true
+                        font.family: AppleTheme.fontMono
+                        font.pixelSize: 10
+                        elide: Text.ElideRight
+                        color: (fwDiff && fwDiff.fileBError !== "") ? AppleTheme.danger : AppleTheme.textSecondary
+                        text: {
+                            if (!fwDiff) return ""
+                            if (fwDiff.fileBError !== "") return fwDiff.fileBError
+                            if (fwDiff.fileBSummary !== "") return fwDiff.fileBSummary
+                            return "Cross-format compare: HEX vs BIN, S19 vs HEX, BIN vs BIN"
+                        }
+                    }
+                }
+            }
+        }
+
+        // ── 2. Diff Toolbar & Stats Card ─────────────────────
+        AppleCard {
+            Layout.fillWidth: true
+            implicitHeight: toolbarCol.implicitHeight + 18
+
+            ColumnLayout {
+                id: toolbarCol
+                anchors.fill: parent
+                anchors.margins: 9
+                anchors.leftMargin: 12
+                anchors.rightMargin: 12
+                spacing: 8
+
+                Flow {
+                    Layout.fillWidth: true
+                    spacing: 8
+
+                    AppleSegmentedControl {
+                        model: ["All Rows", "Diffs Only"]
+                        currentIndex: (fwDiff && fwDiff.diffModel && fwDiff.diffModel.diffOnly) ? 1 : 0
+                        onCurrentIndexChanged: {
+                            if (fwDiff && fwDiff.diffModel)
+                                fwDiff.diffModel.diffOnly = (currentIndex === 1)
+                        }
+                    }
+
+                    Row {
+                        spacing: 6
+                        AppleButton {
+                            variant: "secondary"
+                            implicitHeight: 28
+                            text: "↑ Prev Diff"
+                            enabled: fwDiff && fwDiff.diffRows > 0
+                            onClicked: selectAndScrollTo(fwDiff.prevDiffRow(selectedRow))
+                        }
+                        AppleButton {
+                            variant: "secondary"
+                            implicitHeight: 28
+                            text: "↓ Next Diff"
+                            enabled: fwDiff && fwDiff.diffRows > 0
+                            onClicked: selectAndScrollTo(fwDiff.nextDiffRow(selectedRow))
+                        }
+                    }
+
+                    Row {
+                        spacing: 6
+                        AppleTextField {
+                            id: jumpAddrField
+                            width: 122
+                            implicitHeight: 28
+                            font.family: AppleTheme.fontMono
+                            font.pixelSize: 11
+                            placeholderText: "Jump 0x0000..."
+                            onAccepted: {
+                                if (!fwDiff) return
+                                var r = fwDiff.jumpToAddress(text)
+                                if (r >= 0) selectAndScrollTo(r)
+                            }
+                        }
+                        AppleButton {
+                            variant: "secondary"
+                            implicitHeight: 28
+                            text: "Go"
+                            enabled: fwDiff && fwDiff.hasComparison
+                            onClicked: {
+                                var r = fwDiff.jumpToAddress(jumpAddrField.text)
+                                if (r >= 0) selectAndScrollTo(r)
+                            }
+                        }
+                    }
+
+                    AppleButton {
+                        variant: "secondary"
+                        implicitHeight: 28
+                        text: "Reload"
+                        enabled: fwDiff && (fwDiff.fileALoaded || fwDiff.fileBLoaded)
+                        onClicked: if (fwDiff) fwDiff.reloadAndCompare()
+                    }
+
+                    AppleButton {
+                        variant: "secondary"
+                        implicitHeight: 28
+                        text: "Export"
+                        enabled: fwDiff && fwDiff.hasComparison
+                        onClicked: if (fwDiff) fwDiff.exportDiffReport()
+                    }
+
+                    AppleButton {
+                        variant: "secondary"
+                        implicitHeight: 28
+                        text: "Copy Summary"
+                        enabled: fwDiff && fwDiff.hasComparison
+                        onClicked: if (fwDiff) fwDiff.copySummary()
+                    }
+
+                    AppleButton {
+                        variant: "secondary"
+                        implicitHeight: 28
+                        text: "Clear"
+                        enabled: fwDiff && (fwDiff.fileALoaded || fwDiff.fileBLoaded)
+                        onClicked: { selectedRow = -1; selectedDetail = ({}); if (fwDiff) fwDiff.clearAll() }
+                    }
+                }
+
+                // Diff Summary Badges Row
+                Flow {
+                    Layout.fillWidth: true
+                    spacing: 8
+                    visible: fwDiff && (fwDiff.hasComparison || fwDiff.statusMessage !== "")
+
+                    AppleBadge {
+                        visible: fwDiff && fwDiff.hasComparison
+                        tone: (fwDiff && fwDiff.diffRows === 0) ? "success" : "warning"
+                        text: "Match " + (fwDiff ? fwDiff.identicalPercentText : "—")
+                    }
+                    AppleBadge {
+                        visible: fwDiff && fwDiff.hasComparison
+                        tone: (fwDiff && fwDiff.modifiedBytes > 0) ? "danger" : "neutral"
+                        text: "Modified " + (fwDiff ? fwDiff.modifiedBytes : 0) + " B"
+                    }
+                    AppleBadge {
+                        visible: fwDiff && fwDiff.hasComparison && fwDiff.leftOnlyBytes > 0
+                        tone: "accent"
+                        text: "A-Only " + (fwDiff ? fwDiff.leftOnlyBytes : 0) + " B"
+                    }
+                    AppleBadge {
+                        visible: fwDiff && fwDiff.hasComparison && fwDiff.rightOnlyBytes > 0
+                        tone: "success"
+                        text: "B-Only " + (fwDiff ? fwDiff.rightOnlyBytes : 0) + " B"
+                    }
+                    AppleBadge {
+                        visible: fwDiff && fwDiff.hasComparison
+                        tone: "neutral"
+                        text: (fwDiff ? fwDiff.diffBlocks : 0) + " block(s) · " + (fwDiff && fwDiff.diffModel ? fwDiff.diffModel.count : 0) + " rows"
+                    }
+
+                    Label {
+                        height: 22
+                        verticalAlignment: Text.AlignVCenter
+                        font.pixelSize: 11
+                        color: (fwDiff && fwDiff.statusIsError) ? AppleTheme.danger : AppleTheme.textSecondary
+                        text: fwDiff ? fwDiff.statusMessage : ""
+                    }
+                }
+            }
+        }
+
+        // ── 3. Synchronized Dual-Pane Hex + ASCII Diff Table ─
+        AppleCard {
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            border.color: dropCanvas.containsDrag ? AppleTheme.accent : AppleTheme.hairline
+            border.width: dropCanvas.containsDrag ? 2 : 1
+
+            DropArea {
+                id: dropCanvas
+                anchors.fill: parent
+                keys: ["text/uri-list"]
+                onDropped: function(drop) {
+                    if (drop.hasUrls && fwDiff)
+                        fwDiff.handleDroppedUrls(drop.urls, -1)
+                }
+            }
+
+            ColumnLayout {
+                anchors.fill: parent
+                anchors.margins: 10
+                spacing: 6
+
+                // Horizontally scrollable synchronized Hex table container
+                Flickable {
+                    id: tableScroll
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    clip: true
+                    contentWidth: Math.max(width, 1080)
+                    contentHeight: height
+                    flickableDirection: Flickable.HorizontalFlick
+                    boundsBehavior: Flickable.StopAtBounds
+                    ScrollBar.horizontal: ScrollBar { policy: ScrollBar.AsNeeded }
+
+                    ColumnLayout {
+                        width: tableScroll.contentWidth
+                        height: tableScroll.height
+                        spacing: 4
+
+                        // Sticky Column Header
+                        Rectangle {
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: 26
+                            radius: AppleTheme.radiusSm
+                            color: AppleTheme.surfaceSubtle
+
+                            Row {
+                                anchors.fill: parent
+                                anchors.leftMargin: 10
+                                anchors.rightMargin: 10
+                                spacing: 12
+
+                                Label {
+                                    width: 78
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: "Address"
+                                    font.family: AppleTheme.fontMono
+                                    font.pixelSize: 11
+                                    font.bold: true
+                                    color: AppleTheme.textSecondary
+                                }
+                                Label {
+                                    width: 348
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: "File A   00 01 02 03 04 05 06 07  08 09 0A 0B 0C 0D 0E 0F"
+                                    font.family: AppleTheme.fontMono
+                                    font.pixelSize: 10
+                                    font.bold: true
+                                    color: AppleTheme.accent
+                                }
+                                Label {
+                                    width: 120
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: "ASCII A"
+                                    font.family: AppleTheme.fontMono
+                                    font.pixelSize: 10
+                                    font.bold: true
+                                    color: AppleTheme.textTertiary
+                                }
+                                Rectangle { width: 1; height: 14; anchors.verticalCenter: parent.verticalCenter; color: AppleTheme.hairline }
+                                Label {
+                                    width: 348
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: "File B   00 01 02 03 04 05 06 07  08 09 0A 0B 0C 0D 0E 0F"
+                                    font.family: AppleTheme.fontMono
+                                    font.pixelSize: 10
+                                    font.bold: true
+                                    color: AppleTheme.success
+                                }
+                                Label {
+                                    width: 120
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: "ASCII B"
+                                    font.family: AppleTheme.fontMono
+                                    font.pixelSize: 10
+                                    font.bold: true
+                                    color: AppleTheme.textTertiary
+                                }
+                            }
+                        }
+
+                        // Virtualized Diff Rows
+                        Rectangle {
+                            Layout.fillWidth: true
+                            Layout.fillHeight: true
+                            radius: AppleTheme.radiusSm
+                            color: AppleTheme.logBg
+
+                            ListView {
+                                id: diffListView
+                                anchors.fill: parent
+                                anchors.margins: 4
+                                clip: true
+                                model: fwDiff ? fwDiff.diffModel : null
+                                spacing: 0
+                                boundsBehavior: Flickable.StopAtBounds
+                                ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+
+                                delegate: Rectangle {
+                                    width: diffListView.width - 6
+                                    height: 23
+                                    radius: 4
+                                    color: {
+                                        if (index === fwDiffPage.selectedRow)
+                                            return AppleTheme.accentTint
+                                        if (hasDiff) {
+                                            if (rowKind === "LEFT_ONLY") return Qt.rgba(0.0, 0.44, 0.89, AppleTheme.dark ? 0.10 : 0.06)
+                                            if (rowKind === "RIGHT_ONLY") return Qt.rgba(0.19, 0.82, 0.35, AppleTheme.dark ? 0.10 : 0.06)
+                                            return Qt.rgba(1.0, 0.27, 0.23, AppleTheme.dark ? 0.10 : 0.06)
+                                        }
+                                        return (index % 2 === 1) ? Qt.rgba(0.5, 0.5, 0.55, 0.03) : "transparent"
+                                    }
+
+                                    // Left diff kind indicator bar
+                                    Rectangle {
+                                        anchors.left: parent.left
+                                        anchors.top: parent.top
+                                        anchors.bottom: parent.bottom
+                                        anchors.topMargin: 2
+                                        anchors.bottomMargin: 2
+                                        width: 3
+                                        radius: 1.5
+                                        visible: hasDiff
+                                        color: rowKind === "LEFT_ONLY" ? AppleTheme.accent
+                                             : (rowKind === "RIGHT_ONLY" ? AppleTheme.success
+                                             : (rowKind === "MIXED" ? AppleTheme.warning : AppleTheme.danger))
+                                    }
+
+                                    MouseArea {
+                                        anchors.fill: parent
+                                        onClicked: {
+                                            fwDiffPage.selectedRow = index
+                                            if (fwDiff) fwDiffPage.selectedDetail = fwDiff.inspectRow(index)
+                                        }
+                                    }
+
+                                    Row {
+                                        anchors.fill: parent
+                                        anchors.leftMargin: 10
+                                        anchors.rightMargin: 10
+                                        spacing: 12
+
+                                        Text {
+                                            width: 78
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            text: address
+                                            font.family: AppleTheme.fontMono
+                                            font.pixelSize: 11
+                                            font.bold: hasDiff
+                                            color: hasDiff ? AppleTheme.textPrimary : AppleTheme.textTertiary
+                                        }
+
+                                        Text {
+                                            width: 348
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            textFormat: Text.RichText
+                                            text: leftHexHtml
+                                            font.family: AppleTheme.fontMono
+                                            font.pixelSize: 11
+                                        }
+
+                                        Text {
+                                            width: 120
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            textFormat: Text.RichText
+                                            text: leftAsciiHtml
+                                            font.family: AppleTheme.fontMono
+                                            font.pixelSize: 11
+                                        }
+
+                                        Rectangle {
+                                            width: 1
+                                            height: 14
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            color: AppleTheme.hairline
+                                        }
+
+                                        Text {
+                                            width: 348
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            textFormat: Text.RichText
+                                            text: rightHexHtml
+                                            font.family: AppleTheme.fontMono
+                                            font.pixelSize: 11
+                                        }
+
+                                        Text {
+                                            width: 120
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            textFormat: Text.RichText
+                                            text: rightAsciiHtml
+                                            font.family: AppleTheme.fontMono
+                                            font.pixelSize: 11
+                                        }
+                                    }
+                                }
+
+                                // Empty / Drop-hint overlay
+                                ColumnLayout {
+                                    anchors.centerIn: parent
+                                    visible: diffListView.count === 0
+                                    spacing: 6
+
+                                    Label {
+                                        Layout.alignment: Qt.AlignHCenter
+                                        text: (fwDiff && fwDiff.hasComparison && fwDiff.diffRows === 0)
+                                              ? "No differences found — firmware images are identical"
+                                              : "Drag & drop two MCU firmware files here to compare"
+                                        font.family: AppleTheme.fontDisplay
+                                        font.pixelSize: 15
+                                        font.weight: Font.DemiBold
+                                        color: AppleTheme.textPrimary
+                                    }
+                                    Label {
+                                        Layout.alignment: Qt.AlignHCenter
+                                        text: "Supports BIN ↔ HEX ↔ S19 cross-format comparison at matching flash addresses."
+                                        font.pixelSize: 12
+                                        color: AppleTheme.textSecondary
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Bottom Row Inspector Footer
+                Rectangle {
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 28
+                    radius: AppleTheme.radiusSm
+                    color: AppleTheme.surfaceSubtle
+                    visible: fwDiff && fwDiff.hasComparison
+
+                    RowLayout {
+                        anchors.fill: parent
+                        anchors.leftMargin: 10
+                        anchors.rightMargin: 10
+                        spacing: 12
+
+                        Label {
+                            font.family: AppleTheme.fontMono
+                            font.pixelSize: 11
+                            font.bold: true
+                            color: AppleTheme.accent
+                            text: selectedDetail.address ? selectedDetail.address : "Click any row to inspect byte-level diffs"
+                        }
+
+                        Label {
+                            visible: !!selectedDetail.address
+                            font.family: AppleTheme.fontMono
+                            font.pixelSize: 11
+                            color: AppleTheme.textSecondary
+                            text: "u32[0]: " + (selectedDetail.leftWord0 || "—") + " → " + (selectedDetail.rightWord0 || "—")
+                        }
+
+                        Label {
+                            Layout.fillWidth: true
+                            visible: !!selectedDetail.diffList
+                            font.family: AppleTheme.fontMono
+                            font.pixelSize: 11
+                            color: AppleTheme.textPrimary
+                            elide: Text.ElideRight
+                            text: selectedDetail.diffList || ""
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

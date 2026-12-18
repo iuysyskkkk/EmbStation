@@ -1,0 +1,32 @@
+<RCC>
+    <qresource prefix="/">
+        <file alias="main.qml">../qml/main.qml</file>
+        <file>icons/app.png</file>
+        <file alias="theme/AppleTheme.qml">../qml/theme/AppleTheme.qml</file>
+        <file alias="components/AppleBadge.qml">../qml/components/AppleBadge.qml</file>
+        <file alias="components/AppleButton.qml">../qml/components/AppleButton.qml</file>
+        <file alias="components/AppleCard.qml">../qml/components/AppleCard.qml</file>
+        <file alias="components/AppleCheckBox.qml">../qml/components/AppleCheckBox.qml</file>
+        <file alias="components/AppleComboBox.qml">../qml/components/AppleComboBox.qml</file>
+        <file alias="components/AppleSegmentedControl.qml">../qml/components/AppleSegmentedControl.qml</file>
+        <file alias="components/AppleSlider.qml">../qml/components/AppleSlider.qml</file>
+        <file alias="components/AppleSwitch.qml">../qml/components/AppleSwitch.qml</file>
+        <file alias="components/AppleTextField.qml">../qml/components/AppleTextField.qml</file>
+        <file alias="components/SidebarNav.qml">../qml/components/SidebarNav.qml</file>
+        <file alias="tools/ble/BleToolPage.qml">../qml/tools/ble/BleToolPage.qml</file>
+        <file alias="tools/ble/BleSessionStore.qml">../qml/tools/ble/BleSessionStore.qml</file>
+        <file alias="tools/ble/BleScannerView.qml">../qml/tools/ble/BleScannerView.qml</file>
+        <file alias="tools/ble/BleDeviceCard.qml">../qml/tools/ble/BleDeviceCard.qml</file>
+        <file alias="tools/ble/BleSessionView.qml">../qml/tools/ble/BleSessionView.qml</file>
+        <file alias="tools/ble/BleGattView.qml">../qml/tools/ble/BleGattView.qml</file>
+        <file alias="tools/ble/BleLogView.qml">../qml/tools/ble/BleLogView.qml</file>
+        <file alias="tools/serial/SerialToolPage.qml">../qml/tools/serial/SerialToolPage.qml</file>
+        <file alias="tools/scope/ScopeToolPage.qml">../qml/tools/scope/ScopeToolPage.qml</file>
+        <file alias="tools/scope/ScopeSourceBar.qml">../qml/tools/scope/ScopeSourceBar.qml</file>
+        <file alias="tools/scope/ScopeChannelSidebar.qml">../qml/tools/scope/ScopeChannelSidebar.qml</file>
+        <file alias="tools/scope/ScopeCommandDrawer.qml">../qml/tools/scope/ScopeCommandDrawer.qml</file>
+        <file alias="tools/utility/protocol/ProtocolCalcPage.qml">../qml/tools/utility/protocol/ProtocolCalcPage.qml</file>
+        <file alias="tools/utility/firmware_diff/FirmwareDiffPage.qml">../qml/tools/utility/firmware_diff/FirmwareDiffPage.qml</file>
+        <file alias="tools/utility/crypto/CryptoCalcPage.qml">../qml/tools/utility/crypto/CryptoCalcPage.qml</file>
+    </qresource>
+</RCC>

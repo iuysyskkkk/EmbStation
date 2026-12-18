@@ -1,0 +1,77 @@
+QT += quick quickcontrols2 bluetooth serialport network
+
+TARGET = EmbStation
+CONFIG += c++17
+
+lessThan(QT_MAJOR_VERSION, 6) {
+    error(This project requires Qt 6.x. Please select a Qt 6.9 MSVC 2022 64-bit kit for Windows BLE support.)
+}
+
+DEFINES += QT_DEPRECATED_WARNINGS
+
+win32: LIBS += -ldwmapi -luser32 -lcomdlg32 -lole32 -lshell32
+
+INCLUDEPATH += $$PWD/src
+
+SOURCES += \
+    src/app/main.cpp \
+    src/app/AppBootstrap.cpp \
+    src/app/ToolRegistry.cpp \
+    src/core/ProtocolUtils.cpp \
+    src/core/ExportService.cpp \
+    src/core/ClipboardHelper.cpp \
+    src/core/WindowAppearanceHelper.cpp \
+    src/tools/ble/GattUuidRegistry.cpp \
+    src/tools/ble/BleService.cpp \
+    src/tools/ble/BleViewModel.cpp \
+    src/tools/serial/SerialLogModel.cpp \
+    src/tools/serial/SerialWorker.cpp \
+    src/tools/serial/SerialViewModel.cpp \
+    src/tools/scope/TelemetryProtocol.cpp \
+    src/tools/scope/TelemetrySource.cpp \
+    src/tools/scope/ScopeDataStore.cpp \
+    src/tools/scope/WavePlotItem.cpp \
+    src/tools/scope/ScopeViewModel.cpp \
+    src/tools/utility/protocol/ProtocolCalcViewModel.cpp \
+    src/tools/utility/firmware_diff/FirmwareImage.cpp \
+    src/tools/utility/firmware_diff/FirmwareDiffModel.cpp \
+    src/tools/utility/firmware_diff/FirmwareDiffViewModel.cpp \
+    src/tools/utility/crypto/CryptoEngine.cpp \
+    src/tools/utility/crypto/CryptoCalcViewModel.cpp
+
+HEADERS += \
+    src/app/AppBootstrap.h \
+    src/app/ToolDescriptor.h \
+    src/app/ToolRegistry.h \
+    src/core/ProtocolUtils.h \
+    src/core/ExportService.h \
+    src/core/ClipboardHelper.h \
+    src/core/WindowAppearanceHelper.h \
+    src/tools/ble/GattUuidRegistry.h \
+    src/tools/ble/BleService.h \
+    src/tools/ble/BleViewModel.h \
+    src/tools/serial/SerialLogModel.h \
+    src/tools/serial/SerialWorker.h \
+    src/tools/serial/SerialViewModel.h \
+    src/tools/scope/TelemetryProtocol.h \
+    src/tools/scope/TelemetrySource.h \
+    src/tools/scope/ScopeDataStore.h \
+    src/tools/scope/WavePlotItem.h \
+    src/tools/scope/ScopeViewModel.h \
+    src/tools/utility/protocol/ProtocolCalcViewModel.h \
+    src/tools/utility/firmware_diff/FirmwareImage.h \
+    src/tools/utility/firmware_diff/FirmwareDiffModel.h \
+    src/tools/utility/firmware_diff/FirmwareDiffViewModel.h \
+    src/tools/utility/crypto/CryptoEngine.h \
+    src/tools/utility/crypto/CryptoCalcViewModel.h
+
+RESOURCES += resources/qml.qrc
+
+RC_ICONS += resources/icons/app.ico
+
+QML_IMPORT_PATH =
+QML_DESIGNER_IMPORT_PATH =
+
+qnx: target.path = /tmp/$${TARGET}/bin
+else: unix:!android: target.path = /opt/$${TARGET}/bin
+!isEmpty(target.path): INSTALLS += target

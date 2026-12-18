@@ -1,0 +1,1024 @@
+#include "BleService.h"
+#include "GattUuidRegistry.h"
+#include "core/ExportService.h"
+#include "core/ProtocolUtils.h"
+
+#include <QBluetoothAddress>
+#include <QBluetoothUuid>
+#include <QDateTime>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QStringList>
+
+namespace {
+bool maybeLeDevice(const QBluetoothDeviceInfo &info)
+{
+    const auto cfg = info.coreConfigurations();
+    if (cfg & QBluetoothDeviceInfo::LowEnergyCoreConfiguration)
+        return true;
+    if (cfg == QBluetoothDeviceInfo::UnknownCoreConfiguration)
+        return true;
+    return false;
+}
+
+QString propertiesToText(QLowEnergyCharacteristic::PropertyTypes props)
+{
+    QStringList out;
+    if (props & QLowEnergyCharacteristic::Read) out << QStringLiteral("R");
+    if (props & QLowEnergyCharacteristic::Write) out << QStringLiteral("W");
+    if (props & QLowEnergyCharacteristic::WriteNoResponse) out << QStringLiteral("WWR");
+    if (props & QLowEnergyCharacteristic::Notify) out << QStringLiteral("N");
+    if (props & QLowEnergyCharacteristic::Indicate) out << QStringLiteral("I");
+    return out.join(QStringLiteral(","));
+}
+
+QString descriptorPropertiesToText(const QLowEnergyDescriptor &descriptor)
+{
+    bool ok = false;
+    const quint16 shortUuid = descriptor.uuid().toUInt16(&ok);
+    if (!ok)
+        return QStringLiteral("R,W");
+
+    switch (shortUuid) {
+    case 0x2900:
+    case 0x2904:
+    case 0x2905:
+    case 0x2906:
+    case 0x2907:
+    case 0x2908:
+        return QStringLiteral("R");
+    default:
+        return QStringLiteral("R,W");
+    }
+}
+
+QString characteristicNodeKey(const QString &serviceUuid,
+                              const QLowEnergyCharacteristic &ch,
+                              int characteristicIndex)
+{
+    return QStringLiteral("CH|%1|%2|%3")
+        .arg(serviceUuid,
+             GattUuidRegistry::formatUuidFull(ch.uuid()),
+             QString::number(characteristicIndex));
+}
+
+QString descriptorNodeKey(const QString &characteristicKey,
+                          const QLowEnergyDescriptor &desc,
+                          int descriptorIndex)
+{
+    return QStringLiteral("DS|%1|%2|%3")
+        .arg(characteristicKey,
+             GattUuidRegistry::formatUuidFull(desc.uuid()),
+             QString::number(descriptorIndex));
+}
+
+QString deviceDisplayName(const QBluetoothDeviceInfo &info)
+{
+    return info.name().trimmed().isEmpty() ? QStringLiteral("N/A") : info.name().trimmed();
+}
+
+QString deviceKey(const QBluetoothDeviceInfo &info)
+{
+    if (!info.deviceUuid().isNull())
+        return QStringLiteral("UUID:") + info.deviceUuid().toString(QUuid::WithoutBraces);
+    const QString address = info.address().toString();
+    if (!address.isEmpty())
+        return QStringLiteral("ADDR:") + address;
+    return QStringLiteral("NAME:") + deviceDisplayName(info);
+}
+
+QString deviceDisplayAddress(const QBluetoothDeviceInfo &info)
+{
+    const QString address = info.address().toString();
+    if (!address.isEmpty())
+        return address;
+    if (!info.deviceUuid().isNull())
+        return info.deviceUuid().toString(QUuid::WithoutBraces);
+    return QStringLiteral("UNKNOWN");
+}
+
+QString coreConfigToText(QBluetoothDeviceInfo::CoreConfigurations cfg)
+{
+    QStringList out;
+    if (cfg & QBluetoothDeviceInfo::BaseRateCoreConfiguration) out << QStringLiteral("BR/EDR");
+    if (cfg & QBluetoothDeviceInfo::LowEnergyCoreConfiguration) out << QStringLiteral("LE");
+    if (cfg == QBluetoothDeviceInfo::UnknownCoreConfiguration) out << QStringLiteral("Unknown");
+    return out.isEmpty() ? QStringLiteral("None") : out.join(QStringLiteral("|"));
+}
+
+QString discoveryMethodsToText(QBluetoothDeviceDiscoveryAgent::DiscoveryMethods methods)
+{
+    QStringList out;
+    if (methods & QBluetoothDeviceDiscoveryAgent::ClassicMethod) out << QStringLiteral("Classic");
+    if (methods & QBluetoothDeviceDiscoveryAgent::LowEnergyMethod) out << QStringLiteral("LE");
+    return out.isEmpty() ? QStringLiteral("None") : out.join(QStringLiteral("|"));
+}
+} // namespace
+
+BleService::BleService(ExportService *exportService, QObject *parent)
+    : QObject(parent)
+    , m_exportService(exportService)
+{
+    ensureDiscoveryAgent();
+
+    m_connectTimeoutTimer.setSingleShot(true);
+    m_connectTimeoutTimer.setInterval(m_connectTimeoutMs);
+    connect(&m_connectTimeoutTimer, &QTimer::timeout, this, &BleService::onConnectTimeout);
+
+    m_reconnectTimer.setSingleShot(true);
+    m_reconnectTimer.setInterval(m_reconnectIntervalMs);
+    connect(&m_reconnectTimer, &QTimer::timeout, this, &BleService::onReconnectTimer);
+}
+
+BleService::~BleService()
+{
+    m_connectTimeoutTimer.stop();
+    m_reconnectTimer.stop();
+    if (m_discoveryAgent && m_discoveryAgent->isActive())
+        m_discoveryAgent->stop();
+}
+
+QString BleService::nowTimestamp()
+{
+    return QDateTime::currentDateTime().toString(QStringLiteral("HH:mm:ss.zzz"));
+}
+
+void BleService::startScan()
+{
+    ensureDiscoveryAgent();
+    if (!m_discoveryAgent)
+        return;
+
+    if (m_discoveryAgent->isActive())
+        m_discoveryAgent->stop();
+
+    m_discoveredDevices.clear();
+    m_lastSeenElapsedMs.clear();
+    m_scanClock.restart();
+
+    const auto methods = m_discoveryAgent->supportedDiscoveryMethods();
+    if (methods == QBluetoothDeviceDiscoveryAgent::NoMethod) {
+        emit ioEvent(QStringLiteral("Event"), QStringLiteral("BLE"), QStringLiteral("ScanConfig"),
+                     QStringLiteral("ERROR"),
+                     QStringLiteral("No Bluetooth discovery method available (use MSVC 2022 WinRT build)."));
+        emit errorOccurred(QStringLiteral("Bluetooth adapter unavailable: no discovery method."));
+        m_scanning = false;
+        emit scanStateChanged(false);
+        return;
+    }
+
+    emit ioEvent(QStringLiteral("Event"), QStringLiteral("BLE"), QStringLiteral("ScanConfig"),
+                 QStringLiteral("INFO"),
+                 QStringLiteral("timeoutMs=%1 supported=%2")
+                     .arg(m_discoveryAgent->lowEnergyDiscoveryTimeout())
+                     .arg(discoveryMethodsToText(methods)));
+
+    if (methods & QBluetoothDeviceDiscoveryAgent::LowEnergyMethod) {
+        m_discoveryAgent->start(QBluetoothDeviceDiscoveryAgent::LowEnergyMethod);
+    } else {
+        m_discoveryAgent->start();
+        emit errorOccurred(QStringLiteral("LE-only scan unsupported; falling back to generic scan"));
+    }
+
+    m_scanning = true;
+    emit scanStateChanged(true);
+}
+
+void BleService::stopScan()
+{
+    if (m_discoveryAgent && m_discoveryAgent->isActive())
+        m_discoveryAgent->stop();
+    if (m_scanning) {
+        m_scanning = false;
+        emit scanStateChanged(false);
+    }
+}
+
+void BleService::connectToDevice(const QString &address)
+{
+    if (m_discoveryAgent && m_discoveryAgent->isActive()) {
+        m_discoveryAgent->stop();
+        m_scanning = false;
+        emit scanStateChanged(false);
+    }
+
+    m_reconnectTimer.stop();
+    m_connectTimeoutTimer.stop();
+    m_userInitiatedDisconnect = false;
+
+    QString matchKey;
+    if (m_discoveredDevices.contains(address)) {
+        matchKey = address;
+    } else {
+        for (auto it = m_discoveredDevices.cbegin(); it != m_discoveredDevices.cend(); ++it) {
+            const QBluetoothDeviceInfo &info = it.value();
+            if (deviceDisplayAddress(info).compare(address, Qt::CaseInsensitive) == 0
+                || info.address().toString().compare(address, Qt::CaseInsensitive) == 0
+                || (!info.deviceUuid().isNull()
+                    && info.deviceUuid().toString(QUuid::WithoutBraces).compare(address, Qt::CaseInsensitive) == 0)) {
+                matchKey = it.key();
+                break;
+            }
+        }
+    }
+
+    if (matchKey.isEmpty()) {
+        emit errorOccurred(QStringLiteral("Device not found in scan cache: %1").arg(address));
+        return;
+    }
+
+    const QBluetoothDeviceInfo info = m_discoveredDevices.value(matchKey);
+    const QString canonicalAddress = deviceDisplayAddress(info);
+
+    if (m_controllers.contains(canonicalAddress)) {
+        auto *existing = m_controllers.take(canonicalAddress);
+        clearServicesForAddress(canonicalAddress);
+        existing->disconnect(this);
+        existing->disconnectFromDevice();
+        existing->deleteLater();
+    }
+
+    auto *controller = QLowEnergyController::createCentral(info, this);
+    m_controllers.insert(canonicalAddress, controller);
+    m_activeAddress = canonicalAddress;
+    m_activeDeviceName = deviceDisplayName(info);
+    m_mtu = 23;
+    emit mtuChanged(m_mtu);
+
+    connect(controller, &QLowEnergyController::connected, this, &BleService::onControllerConnected);
+    connect(controller, &QLowEnergyController::disconnected, this, &BleService::onControllerDisconnected);
+    connect(controller, &QLowEnergyController::errorOccurred, this, &BleService::onControllerError);
+    connect(controller, &QLowEnergyController::mtuChanged, this, &BleService::onControllerMtuChanged);
+    connect(controller, &QLowEnergyController::serviceDiscovered, this, &BleService::onServiceDiscovered);
+    connect(controller, &QLowEnergyController::discoveryFinished, this, &BleService::onServiceDiscoveryFinished);
+
+    emit gattReset();
+    updateConnectState(canonicalAddress, QStringLiteral("Connecting"),
+                       QStringLiteral("Connecting to %1...").arg(m_activeDeviceName));
+    m_connectTimeoutTimer.start(m_connectTimeoutMs);
+    controller->connectToDevice();
+}
+
+void BleService::reconnectCurrentDevice()
+{
+    if (m_activeAddress.isEmpty()) {
+        emit errorOccurred(QStringLiteral("No active BLE device to reconnect"));
+        return;
+    }
+    m_reconnectAttempts = 0;
+    connectToDevice(m_activeAddress);
+}
+
+void BleService::disconnectCurrentDevice()
+{
+    m_userInitiatedDisconnect = true;
+    m_connectTimeoutTimer.stop();
+    m_reconnectTimer.stop();
+    m_reconnectAttempts = 0;
+
+    if (m_activeAddress.isEmpty())
+        return;
+
+    auto *controller = m_controllers.value(m_activeAddress, nullptr);
+    if (controller && controller->state() != QLowEnergyController::UnconnectedState)
+        controller->disconnectFromDevice();
+    else
+        updateConnectState(m_activeAddress, QStringLiteral("Disconnected"), QStringLiteral("Disconnected"));
+}
+
+void BleService::readNode(const QString &nodeType, const QString &nodeKey)
+{
+    if (nodeType == QStringLiteral("Characteristic")) {
+        const auto ref = findCharacteristic(nodeKey);
+        if (!ref.service || !ref.characteristic.isValid()) {
+            emit ioEvent(QStringLiteral("Event"), QStringLiteral("Characteristic"), QStringLiteral("Read"),
+                         QStringLiteral("ERROR"), QStringLiteral("Characteristic not found"));
+            return;
+        }
+        emit ioEvent(QStringLiteral("Event"), QStringLiteral("Characteristic"), QStringLiteral("Read"),
+                     QStringLiteral("RUNNING"), GattUuidRegistry::formatUuidShort(ref.characteristic.uuid()));
+        ref.service->readCharacteristic(ref.characteristic);
+        return;
+    }
+
+    if (nodeType == QStringLiteral("Descriptor")) {
+        const auto ref = findDescriptor(nodeKey);
+        if (!ref.service || !ref.descriptor.isValid()) {
+            emit ioEvent(QStringLiteral("Event"), QStringLiteral("Descriptor"), QStringLiteral("DescRead"),
+                         QStringLiteral("ERROR"), QStringLiteral("Descriptor not found"));
+            return;
+        }
+        emit ioEvent(QStringLiteral("Event"), QStringLiteral("Descriptor"), QStringLiteral("DescRead"),
+                     QStringLiteral("RUNNING"), GattUuidRegistry::formatUuidShort(ref.descriptor.uuid()));
+        ref.service->readDescriptor(ref.descriptor);
+        return;
+    }
+}
+
+void BleService::writeNode(const QString &nodeType,
+                           const QString &nodeKey,
+                           const QString &payload,
+                           bool withResponse,
+                           const QString &format)
+{
+    bool ok = true;
+    const QByteArray bytes = encodePayload(payload, format, &ok);
+    if (!ok) {
+        emit ioEvent(QStringLiteral("Event"), nodeType, QStringLiteral("Write"),
+                     QStringLiteral("ERROR"), QStringLiteral("Invalid %1 payload").arg(format));
+        emit errorOccurred(QStringLiteral("Invalid %1 payload").arg(format));
+        return;
+    }
+
+    if (nodeType == QStringLiteral("Characteristic")) {
+        const auto ref = findCharacteristic(nodeKey);
+        if (!ref.service || !ref.characteristic.isValid()) {
+            emit ioEvent(QStringLiteral("Event"), QStringLiteral("Characteristic"), QStringLiteral("Write"),
+                         QStringLiteral("ERROR"), QStringLiteral("Characteristic not found"));
+            return;
+        }
+        const auto mode = withResponse
+            ? QLowEnergyService::WriteWithResponse
+            : QLowEnergyService::WriteWithoutResponse;
+        const QString shortId = GattUuidRegistry::formatUuidShort(ref.characteristic.uuid());
+        emit ioEvent(QStringLiteral("TX"), QStringLiteral("Characteristic"),
+                     withResponse ? QStringLiteral("WriteReq") : QStringLiteral("WriteCmd"),
+                     withResponse ? QStringLiteral("RUNNING") : QStringLiteral("OK"),
+                     shortId + QStringLiteral(" <- ") + ProtocolUtils::formatHex(bytes));
+        ref.service->writeCharacteristic(ref.characteristic, bytes, mode);
+        return;
+    }
+
+    if (nodeType == QStringLiteral("Descriptor")) {
+        const auto ref = findDescriptor(nodeKey);
+        if (!ref.service || !ref.descriptor.isValid()) {
+            emit ioEvent(QStringLiteral("Event"), QStringLiteral("Descriptor"), QStringLiteral("DescWrite"),
+                         QStringLiteral("ERROR"), QStringLiteral("Descriptor not found"));
+            return;
+        }
+        const QString shortId = GattUuidRegistry::formatUuidShort(ref.descriptor.uuid());
+        emit ioEvent(QStringLiteral("TX"), QStringLiteral("Descriptor"), QStringLiteral("DescWrite"),
+                     QStringLiteral("RUNNING"), shortId + QStringLiteral(" <- ") + ProtocolUtils::formatHex(bytes));
+        ref.service->writeDescriptor(ref.descriptor, bytes);
+    }
+}
+
+void BleService::subscribeNode(const QString &nodeKey, bool enableIndicate)
+{
+    const auto ref = findCharacteristic(nodeKey);
+    if (!ref.service || !ref.characteristic.isValid()) {
+        emit ioEvent(QStringLiteral("Event"), QStringLiteral("Characteristic"), QStringLiteral("Subscribe"),
+                     QStringLiteral("ERROR"), QStringLiteral("Characteristic not found"));
+        return;
+    }
+    auto cccd = ref.characteristic.clientCharacteristicConfiguration();
+    if (!cccd.isValid())
+        cccd = ref.characteristic.descriptor(QBluetoothUuid::DescriptorType::ClientCharacteristicConfiguration);
+    if (!cccd.isValid()) {
+        emit ioEvent(QStringLiteral("Event"), QStringLiteral("Characteristic"), QStringLiteral("Subscribe"),
+                     QStringLiteral("ERROR"), QStringLiteral("CCCD (0x2902) not found"));
+        return;
+    }
+    const QByteArray value = enableIndicate
+        ? QLowEnergyCharacteristic::CCCDEnableIndication
+        : QLowEnergyCharacteristic::CCCDEnableNotification;
+    emit ioEvent(QStringLiteral("Event"), QStringLiteral("Characteristic"), QStringLiteral("Subscribe"),
+                 QStringLiteral("RUNNING"),
+                 GattUuidRegistry::formatUuidShort(ref.characteristic.uuid())
+                     + QStringLiteral(" mode=") + (enableIndicate ? QStringLiteral("Indicate") : QStringLiteral("Notify")));
+    ref.service->writeDescriptor(cccd, value);
+}
+
+void BleService::unsubscribeNode(const QString &nodeKey)
+{
+    const auto ref = findCharacteristic(nodeKey);
+    if (!ref.service || !ref.characteristic.isValid())
+        return;
+    auto cccd = ref.characteristic.clientCharacteristicConfiguration();
+    if (!cccd.isValid())
+        cccd = ref.characteristic.descriptor(QBluetoothUuid::DescriptorType::ClientCharacteristicConfiguration);
+    if (!cccd.isValid())
+        return;
+    emit ioEvent(QStringLiteral("Event"), QStringLiteral("Characteristic"), QStringLiteral("Unsubscribe"),
+                 QStringLiteral("RUNNING"), GattUuidRegistry::formatUuidShort(ref.characteristic.uuid()));
+    ref.service->writeDescriptor(cccd, QLowEnergyCharacteristic::CCCDDisable);
+}
+
+void BleService::setAutoReconnect(bool enabled)
+{
+    if (m_autoReconnect == enabled) return;
+    m_autoReconnect = enabled;
+    if (!m_autoReconnect) m_reconnectTimer.stop();
+    emit settingsChanged();
+}
+
+void BleService::setReconnectIntervalMs(int ms)
+{
+    const int clamped = qBound(1000, ms, 60000);
+    if (m_reconnectIntervalMs == clamped) return;
+    m_reconnectIntervalMs = clamped;
+    m_reconnectTimer.setInterval(m_reconnectIntervalMs);
+    emit settingsChanged();
+}
+
+void BleService::setMaxReconnectAttempts(int maxAttempts)
+{
+    const int clamped = qBound(1, maxAttempts, 50);
+    if (m_maxReconnectAttempts == clamped) return;
+    m_maxReconnectAttempts = clamped;
+    emit settingsChanged();
+}
+
+void BleService::setConnectTimeoutMs(int ms)
+{
+    const int clamped = qBound(3000, ms, 60000);
+    if (m_connectTimeoutMs == clamped) return;
+    m_connectTimeoutMs = clamped;
+    m_connectTimeoutTimer.setInterval(m_connectTimeoutMs);
+    emit settingsChanged();
+}
+
+void BleService::exportScanDevicesAsync(const QString &format,
+                                        const QVariantList &devices,
+                                        const QString &targetPath)
+{
+    if (!m_exportService)
+        return;
+
+    const QString fmt = format.trimmed().toUpper();
+    const QString suffix = (fmt == QStringLiteral("JSON")) ? QStringLiteral("json") : QStringLiteral("csv");
+    const QString filePath = ExportService::resolveFilePath(targetPath, QStringLiteral("ble-scan"), suffix);
+
+    m_exportService->writeAsync(filePath, [fmt, devices]() -> QByteArray {
+        if (fmt == QStringLiteral("JSON")) {
+            QJsonArray arr;
+            for (const QVariant &v : devices)
+                arr.push_back(QJsonObject::fromVariantMap(v.toMap()));
+            return QJsonDocument(arr).toJson(QJsonDocument::Indented);
+        }
+        QByteArray out;
+        out.append("name,address,rssi,connectable,manufacturer,advIntervalMs,updatedAt,services\n");
+        for (const QVariant &v : devices) {
+            const QVariantMap m = v.toMap();
+            out.append(ProtocolUtils::makeCsvField(m.value(QStringLiteral("name")).toString()).toUtf8());
+            out.append(',');
+            out.append(ProtocolUtils::makeCsvField(m.value(QStringLiteral("address")).toString()).toUtf8());
+            out.append(',');
+            out.append(QByteArray::number(m.value(QStringLiteral("rssi")).toInt()));
+            out.append(',');
+            out.append(m.value(QStringLiteral("connectable")).toBool() ? "true" : "false");
+            out.append(',');
+            out.append(ProtocolUtils::makeCsvField(m.value(QStringLiteral("manufacturer")).toString()).toUtf8());
+            out.append(',');
+            out.append(QByteArray::number(m.value(QStringLiteral("lastSeenMs")).toInt()));
+            out.append(',');
+            out.append(ProtocolUtils::makeCsvField(m.value(QStringLiteral("updatedAt")).toString()).toUtf8());
+            out.append(',');
+            out.append(ProtocolUtils::makeCsvField(m.value(QStringLiteral("servicesSummary")).toString()).toUtf8());
+            out.append('\n');
+        }
+        return out;
+    }, [this](bool ok, const QString &path, const QString &err) {
+        if (ok)
+            emit ioEvent(QStringLiteral("Event"), QStringLiteral("BLE"), QStringLiteral("ExportScan"), QStringLiteral("OK"), path);
+        else
+            emit errorOccurred(err);
+        emit exportFinished(ok, path, err);
+    });
+}
+
+void BleService::exportSessionLogsAsync(const QString &format,
+                                        const QVariantList &logs,
+                                        const QString &targetPath)
+{
+    if (!m_exportService)
+        return;
+
+    const QString fmt = format.trimmed().toUpper();
+    const QString suffix = (fmt == QStringLiteral("JSON")) ? QStringLiteral("json") : QStringLiteral("csv");
+    const QString filePath = ExportService::resolveFilePath(targetPath, QStringLiteral("ble-session-log"), suffix);
+
+    m_exportService->writeAsync(filePath, [fmt, logs]() -> QByteArray {
+        if (fmt == QStringLiteral("JSON")) {
+            QJsonArray arr;
+            for (const QVariant &v : logs)
+                arr.push_back(QJsonObject::fromVariantMap(v.toMap()));
+            return QJsonDocument(arr).toJson(QJsonDocument::Indented);
+        }
+        QByteArray out;
+        out.append("timestamp,direction,objectType,operation,status,payload\n");
+        for (const QVariant &v : logs) {
+            const QVariantMap m = v.toMap();
+            out.append(ProtocolUtils::makeCsvField(m.value(QStringLiteral("timestamp")).toString()).toUtf8());
+            out.append(',');
+            out.append(ProtocolUtils::makeCsvField(m.value(QStringLiteral("direction")).toString()).toUtf8());
+            out.append(',');
+            out.append(ProtocolUtils::makeCsvField(m.value(QStringLiteral("objectType")).toString()).toUtf8());
+            out.append(',');
+            out.append(ProtocolUtils::makeCsvField(m.value(QStringLiteral("operation")).toString()).toUtf8());
+            out.append(',');
+            out.append(ProtocolUtils::makeCsvField(m.value(QStringLiteral("status")).toString()).toUtf8());
+            out.append(',');
+            out.append(ProtocolUtils::makeCsvField(m.value(QStringLiteral("payload")).toString()).toUtf8());
+            out.append('\n');
+        }
+        return out;
+    }, [this](bool ok, const QString &path, const QString &err) {
+        if (ok)
+            emit ioEvent(QStringLiteral("Event"), QStringLiteral("BLE"), QStringLiteral("ExportLog"), QStringLiteral("OK"), path);
+        else
+            emit errorOccurred(err);
+        emit exportFinished(ok, path, err);
+    });
+}
+
+void BleService::clearServicesForAddress(const QString &address)
+{
+    m_characteristics.clear();
+    m_descriptors.clear();
+    if (!m_services.contains(address))
+        return;
+    const auto list = m_services.take(address);
+    for (auto *svc : list) {
+        if (!svc) continue;
+        m_serviceToAddress.remove(svc);
+        m_serviceToUuid.remove(svc);
+        svc->disconnect(this);
+        svc->deleteLater();
+    }
+}
+
+void BleService::updateConnectState(const QString &address, const QString &state, const QString &message)
+{
+    m_connectState = state;
+    emit connectionStateChanged(address, state, message);
+}
+
+void BleService::scheduleReconnectIfEnabled(const QString &reason)
+{
+    if (!m_autoReconnect || m_userInitiatedDisconnect || m_activeAddress.isEmpty())
+        return;
+    if (m_reconnectAttempts >= m_maxReconnectAttempts) {
+        emit ioEvent(QStringLiteral("Event"), QStringLiteral("BLE"), QStringLiteral("AutoReconnect"),
+                     QStringLiteral("ERROR"), QStringLiteral("Max reconnect attempts (%1) reached").arg(m_maxReconnectAttempts));
+        return;
+    }
+    ++m_reconnectAttempts;
+    updateConnectState(m_activeAddress, QStringLiteral("Reconnecting"),
+                       QStringLiteral("%1 — retry %2/%3").arg(reason).arg(m_reconnectAttempts).arg(m_maxReconnectAttempts));
+    m_reconnectTimer.start(m_reconnectIntervalMs);
+}
+
+BleService::CharacteristicRef BleService::findCharacteristic(const QString &nodeKey) const
+{
+    return m_characteristics.value(nodeKey);
+}
+
+BleService::DescriptorRef BleService::findDescriptor(const QString &nodeKey) const
+{
+    return m_descriptors.value(nodeKey);
+}
+
+QString BleService::findCharacteristicKey(QLowEnergyService *service, const QLowEnergyCharacteristic &ch) const
+{
+    for (auto it = m_characteristics.cbegin(); it != m_characteristics.cend(); ++it) {
+        if (it.value().service == service && it.value().characteristic == ch)
+            return it.key();
+    }
+    for (auto it = m_characteristics.cbegin(); it != m_characteristics.cend(); ++it) {
+        if (it.value().service == service && it.value().characteristic.uuid() == ch.uuid())
+            return it.key();
+    }
+    return QString();
+}
+
+QString BleService::findDescriptorKey(QLowEnergyService *service, const QLowEnergyDescriptor &desc) const
+{
+    for (auto it = m_descriptors.cbegin(); it != m_descriptors.cend(); ++it) {
+        if (it.value().service == service && it.value().descriptor == desc)
+            return it.key();
+    }
+    for (auto it = m_descriptors.cbegin(); it != m_descriptors.cend(); ++it) {
+        if (it.value().service == service && it.value().descriptor.uuid() == desc.uuid())
+            return it.key();
+    }
+    return QString();
+}
+
+QString BleService::findCharacteristicKeyForCccd(QLowEnergyService *service, const QLowEnergyDescriptor &desc) const
+{
+    for (auto it = m_descriptors.cbegin(); it != m_descriptors.cend(); ++it) {
+        if (it.value().service == service && it.value().descriptor == desc)
+            return it.value().characteristicKey;
+    }
+    return QString();
+}
+
+QByteArray BleService::encodePayload(const QString &payload, const QString &format, bool *ok) const
+{
+    if (ok) *ok = true;
+    if (format.compare(QStringLiteral("HEX"), Qt::CaseInsensitive) == 0)
+        return ProtocolUtils::parseHexPayload(payload, ok);
+    return payload.toUtf8();
+}
+
+QString BleService::serviceErrorToText(QLowEnergyService::ServiceError error)
+{
+    switch (error) {
+    case QLowEnergyService::NoError:
+        return QStringLiteral("NoError");
+    case QLowEnergyService::OperationError:
+        return QStringLiteral("OperationError (invalid service state or unsupported operation)");
+    case QLowEnergyService::CharacteristicWriteError:
+        return QStringLiteral("CharacteristicWriteError (rejected: check pairing/encryption, permissions, or payload length)");
+    case QLowEnergyService::DescriptorWriteError:
+        return QStringLiteral("DescriptorWriteError (rejected: device likely requires Bluetooth pairing/encryption in Windows Settings, e.g. iOS Battery/ANCS)");
+    case QLowEnergyService::CharacteristicReadError:
+        return QStringLiteral("CharacteristicReadError (rejected: device may require pairing/encryption or read is not permitted)");
+    case QLowEnergyService::DescriptorReadError:
+        return QStringLiteral("DescriptorReadError (rejected: check pairing/encryption or descriptor permissions)");
+    default:
+        return QStringLiteral("ServiceError(%1)").arg(static_cast<int>(error));
+    }
+}
+
+QString BleService::controllerErrorToText(QLowEnergyController::Error error)
+{
+    switch (error) {
+    case QLowEnergyController::NoError: return QStringLiteral("NoError");
+    case QLowEnergyController::UnknownRemoteDeviceError: return QStringLiteral("UnknownRemoteDeviceError");
+    case QLowEnergyController::NetworkError: return QStringLiteral("NetworkError");
+    case QLowEnergyController::InvalidBluetoothAdapterError: return QStringLiteral("InvalidBluetoothAdapterError");
+    case QLowEnergyController::ConnectionError: return QStringLiteral("ConnectionError");
+    case QLowEnergyController::RemoteHostClosedError: return QStringLiteral("RemoteHostClosedError");
+    case QLowEnergyController::AuthorizationError: return QStringLiteral("AuthorizationError");
+    case QLowEnergyController::MissingPermissionsError: return QStringLiteral("MissingPermissionsError");
+    default: return QStringLiteral("ControllerError(%1)").arg(static_cast<int>(error));
+    }
+}
+
+QVariantMap BleService::toDeviceMap(const QBluetoothDeviceInfo &info, int advIntervalMs) const
+{
+    QVariantMap device;
+    device.insert(QStringLiteral("name"), deviceDisplayName(info));
+    device.insert(QStringLiteral("address"), deviceDisplayAddress(info));
+    device.insert(QStringLiteral("rssi"), info.rssi());
+    device.insert(QStringLiteral("bonded"), false);
+    device.insert(QStringLiteral("connectable"), maybeLeDevice(info));
+    device.insert(QStringLiteral("lastSeenMs"), advIntervalMs);
+    device.insert(QStringLiteral("updatedAt"), nowTimestamp());
+
+    QStringList manuList;
+    QStringList advHexParts;
+    const auto manuData = info.manufacturerData();
+    for (auto it = manuData.cbegin(); it != manuData.cend(); ++it) {
+        const quint16 cid = it.key();
+        const QString cname = GattUuidRegistry::companyName(cid);
+        if (!manuList.contains(cname))
+            manuList << cname;
+        if (!it.value().isEmpty()) {
+            advHexParts << (QStringLiteral("%1:").arg(cid, 4, 16, QLatin1Char('0')).toUpper()
+                            + ProtocolUtils::formatHex(it.value()));
+        }
+    }
+    const auto svcData = info.serviceData();
+    for (auto it = svcData.cbegin(); it != svcData.cend(); ++it) {
+        if (!it.value().isEmpty()) {
+            advHexParts << (GattUuidRegistry::formatUuidShort(it.key())
+                            + QLatin1Char(':') + ProtocolUtils::formatHex(it.value()));
+        }
+    }
+    device.insert(QStringLiteral("manufacturer"), manuList.join(QStringLiteral(", ")));
+    device.insert(QStringLiteral("advDataHex"), advHexParts.join(QStringLiteral(" | ")));
+
+    QStringList svcList;
+    const auto advServices = info.serviceUuids();
+    for (const auto &su : advServices)
+        svcList << GattUuidRegistry::formatUuidShort(su);
+    device.insert(QStringLiteral("serviceCount"), advServices.size());
+    device.insert(QStringLiteral("servicesSummary"), svcList.join(QStringLiteral(", ")));
+    return device;
+}
+
+void BleService::ensureDiscoveryAgent()
+{
+    if (m_discoveryAgent)
+        return;
+    m_discoveryAgent = new QBluetoothDeviceDiscoveryAgent(this);
+    m_discoveryAgent->setLowEnergyDiscoveryTimeout(20000);
+    connect(m_discoveryAgent, &QBluetoothDeviceDiscoveryAgent::deviceDiscovered, this, &BleService::onDeviceDiscovered);
+    connect(m_discoveryAgent, &QBluetoothDeviceDiscoveryAgent::deviceUpdated, this, &BleService::onDeviceUpdated);
+    connect(m_discoveryAgent, &QBluetoothDeviceDiscoveryAgent::finished, this, &BleService::onDiscoveryFinished);
+    connect(m_discoveryAgent, &QBluetoothDeviceDiscoveryAgent::errorOccurred, this, &BleService::onDiscoveryError);
+}
+
+void BleService::onDeviceDiscovered(const QBluetoothDeviceInfo &info)
+{
+    const QString key = deviceKey(info);
+    const qint64 nowMs = m_scanClock.isValid() ? m_scanClock.elapsed() : 0;
+    const int intervalMs = m_lastSeenElapsedMs.contains(key)
+        ? static_cast<int>(qMax<qint64>(0, nowMs - m_lastSeenElapsedMs.value(key))) : 0;
+    m_lastSeenElapsedMs.insert(key, nowMs);
+    m_discoveredDevices.insert(key, info);
+
+    emit ioEvent(QStringLiteral("Event"), QStringLiteral("BLE"), QStringLiteral("ScanDevice"), QStringLiteral("OK"),
+                 QStringLiteral("name=%1 addr=%2 rssi=%3 cfg=%4")
+                     .arg(deviceDisplayName(info), deviceDisplayAddress(info))
+                     .arg(info.rssi())
+                     .arg(coreConfigToText(info.coreConfigurations())));
+    emit deviceDiscovered(QVariant(toDeviceMap(info, intervalMs)));
+}
+
+void BleService::onDeviceUpdated(const QBluetoothDeviceInfo &info, QBluetoothDeviceInfo::Fields updatedFields)
+{
+    const QString key = deviceKey(info);
+    const qint64 nowMs = m_scanClock.isValid() ? m_scanClock.elapsed() : 0;
+    const int intervalMs = m_lastSeenElapsedMs.contains(key)
+        ? static_cast<int>(qMax<qint64>(0, nowMs - m_lastSeenElapsedMs.value(key))) : 0;
+    m_lastSeenElapsedMs.insert(key, nowMs);
+    m_discoveredDevices.insert(key, info);
+
+    emit ioEvent(QStringLiteral("Event"), QStringLiteral("BLE"), QStringLiteral("ScanUpdate"), QStringLiteral("INFO"),
+                 QStringLiteral("name=%1 addr=%2 rssi=%3 fields=0x%4")
+                     .arg(deviceDisplayName(info), deviceDisplayAddress(info))
+                     .arg(info.rssi())
+                     .arg(static_cast<quint32>(updatedFields), 0, 16));
+    emit deviceDiscovered(QVariant(toDeviceMap(info, intervalMs)));
+}
+
+void BleService::onDiscoveryFinished()
+{
+    m_scanning = false;
+    emit ioEvent(QStringLiteral("Event"), QStringLiteral("BLE"), QStringLiteral("ScanFinished"), QStringLiteral("OK"),
+                 QStringLiteral("discovered=%1").arg(m_discoveredDevices.size()));
+    emit scanStateChanged(false);
+}
+
+void BleService::onDiscoveryError(QBluetoothDeviceDiscoveryAgent::Error error)
+{
+    m_scanning = false;
+    emit ioEvent(QStringLiteral("Event"), QStringLiteral("BLE"), QStringLiteral("ScanError"), QStringLiteral("ERROR"),
+                 QStringLiteral("code=%1").arg(static_cast<int>(error)));
+    emit scanStateChanged(false);
+    if (m_discoveryAgent)
+        emit errorOccurred(m_discoveryAgent->errorString());
+}
+
+void BleService::onControllerConnected()
+{
+    auto *controller = qobject_cast<QLowEnergyController*>(sender());
+    if (!controller) return;
+
+    m_connectTimeoutTimer.stop();
+    m_reconnectTimer.stop();
+    m_reconnectAttempts = 0;
+
+    const int currentMtu = controller->mtu();
+    if (currentMtu > 0 && currentMtu != m_mtu) {
+        m_mtu = currentMtu;
+        emit mtuChanged(m_mtu);
+    }
+
+    updateConnectState(controller->remoteAddress().toString(), QStringLiteral("Discovering"),
+                       QStringLiteral("Connected (MTU=%1), discovering services...").arg(m_mtu));
+    controller->discoverServices();
+}
+
+void BleService::onControllerDisconnected()
+{
+    auto *controller = qobject_cast<QLowEnergyController*>(sender());
+    if (!controller) return;
+
+    m_connectTimeoutTimer.stop();
+    const QString address = controller->remoteAddress().toString();
+    clearServicesForAddress(address);
+    emit gattReset();
+    updateConnectState(address, QStringLiteral("Disconnected"),
+                       m_userInitiatedDisconnect ? QStringLiteral("Disconnected by user")
+                                                 : QStringLiteral("Remote device disconnected"));
+    if (!m_userInitiatedDisconnect)
+        scheduleReconnectIfEnabled(QStringLiteral("Link lost"));
+}
+
+void BleService::onControllerError(QLowEnergyController::Error error)
+{
+    auto *controller = qobject_cast<QLowEnergyController*>(sender());
+    if (!controller) return;
+
+    m_connectTimeoutTimer.stop();
+    const QString address = controller->remoteAddress().toString();
+    const QString detail = QStringLiteral("%1: %2").arg(controllerErrorToText(error), controller->errorString());
+    updateConnectState(address, QStringLiteral("Error"), detail);
+    emit errorOccurred(detail);
+    if (!m_userInitiatedDisconnect && error != QLowEnergyController::NoError)
+        scheduleReconnectIfEnabled(controllerErrorToText(error));
+}
+
+void BleService::onControllerMtuChanged(int mtu)
+{
+    if (mtu <= 0 || mtu == m_mtu) return;
+    m_mtu = mtu;
+    emit mtuChanged(m_mtu);
+    emit ioEvent(QStringLiteral("Event"), QStringLiteral("BLE"), QStringLiteral("MTU"),
+                 QStringLiteral("OK"), QStringLiteral("ATT MTU updated to %1 bytes").arg(m_mtu));
+}
+
+void BleService::onServiceDiscovered(const QBluetoothUuid &serviceUuid)
+{
+    emit ioEvent(QStringLiteral("Event"), QStringLiteral("Service"), QStringLiteral("Discover"), QStringLiteral("INFO"),
+                 QStringLiteral("%1 (%2)").arg(GattUuidRegistry::serviceName(serviceUuid),
+                                               GattUuidRegistry::formatUuidShort(serviceUuid)));
+}
+
+void BleService::onServiceDiscoveryFinished()
+{
+    auto *controller = qobject_cast<QLowEnergyController*>(sender());
+    if (!controller) return;
+
+    const QString address = controller->remoteAddress().toString();
+    clearServicesForAddress(address);
+
+    const auto serviceUuids = controller->services();
+    for (const auto &serviceUuid : serviceUuids) {
+        auto *service = controller->createServiceObject(serviceUuid, this);
+        if (!service) continue;
+
+        const QString fullSvcUuid = GattUuidRegistry::formatUuidFull(serviceUuid);
+        m_services[address].append(service);
+        m_serviceToAddress.insert(service, address);
+        m_serviceToUuid.insert(service, fullSvcUuid);
+
+        connect(service, &QLowEnergyService::stateChanged, this, &BleService::onServiceStateChanged);
+        connect(service, &QLowEnergyService::errorOccurred, this, &BleService::onServiceError);
+        connect(service, &QLowEnergyService::characteristicRead, this, &BleService::onCharacteristicRead);
+        connect(service, &QLowEnergyService::characteristicWritten, this, &BleService::onCharacteristicWritten);
+        connect(service, &QLowEnergyService::characteristicChanged, this, &BleService::onCharacteristicChanged);
+        connect(service, &QLowEnergyService::descriptorRead, this, &BleService::onDescriptorRead);
+        connect(service, &QLowEnergyService::descriptorWritten, this, &BleService::onDescriptorWritten);
+
+        QVariantMap serviceNode;
+        serviceNode.insert(QStringLiteral("level"), 0);
+        serviceNode.insert(QStringLiteral("nodeType"), QStringLiteral("Service"));
+        serviceNode.insert(QStringLiteral("title"), GattUuidRegistry::serviceName(serviceUuid, service->serviceName()));
+        serviceNode.insert(QStringLiteral("uuid"), fullSvcUuid);
+        serviceNode.insert(QStringLiteral("displayUuid"), GattUuidRegistry::formatUuidShort(serviceUuid));
+        serviceNode.insert(QStringLiteral("fullUuid"), fullSvcUuid);
+        serviceNode.insert(QStringLiteral("properties"), QStringLiteral(""));
+        serviceNode.insert(QStringLiteral("parentServiceUuid"), QStringLiteral(""));
+        serviceNode.insert(QStringLiteral("parentCharacteristicUuid"), QStringLiteral(""));
+        serviceNode.insert(QStringLiteral("sortHandle"), -1);
+        emit gattNodeDiscovered(QVariant(serviceNode));
+
+        service->discoverDetails();
+    }
+
+    updateConnectState(address, QStringLiteral("Ready"),
+                       QStringLiteral("Discovered %1 GATT service(s)").arg(serviceUuids.size()));
+}
+
+void BleService::onServiceStateChanged(QLowEnergyService::ServiceState state)
+{
+    if (state != QLowEnergyService::RemoteServiceDiscovered)
+        return;
+
+    auto *service = qobject_cast<QLowEnergyService*>(sender());
+    if (!service) return;
+
+    const QString serviceUuid = m_serviceToUuid.value(service, GattUuidRegistry::formatUuidFull(service->serviceUuid()));
+    const auto characteristics = service->characteristics();
+    for (int chIndex = 0; chIndex < characteristics.size(); ++chIndex) {
+        const auto &ch = characteristics.at(chIndex);
+        const QString characteristicKey = characteristicNodeKey(serviceUuid, ch, chIndex);
+
+        m_characteristics.insert(characteristicKey, CharacteristicRef{ service, ch, serviceUuid });
+
+        QVariantMap chNode;
+        chNode.insert(QStringLiteral("level"), 1);
+        chNode.insert(QStringLiteral("nodeType"), QStringLiteral("Characteristic"));
+        chNode.insert(QStringLiteral("title"), GattUuidRegistry::characteristicName(ch.uuid(), ch.name()));
+        chNode.insert(QStringLiteral("uuid"), characteristicKey);
+        chNode.insert(QStringLiteral("displayUuid"), GattUuidRegistry::formatUuidShort(ch.uuid()));
+        chNode.insert(QStringLiteral("fullUuid"), GattUuidRegistry::formatUuidFull(ch.uuid()));
+        chNode.insert(QStringLiteral("properties"), propertiesToText(ch.properties()));
+        chNode.insert(QStringLiteral("parentServiceUuid"), serviceUuid);
+        chNode.insert(QStringLiteral("parentCharacteristicUuid"), QStringLiteral(""));
+        chNode.insert(QStringLiteral("sortHandle"), (chIndex + 1) * 1000);
+        emit gattNodeDiscovered(QVariant(chNode));
+
+        const auto descriptors = ch.descriptors();
+        for (int descIndex = 0; descIndex < descriptors.size(); ++descIndex) {
+            const auto &desc = descriptors.at(descIndex);
+            const QString descriptorKey = descriptorNodeKey(characteristicKey, desc, descIndex);
+
+            m_descriptors.insert(descriptorKey, DescriptorRef{ service, desc, characteristicKey });
+
+            QVariantMap descNode;
+            descNode.insert(QStringLiteral("level"), 2);
+            descNode.insert(QStringLiteral("nodeType"), QStringLiteral("Descriptor"));
+            descNode.insert(QStringLiteral("title"), GattUuidRegistry::descriptorName(desc.uuid(), desc.name()));
+            descNode.insert(QStringLiteral("uuid"), descriptorKey);
+            descNode.insert(QStringLiteral("displayUuid"), GattUuidRegistry::formatUuidShort(desc.uuid()));
+            descNode.insert(QStringLiteral("fullUuid"), GattUuidRegistry::formatUuidFull(desc.uuid()));
+            descNode.insert(QStringLiteral("properties"), descriptorPropertiesToText(desc));
+            descNode.insert(QStringLiteral("parentServiceUuid"), serviceUuid);
+            descNode.insert(QStringLiteral("parentCharacteristicUuid"), characteristicKey);
+            descNode.insert(QStringLiteral("sortHandle"), (chIndex + 1) * 1000 + (descIndex + 1));
+            emit gattNodeDiscovered(QVariant(descNode));
+        }
+    }
+}
+
+void BleService::onServiceError(QLowEnergyService::ServiceError error)
+{
+    if (error == QLowEnergyService::NoError) return;
+    auto *service = qobject_cast<QLowEnergyService*>(sender());
+    const QString svcName = service
+        ? GattUuidRegistry::serviceName(service->serviceUuid(), service->serviceName())
+        : QStringLiteral("Service");
+    const QString msg = QStringLiteral("%1: %2").arg(svcName, serviceErrorToText(error));
+    emit ioEvent(QStringLiteral("Event"), QStringLiteral("GATT"), QStringLiteral("ServiceError"), QStringLiteral("ERROR"), msg);
+    emit errorOccurred(msg);
+}
+
+void BleService::onCharacteristicRead(const QLowEnergyCharacteristic &ch, const QByteArray &value)
+{
+    auto *service = qobject_cast<QLowEnergyService*>(sender());
+    const QString nodeKey = findCharacteristicKey(service, ch);
+    const QString shortId = GattUuidRegistry::formatUuidShort(ch.uuid());
+    const QString hex = ProtocolUtils::formatHex(value);
+    emit nodeValueUpdated(nodeKey, shortId, hex, ProtocolUtils::formatAscii(value), nowTimestamp());
+    emit ioEvent(QStringLiteral("RX"), QStringLiteral("Characteristic"), QStringLiteral("Read"), QStringLiteral("OK"),
+                 shortId + QStringLiteral(" -> ") + hex);
+}
+
+void BleService::onCharacteristicWritten(const QLowEnergyCharacteristic &ch, const QByteArray &value)
+{
+    emit ioEvent(QStringLiteral("TX"), QStringLiteral("Characteristic"), QStringLiteral("Write"), QStringLiteral("OK"),
+                 GattUuidRegistry::formatUuidShort(ch.uuid()) + QStringLiteral(" <- ") + ProtocolUtils::formatHex(value));
+}
+
+void BleService::onCharacteristicChanged(const QLowEnergyCharacteristic &ch, const QByteArray &value)
+{
+    auto *service = qobject_cast<QLowEnergyService*>(sender());
+    const QString nodeKey = findCharacteristicKey(service, ch);
+    const QString shortId = GattUuidRegistry::formatUuidShort(ch.uuid());
+    const QString hex = ProtocolUtils::formatHex(value);
+    emit nodeValueUpdated(nodeKey, shortId, hex, ProtocolUtils::formatAscii(value), nowTimestamp());
+    emit ioEvent(QStringLiteral("RX"), QStringLiteral("Characteristic"), QStringLiteral("Notify"), QStringLiteral("OK"),
+                 shortId + QStringLiteral(" -> ") + hex);
+}
+
+void BleService::onDescriptorRead(const QLowEnergyDescriptor &desc, const QByteArray &value)
+{
+    auto *service = qobject_cast<QLowEnergyService*>(sender());
+    const QString nodeKey = findDescriptorKey(service, desc);
+    const QString shortId = GattUuidRegistry::formatUuidShort(desc.uuid());
+    const QString hex = ProtocolUtils::formatHex(value);
+    emit nodeValueUpdated(nodeKey, shortId, hex, ProtocolUtils::formatAscii(value), nowTimestamp());
+    emit ioEvent(QStringLiteral("RX"), QStringLiteral("Descriptor"), QStringLiteral("DescRead"), QStringLiteral("OK"),
+                 shortId + QStringLiteral(" -> ") + hex);
+}
+
+void BleService::onDescriptorWritten(const QLowEnergyDescriptor &desc, const QByteArray &value)
+{
+    auto *service = qobject_cast<QLowEnergyService*>(sender());
+    const QString shortId = GattUuidRegistry::formatUuidShort(desc.uuid());
+    const QString hex = ProtocolUtils::formatHex(value);
+    const QString descKey = findDescriptorKey(service, desc);
+    if (!descKey.isEmpty())
+        emit nodeValueUpdated(descKey, shortId, hex, ProtocolUtils::formatAscii(value), nowTimestamp());
+
+    bool ok = false;
+    if (desc.uuid().toUInt16(&ok) == 0x2902 && ok) {
+        const QString charKey = findCharacteristicKeyForCccd(service, desc);
+        if (!charKey.isEmpty()) {
+            QString mode;
+            if (value == QByteArray::fromHex("0100")) mode = QStringLiteral("Notify");
+            else if (value == QByteArray::fromHex("0200")) mode = QStringLiteral("Indicate");
+            emit subscriptionChanged(charKey, mode);
+        }
+    }
+    emit ioEvent(QStringLiteral("TX"), QStringLiteral("Descriptor"), QStringLiteral("DescWrite"), QStringLiteral("OK"),
+                 shortId + QStringLiteral(" <- ") + hex);
+}
+
+void BleService::onConnectTimeout()
+{
+    if (m_activeAddress.isEmpty()) return;
+    auto *controller = m_controllers.value(m_activeAddress, nullptr);
+    if (controller && controller->state() != QLowEnergyController::ConnectedState
+        && controller->state() != QLowEnergyController::DiscoveredState) {
+        controller->disconnectFromDevice();
+        updateConnectState(m_activeAddress, QStringLiteral("Timeout"),
+                           QStringLiteral("Timed out after %1 ms").arg(m_connectTimeoutMs));
+        emit errorOccurred(QStringLiteral("Connection timed out"));
+        scheduleReconnectIfEnabled(QStringLiteral("Timeout"));
+    }
+}
+
+void BleService::onReconnectTimer()
+{
+    if (m_autoReconnect && !m_userInitiatedDisconnect && !m_activeAddress.isEmpty())
+        connectToDevice(m_activeAddress);
+}

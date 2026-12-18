@@ -1,0 +1,178 @@
+#include "AppBootstrap.h"
+#include "tools/scope/WavePlotItem.h"
+
+#include <QCoreApplication>
+#include <QQmlContext>
+#include <QtQml>
+
+AppBootstrap::AppBootstrap(QObject *parent)
+    : QObject(parent)
+    , m_exportService(this)
+    , m_clipboard(this)
+    , m_windowAppearance(this)
+    , m_toolRegistry(this)
+    , m_bleVm(&m_exportService, &m_clipboard, this)
+    , m_serialVm(&m_exportService, &m_clipboard, this)
+    , m_scopeVm(&m_exportService, &m_clipboard, this)
+    , m_protocolCalcVm(&m_clipboard, this)
+    , m_fwDiffVm(&m_exportService, &m_clipboard, this)
+    , m_cryptoCalcVm(&m_exportService, &m_clipboard, this)
+{
+    registerTools();
+    bindToolStatuses();
+}
+
+void AppBootstrap::registerTools()
+{
+    // Add new tools here — SidebarNav, shortcuts (Ctrl+1..9), tool caching,
+    // and dual-pane Split View adapt automatically with zero shell changes.
+    m_toolRegistry.registerTool({
+        QStringLiteral("ble"),
+        QStringLiteral("Bluetooth LE"),
+        QStringLiteral("GATT Scanner & Inspector"),
+        QStringLiteral("Connect"),
+        QStringLiteral("BT"),
+        QStringLiteral("qrc:/tools/ble/BleToolPage.qml"),
+        QStringLiteral("Idle"),
+        false
+    });
+
+    m_toolRegistry.registerTool({
+        QStringLiteral("serial"),
+        QStringLiteral("Serial Port"),
+        QStringLiteral("High-Throughput UART Console"),
+        QStringLiteral("Connect"),
+        QStringLiteral("COM"),
+        QStringLiteral("qrc:/tools/serial/SerialToolPage.qml"),
+        QStringLiteral("Closed"),
+        false
+    });
+
+    m_toolRegistry.registerTool({
+        QStringLiteral("wave-scope"),
+        QStringLiteral("Wave Scope"),
+        QStringLiteral("Multi-Source Real-Time Plotter"),
+        QStringLiteral("Connect"),
+        QStringLiteral("WAV"),
+        QStringLiteral("qrc:/tools/scope/ScopeToolPage.qml"),
+        QStringLiteral("Idle"),
+        false
+    });
+
+    m_toolRegistry.registerTool({
+        QStringLiteral("protocol-lab"),
+        QStringLiteral("Protocol Lab"),
+        QStringLiteral("CRC, Checksum & Endian Inspector"),
+        QStringLiteral("Utilities"),
+        QStringLiteral("HEX"),
+        QStringLiteral("qrc:/tools/utility/protocol/ProtocolCalcPage.qml"),
+        QStringLiteral("Ready"),
+        false
+    });
+
+    m_toolRegistry.registerTool({
+        QStringLiteral("firmware-diff"),
+        QStringLiteral("Firmware Diff"),
+        QStringLiteral("MCU BIN / HEX / S19 Comparator"),
+        QStringLiteral("Utilities"),
+        QStringLiteral("BIN"),
+        QStringLiteral("qrc:/tools/utility/firmware_diff/FirmwareDiffPage.qml"),
+        QStringLiteral("Drop files"),
+        false
+    });
+
+    m_toolRegistry.registerTool({
+        QStringLiteral("crypto-lab"),
+        QStringLiteral("Crypto Lab"),
+        QStringLiteral("AES, SM4, CMAC, Hash & HMAC"),
+        QStringLiteral("Utilities"),
+        QStringLiteral("KEY"),
+        QStringLiteral("qrc:/tools/utility/crypto/CryptoCalcPage.qml"),
+        QStringLiteral("Ready"),
+        false
+    });
+}
+
+void AppBootstrap::bindToolStatuses()
+{
+    auto syncBleStatus = [this]() {
+        const QString st = m_bleVm.connectState();
+        if (st == QStringLiteral("Ready") || st == QStringLiteral("Connected")) {
+            const QString label = m_bleVm.activeDeviceName().isEmpty()
+                ? m_bleVm.activeAddress()
+                : m_bleVm.activeDeviceName();
+            m_toolRegistry.updateToolStatus(QStringLiteral("ble"),
+                                            QStringLiteral("%1 · MTU %2").arg(label).arg(m_bleVm.mtu()),
+                                            true);
+        } else if (m_bleVm.isScanning()) {
+            m_toolRegistry.updateToolStatus(QStringLiteral("ble"), QStringLiteral("Scanning"), true);
+        } else if (st != QStringLiteral("Disconnected")) {
+            m_toolRegistry.updateToolStatus(QStringLiteral("ble"), st, false);
+        } else {
+            m_toolRegistry.updateToolStatus(QStringLiteral("ble"), QStringLiteral("Idle"), false);
+        }
+    };
+
+    connect(&m_bleVm, &BleViewModel::scanStateChanged, this, syncBleStatus);
+    connect(&m_bleVm, &BleViewModel::statePropsChanged, this, syncBleStatus);
+    connect(&m_bleVm, &BleViewModel::mtuChanged, this, syncBleStatus);
+
+    auto syncSerialStatus = [this]() {
+        if (m_serialVm.connected()) {
+            m_toolRegistry.updateToolStatus(
+                QStringLiteral("serial"),
+                QStringLiteral("%1 · %2").arg(m_serialVm.activePort()).arg(m_serialVm.activeBaudRate()),
+                true);
+        } else {
+            m_toolRegistry.updateToolStatus(QStringLiteral("serial"), QStringLiteral("Closed"), false);
+        }
+    };
+
+    connect(&m_serialVm, &SerialViewModel::connectedChanged, this, syncSerialStatus);
+    connect(&m_serialVm, &SerialViewModel::activePortChanged, this, syncSerialStatus);
+
+    connect(&m_scopeVm, &ScopeViewModel::runtimeStateChanged, this, [this]() {
+        if (m_scopeVm.connected()) {
+            m_toolRegistry.updateToolStatus(QStringLiteral("wave-scope"), m_scopeVm.endpointSummary(), true);
+        } else {
+            m_toolRegistry.updateToolStatus(QStringLiteral("wave-scope"), QStringLiteral("Idle"), false);
+        }
+    });
+
+    connect(&m_fwDiffVm, &FirmwareDiffViewModel::stateChanged, this, [this]() {
+        if (m_fwDiffVm.hasComparison()) {
+            const qint64 diffs = m_fwDiffVm.modifiedBytes() + m_fwDiffVm.leftOnlyBytes() + m_fwDiffVm.rightOnlyBytes();
+            if (diffs == 0)
+                m_toolRegistry.updateToolStatus(QStringLiteral("firmware-diff"), QStringLiteral("Identical"), true);
+            else
+                m_toolRegistry.updateToolStatus(QStringLiteral("firmware-diff"),
+                                                QStringLiteral("%1 diff B").arg(diffs), true);
+        } else if (m_fwDiffVm.fileALoaded() || m_fwDiffVm.fileBLoaded()) {
+            m_toolRegistry.updateToolStatus(QStringLiteral("firmware-diff"), QStringLiteral("1 / 2 loaded"), false);
+        } else {
+            m_toolRegistry.updateToolStatus(QStringLiteral("firmware-diff"), QStringLiteral("Drop files"), false);
+        }
+    });
+}
+
+void AppBootstrap::initialize(QQmlApplicationEngine &engine)
+{
+    qmlRegisterSingletonType(QUrl(QStringLiteral("qrc:/theme/AppleTheme.qml")),
+                             "AppleTheme", 1, 0, "AppleTheme");
+    qmlRegisterType<WavePlotItem>("EmbScope", 1, 0, "WavePlot");
+
+    QQmlContext *ctx = engine.rootContext();
+    ctx->setContextProperty("toolRegistry", &m_toolRegistry);
+    ctx->setContextProperty("clipboardHelper", &m_clipboard);
+    ctx->setContextProperty("exportService", &m_exportService);
+    ctx->setContextProperty("windowAppearance", &m_windowAppearance);
+    ctx->setContextProperty("bleapp", &m_bleVm);
+    ctx->setContextProperty("serialapp", &m_serialVm);
+    ctx->setContextProperty("scopeapp", &m_scopeVm);
+    ctx->setContextProperty("protocolCalc", &m_protocolCalcVm);
+    ctx->setContextProperty("fwDiff", &m_fwDiffVm);
+    ctx->setContextProperty("cryptoCalc", &m_cryptoCalcVm);
+    ctx->setContextProperty("buildStamp", QString::fromLatin1(__DATE__ " " __TIME__));
+    ctx->setContextProperty("qtVersion", QString::fromLatin1(qVersion()));
+    ctx->setContextProperty("appVersion", QCoreApplication::applicationVersion());
+}

@@ -67,6 +67,7 @@ public:
     ~ScopeViewModel() override;
 
     QObject *store() { return &m_store; }
+    ScopeDataStore *dataStore() { return &m_store; }
     IScopeDataSink *dataSink() { return &m_store; }
     CodecRegistry *codecRegistry() { return &m_codecRegistry; }
 

@@ -1,4 +1,5 @@
-QT += core gui qml testlib bluetooth
+QT += core gui qml testlib bluetooth network
+DEFINES += EMBSTATION_MCP_CORE_ONLY
 
 CONFIG += c++17 console testcase
 CONFIG -= app_bundle
@@ -10,6 +11,7 @@ INCLUDEPATH += ../../EmbStation/src ../../sdk
 SOURCES += \
     tst_workbench.cpp \
     ../../EmbStation/src/app/ToolRegistry.cpp \
+    ../../EmbStation/src/app/mcp/McpServer.cpp \
     ../../EmbStation/src/app/plugin/PluginManager.cpp \
     ../../EmbStation/src/core/ClipboardHelper.cpp \
     ../../EmbStation/src/core/ExportService.cpp \
@@ -27,6 +29,7 @@ SOURCES += \
 HEADERS += \
     ../../EmbStation/src/app/ToolDescriptor.h \
     ../../EmbStation/src/app/ToolRegistry.h \
+    ../../EmbStation/src/app/mcp/McpServer.h \
     ../../EmbStation/src/app/plugin/PluginManager.h \
     ../../EmbStation/src/core/ClipboardHelper.h \
     ../../EmbStation/src/core/ExportService.h \

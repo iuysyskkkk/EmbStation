@@ -52,10 +52,11 @@
   - 摘要与签名：**MD5 / SHA-1 / SHA-256 / SHA-512 / SHA3 / BLAKE2b** 及 **HMAC**，支持直接拖入固件文件并按指定字节区间计算校验值；
   - 编码转换：Base64 / Base64URL / HEX / UTF-8。
 
-### 7. 工作台通用体验
+### 7. 工作台通用体验与 AI 自动化（内置 MCP）
 - **任意双工具分屏**：按 `Ctrl + \` 或在左侧栏任意工具上右键，即可把两个工具并排同时使用（例如一边看串口/BLE，一边看波形或算校验）。
 - **明暗主题切换**：按 `Ctrl + D` 一键切换浅色 / 深色模式。
 - **按需插拔侧边栏工具**：点击左侧栏底部的 **`+ Tools & Plugins`**，可隐藏不常用的内置工具、调整顺序、休眠释放内存，或导入自己的外部插件。
+- **AI 助手直连（内置本地 MCP Server）**：点击顶部栏 **`AI · OFF`** 按钮即可开启仅本机回环（`127.0.0.1` + 随机 Bearer Token）的 MCP 服务，支持 **只读安全模式 / 读写模式** 分级与实时审计日志，一键复制配置即可让 Claude Code / Cursor / Antigravity 直接读串口、扫 BLE、分析波形统计、打波形异常标记或比对固件（详细规范见 [docs/ai-mcp-interface.md](docs/ai-mcp-interface.md)）。
 
 | 快捷键 | 功能 |
 |---|---|
@@ -81,10 +82,12 @@
 支持通过 `manifest.json` + QML UI + 可选纯 C-ABI 后端（[sdk/plugin_c/embstation_plugin_api.h](sdk/plugin_c/embstation_plugin_api.h)）扩展独立侧边栏工具，可调用宿主剪贴板、文件导出与跨工具波形推送接口。
 - 最小可运行 QML 插件示例：[sdk/examples/sample-qml-tool/](sdk/examples/sample-qml-tool/)
 
-### 3. 架构设计文档与目录结构
-- 核心工作台架构：[docs/architecture-review-v3.md](docs/architecture-review-v3.md)
-- 波形示波器 V4 与 `EmbPlot` 协议规范：[docs/embplot-protocol-and-scope-v4.md](docs/embplot-protocol-and-scope-v4.md)
-- 侧边栏插件框架 V4 规范：[docs/sidebar-plugin-architecture-v4.md](docs/sidebar-plugin-architecture-v4.md)
+### 3. 架构文档与目录结构
+- 整体架构概览：[docs/architecture.md](docs/architecture.md)
+- 波形示波器与 `EmbPlot` 协议规范：[docs/embplot-protocol.md](docs/embplot-protocol.md)
+- 侧边栏插件开发指南：[docs/plugin-development.md](docs/plugin-development.md)
+- AI 自动化与内置 MCP 接口规范：[docs/ai-mcp-interface.md](docs/ai-mcp-interface.md)
+- AI Agent Skill（开箱自动发现）：[.agents/skills/embstation/SKILL.md](.agents/skills/embstation/SKILL.md)
 
 ```text
 EmbStation/
@@ -104,7 +107,7 @@ EmbStation/
 ├── scripts/                    # 通用自动检测编译、测试、便携打包与静态编译脚本
 ├── releases/static/            # 预编译单文件静态版 EmbStation.exe + SHA256SUMS.txt
 ├── docs/                       # 架构与协议设计文档
-└── tests/unit/                 # Qt Test 自动化单元测试（19 项用例）
+└── tests/unit/                 # Qt Test 自动化单元测试（20 项用例）
 ```
 
 ### 4. 从源码编译、测试与静态打包

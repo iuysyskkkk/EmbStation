@@ -46,10 +46,11 @@ No Qt installation or build setup required to try it:
 ### 6. Crypto Lab
 - Pure C++17 zero-dependency offline engine: **AES-128/192/256** (ECB/CBC/CTR), **AES-CMAC**, **SM4 (GB/T 32907)**, **XXTEA**, **MD5 / SHA / SHA3 / BLAKE2b + HMAC** (text, HEX, or drag-and-drop file byte-range hashing), and Base64/Base64URL/HEX/UTF-8 codecs.
 
-### 7. Workbench Ergonomics
+### 7. Workbench Ergonomics & AI Automation (Built-in MCP)
 - **Generic Split View (`Ctrl+\` or right-click any sidebar item)**: Run any two tools side-by-side.
 - **Light & Dark Mode (`Ctrl+D`)**: Layered macOS / Apple.com palette.
 - **Modular Sidebar (`+ Tools & Plugins`)**: Enable/disable built-in tools, reorder, hibernate inactive pages to free memory, or load external plugins.
+- **Built-in Local MCP Server (`AI · OFF` in top bar)**: Opt-in localhost-only (`127.0.0.1` + Bearer Token) Model Context Protocol server + `EmbStation.exe --mcp-stdio` bridge with **Read-Only / Read+Hardware-Write** safety policy and live audit log for Claude Code, Cursor, Antigravity, and custom agents (see [docs/ai-mcp-interface.md](docs/ai-mcp-interface.md)).
 
 ---
 
@@ -68,9 +69,11 @@ Extend the sidebar with external `manifest.json` + QML UI + optional pure C-ABI 
 - Minimal QML tool example: [sdk/examples/sample-qml-tool/](sdk/examples/sample-qml-tool/)
 
 ### 3. Architecture Docs & Repository Layout
-- Core Workbench V3 Architecture: [docs/architecture-review-v3.md](docs/architecture-review-v3.md)
-- Wave Scope V4 & EmbPlot Protocol Spec: [docs/embplot-protocol-and-scope-v4.md](docs/embplot-protocol-and-scope-v4.md)
-- Sidebar Plugin Framework V4 Spec: [docs/sidebar-plugin-architecture-v4.md](docs/sidebar-plugin-architecture-v4.md)
+- Architecture Overview: [docs/architecture.md](docs/architecture.md)
+- EmbPlot Protocol & Pluggable Codecs: [docs/embplot-protocol.md](docs/embplot-protocol.md)
+- Sidebar Plugin Development: [docs/plugin-development.md](docs/plugin-development.md)
+- AI Automation & Built-in MCP Spec: [docs/ai-mcp-interface.md](docs/ai-mcp-interface.md)
+- Agent Skill (auto-discovered by AI agents): [.agents/skills/embstation/SKILL.md](.agents/skills/embstation/SKILL.md)
 
 ```text
 EmbStation/
@@ -90,7 +93,7 @@ EmbStation/
 ├── scripts/                    # Auto-detecting build, test, portable package & static Qt build scripts
 ├── releases/static/            # Prebuilt single-file static EmbStation.exe + SHA256SUMS.txt
 ├── docs/                       # Architecture & protocol specifications
-└── tests/unit/                 # Qt Test automated suite (19 test cases)
+└── tests/unit/                 # Qt Test automated suite (20 test cases)
 ```
 
 ### 4. Build, Test & Static Packaging

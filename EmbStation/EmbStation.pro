@@ -18,6 +18,7 @@ SOURCES += \
     src/app/main.cpp \
     src/app/AppBootstrap.cpp \
     src/app/ToolRegistry.cpp \
+    src/app/mcp/McpServer.cpp \
     src/app/plugin/PluginManager.cpp \
     src/core/ProtocolUtils.cpp \
     src/core/ExportService.cpp \
@@ -48,6 +49,7 @@ HEADERS += \
     src/app/AppBootstrap.h \
     src/app/ToolDescriptor.h \
     src/app/ToolRegistry.h \
+    src/app/mcp/McpServer.h \
     src/app/plugin/PluginManager.h \
     src/core/ProtocolUtils.h \
     src/core/ExportService.h \

@@ -5,6 +5,7 @@
 #include <QQmlApplicationEngine>
 
 #include "ToolRegistry.h"
+#include "mcp/McpServer.h"
 #include "plugin/PluginManager.h"
 #include "core/ClipboardHelper.h"
 #include "core/ExportService.h"
@@ -39,6 +40,7 @@ private:
     FirmwareDiffViewModel m_fwDiffVm;
     CryptoCalcViewModel m_cryptoCalcVm;
     PluginManager m_pluginManager;
+    McpServer m_mcpServer;
 };
 
 #endif // APPBOOTSTRAP_H

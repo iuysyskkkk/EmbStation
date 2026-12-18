@@ -252,6 +252,16 @@ ApplicationWindow {
     Shortcut { sequence: "Ctrl+D"; onActivated: toggleTheme() }
     Shortcut { sequence: "Ctrl+,"; onActivated: settingsPopup.open() }
 
+    Connections {
+        target: (typeof mcpServer !== "undefined" && mcpServer) ? mcpServer : null
+        function onSwitchToolRequested(toolId, asSplit) {
+            if (asSplit)
+                window.pinSecondaryTool(toolId)
+            else
+                window.selectTool(toolId)
+        }
+    }
+
     RowLayout {
         anchors.fill: parent
         spacing: 0
@@ -342,6 +352,14 @@ ApplicationWindow {
                                     pinSecondaryTool(window.secondaryItems[idx].toolId)
                             }
                         }
+                    }
+
+                    AppleButton {
+                        variant: (typeof mcpServer !== "undefined" && mcpServer && mcpServer.running) ? "tinted" : "secondary"
+                        text: (typeof mcpServer !== "undefined" && mcpServer) ? mcpServer.statusText : "AI · OFF"
+                        ToolTip.visible: hovered
+                        ToolTip.text: "AI Automation / Local MCP Server (Click to enable, configure permissions, or copy MCP config)"
+                        onClicked: mcpPopup.open()
                     }
 
                     AppleButton {
@@ -1257,6 +1275,309 @@ ApplicationWindow {
                     variant: "primary"
                     text: "Done"
                     onClicked: pluginPopup.close()
+                }
+            }
+        }
+    }
+
+    // ── AI Automation / Local MCP Server Control Panel ───────
+    Popup {
+        id: mcpPopup
+        anchors.centerIn: Overlay.overlay
+        width: Math.min(640, window.width - 48)
+        height: Math.min(600, window.height - 64)
+        modal: true
+        focus: true
+        padding: 20
+
+        property string copyToast: ""
+
+        background: Rectangle {
+            radius: AppleTheme.radiusLg
+            color: AppleTheme.cardBg
+            border.color: AppleTheme.hairline
+            border.width: 1
+        }
+
+        ColumnLayout {
+            anchors.fill: parent
+            spacing: 12
+
+            // Header
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 10
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: 2
+                    RowLayout {
+                        spacing: 8
+                        Label {
+                            text: "AI Automation Bridge (MCP)"
+                            font.family: AppleTheme.fontDisplay
+                            font.pixelSize: 17
+                            font.weight: Font.DemiBold
+                            color: AppleTheme.textPrimary
+                        }
+                        AppleBadge {
+                            tone: (mcpServer && mcpServer.running)
+                                  ? (mcpServer.allowHardwareWrite ? "warning" : "success")
+                                  : "neutral"
+                            text: (mcpServer && mcpServer.running)
+                                  ? (mcpServer.allowHardwareWrite ? "RUNNING · R/W" : "RUNNING · READ-ONLY")
+                                  : "STOPPED"
+                        }
+                    }
+                    Label {
+                        text: "Localhost-only Model Context Protocol server (127.0.0.1) for Claude Code, Cursor, Antigravity & custom Agents."
+                        font.pixelSize: 11
+                        color: AppleTheme.textSecondary
+                        wrapMode: Text.WordWrap
+                        Layout.fillWidth: true
+                    }
+                }
+
+                AppleSwitch {
+                    checked: mcpServer ? mcpServer.running : false
+                    onToggled: if (mcpServer) mcpServer.toggle()
+                }
+            }
+
+            // Safety Policy & Port Controls
+            Rectangle {
+                Layout.fillWidth: true
+                implicitHeight: cfgCol.implicitHeight + 20
+                radius: AppleTheme.radiusMd
+                color: AppleTheme.surfaceSubtle
+                border.color: AppleTheme.hairline
+                border.width: 1
+
+                ColumnLayout {
+                    id: cfgCol
+                    anchors.fill: parent
+                    anchors.margins: 10
+                    spacing: 10
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 10
+                        Label {
+                            text: "Safety Policy"
+                            font.pixelSize: 12
+                            font.weight: Font.Medium
+                            color: AppleTheme.textPrimary
+                            Layout.preferredWidth: 96
+                        }
+                        AppleSegmentedControl {
+                            model: ["Read-Only (Safe)", "Read + Hardware Write"]
+                            currentIndex: (mcpServer && mcpServer.allowHardwareWrite) ? 1 : 0
+                            onCurrentIndexChanged: {
+                                if (mcpServer)
+                                    mcpServer.allowHardwareWrite = (currentIndex === 1)
+                            }
+                        }
+                        Item { Layout.fillWidth: true }
+                        Label {
+                            text: "Port"
+                            font.pixelSize: 11
+                            color: AppleTheme.textSecondary
+                        }
+                        AppleTextField {
+                            id: mcpPortField
+                            width: 74
+                            implicitHeight: 28
+                            font.family: AppleTheme.fontMono
+                            font.pixelSize: 11
+                            text: mcpServer ? String(mcpServer.port) : "27182"
+                            onEditingFinished: {
+                                var p = parseInt(text)
+                                if (mcpServer && !isNaN(p)) mcpServer.port = p
+                            }
+                        }
+                    }
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 8
+                        Label {
+                            text: "Endpoint"
+                            font.pixelSize: 12
+                            font.weight: Font.Medium
+                            color: AppleTheme.textPrimary
+                            Layout.preferredWidth: 96
+                        }
+                        Label {
+                            Layout.fillWidth: true
+                            font.family: AppleTheme.fontMono
+                            font.pixelSize: 11
+                            color: AppleTheme.accent
+                            elide: Text.ElideMiddle
+                            text: mcpServer ? mcpServer.endpointUrl : "http://127.0.0.1:27182/mcp"
+                        }
+                        AppleButton {
+                            variant: "secondary"
+                            implicitHeight: 26
+                            font.pixelSize: 11
+                            text: "Copy STDIO Config"
+                            ToolTip.visible: hovered
+                            ToolTip.text: "Recommended: auto-reads local token via EmbStation.exe --mcp-stdio"
+                            onClicked: {
+                                if (mcpServer) {
+                                    mcpServer.copyStdioConfig()
+                                    mcpPopup.copyToast = "Copied STDIO MCP config to clipboard"
+                                }
+                            }
+                        }
+                        AppleButton {
+                            variant: "secondary"
+                            implicitHeight: 26
+                            font.pixelSize: 11
+                            text: "Copy HTTP Config"
+                            ToolTip.visible: hovered
+                            ToolTip.text: "Copy Streamable HTTP MCP config with current Bearer token"
+                            onClicked: {
+                                if (mcpServer) {
+                                    mcpServer.copyHttpConfig()
+                                    mcpPopup.copyToast = "Copied Streamable HTTP MCP config to clipboard"
+                                }
+                            }
+                        }
+                    }
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 8
+                        Label {
+                            text: "Bearer Token"
+                            font.pixelSize: 12
+                            font.weight: Font.Medium
+                            color: AppleTheme.textPrimary
+                            Layout.preferredWidth: 96
+                        }
+                        Label {
+                            Layout.fillWidth: true
+                            font.family: AppleTheme.fontMono
+                            font.pixelSize: 11
+                            color: AppleTheme.textSecondary
+                            elide: Text.ElideMiddle
+                            text: mcpServer ? mcpServer.authToken : ""
+                        }
+                        AppleButton {
+                            variant: "ghost"
+                            implicitHeight: 24
+                            font.pixelSize: 10
+                            text: "Rotate Token"
+                            onClicked: if (mcpServer) mcpServer.regenerateToken()
+                        }
+                    }
+                }
+            }
+
+            // Live AI Audit Log
+            RowLayout {
+                Layout.fillWidth: true
+                Label {
+                    text: "AI Audit Log (" + (mcpServer ? mcpServer.callCount : 0) + " calls)"
+                    font.pixelSize: 12
+                    font.weight: Font.DemiBold
+                    color: AppleTheme.textPrimary
+                    Layout.fillWidth: true
+                }
+                AppleButton {
+                    variant: "ghost"
+                    implicitHeight: 24
+                    font.pixelSize: 10
+                    text: "Clear"
+                    onClicked: if (mcpServer) mcpServer.clearAuditLogs()
+                }
+            }
+
+            Rectangle {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                radius: AppleTheme.radiusSm
+                color: AppleTheme.logBg
+                border.color: AppleTheme.hairline
+                border.width: 1
+
+                ListView {
+                    anchors.fill: parent
+                    anchors.margins: 6
+                    clip: true
+                    spacing: 4
+                    model: mcpServer ? mcpServer.auditLogs : []
+                    ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+
+                    delegate: Rectangle {
+                        readonly property var entry: modelData
+                        width: ListView.view.width - 4
+                        implicitHeight: auditRow.implicitHeight + 8
+                        radius: 5
+                        color: AppleTheme.cardBg
+                        border.color: AppleTheme.hairline
+                        border.width: 1
+
+                        RowLayout {
+                            id: auditRow
+                            anchors.fill: parent
+                            anchors.leftMargin: 8
+                            anchors.rightMargin: 8
+                            spacing: 8
+
+                            Label {
+                                text: entry.time || ""
+                                font.family: AppleTheme.fontMono
+                                font.pixelSize: 10
+                                color: AppleTheme.textTertiary
+                            }
+                            AppleBadge {
+                                tone: entry.status === "OK" ? "success"
+                                      : (entry.status === "BLOCKED" ? "warning" : "danger")
+                                text: entry.status || ""
+                                implicitHeight: 18
+                            }
+                            Label {
+                                text: entry.tool || ""
+                                font.family: AppleTheme.fontMono
+                                font.pixelSize: 11
+                                font.weight: Font.DemiBold
+                                color: AppleTheme.accent
+                            }
+                            Label {
+                                Layout.fillWidth: true
+                                text: entry.summary || ""
+                                font.family: AppleTheme.fontMono
+                                font.pixelSize: 10
+                                color: AppleTheme.textSecondary
+                                elide: Text.ElideRight
+                            }
+                        }
+                    }
+
+                    Label {
+                        anchors.centerIn: parent
+                        visible: !mcpServer || mcpServer.auditLogs.length === 0
+                        text: "No AI tool calls yet. Enable the switch above and copy the MCP config into your AI client."
+                        font.pixelSize: 11
+                        color: AppleTheme.textTertiary
+                    }
+                }
+            }
+
+            // Footer
+            RowLayout {
+                Layout.fillWidth: true
+                Label {
+                    Layout.fillWidth: true
+                    font.pixelSize: 11
+                    elide: Text.ElideRight
+                    color: (mcpServer && mcpServer.lastError !== "") ? AppleTheme.danger : AppleTheme.textSecondary
+                    text: (mcpServer && mcpServer.lastError !== "") ? mcpServer.lastError : mcpPopup.copyToast
+                }
+                AppleButton {
+                    variant: "primary"
+                    text: "Done"
+                    onClicked: mcpPopup.close()
                 }
             }
         }

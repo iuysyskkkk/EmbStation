@@ -1,7 +1,12 @@
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QTcpSocket>
 #include <QTemporaryFile>
 #include <QtTest>
 
 #include "app/ToolRegistry.h"
+#include "app/mcp/McpServer.h"
 #include "app/plugin/PluginManager.h"
 #include "core/ClipboardHelper.h"
 #include "core/ExportService.h"
@@ -39,6 +44,7 @@ private slots:
     void testPluginManagerLifecycleAndScopeBridge();
     void testScopeAutoGroupByValueRange();
     void testBleAdvParserNrfConnectFormat();
+    void testMcpServerProtocolAndSecurity();
 };
 
 void TestWorkbench::testParseHexPayload()
@@ -826,6 +832,145 @@ void TestWorkbench::testBleAdvParserNrfConnectFormat()
         QCOMPARE(roundTrip[i].type, sections[i].type);
         QCOMPARE(roundTrip[i].data, sections[i].data);
     }
+}
+
+void TestWorkbench::testMcpServerProtocolAndSecurity()
+{
+    ToolRegistry reg;
+    reg.registerTool({ QStringLiteral("serial"), QStringLiteral("Serial"), QStringLiteral("UART"),
+                       QStringLiteral("Connect"), QStringLiteral("COM"), QStringLiteral("qrc:/s.qml"),
+                       QStringLiteral("Closed"), false });
+
+    ScopeDataStore store;
+    ScopeStreamSchema schema;
+    schema.streamId = 0;
+    schema.streamName = QStringLiteral("TestStream");
+    ScopeChannelSpec ch;
+    ch.name = QStringLiteral("Vbus");
+    ch.unit = QStringLiteral("V");
+    schema.channels = { ch };
+    store.configureStream(schema);
+    ScopeSampleBatch batch;
+    batch.streamId = 0;
+    batch.channelCount = 1;
+    batch.frameCount = 4;
+    batch.timestampsSec = { 0.0, 0.1, 0.2, 0.3 };
+    batch.values = { 24.0, 24.2, 23.8, 24.0 };
+    store.pushBatch(std::move(batch));
+
+    McpServer::Dependencies deps;
+    deps.toolRegistry = &reg;
+    deps.scopeStore = &store;
+    McpServer server(deps);
+    QVERIFY(server.start(0)); // Ephemeral localhost port
+    const int port = server.listeningPort();
+    QVERIFY(port > 0);
+
+    auto httpReq = [port](const QByteArray &method, const QByteArray &path,
+                          const QByteArray &body, const QString &token, int *outStatus) -> QByteArray {
+        QTcpSocket client;
+        client.connectToHost(QHostAddress::LocalHost, static_cast<quint16>(port));
+        if (!client.waitForConnected(2000))
+            return {};
+        QByteArray req;
+        req.append(method + " " + path + " HTTP/1.1\r\nHost: 127.0.0.1\r\n");
+        if (!token.isEmpty())
+            req.append("Authorization: Bearer " + token.toUtf8() + "\r\n");
+        if (!body.isEmpty()) {
+            req.append("Content-Type: application/json\r\nContent-Length: " + QByteArray::number(body.size()) + "\r\n");
+        }
+        req.append("Connection: close\r\n\r\n");
+        req.append(body);
+        client.write(req);
+        client.flush();
+
+        QByteArray resp;
+        QElapsedTimer t;
+        t.start();
+        while (t.elapsed() < 3000) {
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+            if (client.bytesAvailable() > 0)
+                resp.append(client.readAll());
+            if (client.state() == QAbstractSocket::UnconnectedState && client.bytesAvailable() == 0 && !resp.isEmpty())
+                break;
+        }
+        const int sep = resp.indexOf("\r\n\r\n");
+        if (sep < 0)
+            return {};
+        const QByteArray statusLine = resp.left(resp.indexOf("\r\n"));
+        const QList<QByteArray> parts = statusLine.split(' ');
+        if (outStatus)
+            *outStatus = (parts.size() >= 2) ? parts.at(1).toInt() : 0;
+        return resp.mid(sep + 4);
+    };
+
+    // 1. Health endpoint works without token
+    int status = 0;
+    const QByteArray healthBody = httpReq("GET", "/health", {}, {}, &status);
+    QCOMPARE(status, 200);
+    QCOMPARE(QJsonDocument::fromJson(healthBody).object().value(QStringLiteral("ok")).toBool(), true);
+
+    // 2. Missing Bearer token is rejected with 401
+    httpReq("POST", "/mcp", R"({"jsonrpc":"2.0","id":1,"method":"ping"})", {}, &status);
+    QCOMPARE(status, 401);
+
+    // 3. Authenticated initialize + tools/list
+    const QString tok = server.authToken();
+    const QByteArray initBody = httpReq("POST", "/mcp",
+                                        R"({"jsonrpc":"2.0","id":1,"method":"initialize","params":{}})", tok, &status);
+    QCOMPARE(status, 200);
+    const QJsonObject initRes = QJsonDocument::fromJson(initBody).object().value(QStringLiteral("result")).toObject();
+    QCOMPARE(initRes.value(QStringLiteral("serverInfo")).toObject().value(QStringLiteral("name")).toString(),
+             QStringLiteral("EmbStation"));
+
+    const QByteArray listBody = httpReq("POST", "/mcp",
+                                        R"({"jsonrpc":"2.0","id":2,"method":"tools/list"})", tok, &status);
+    QCOMPARE(status, 200);
+    const QJsonArray tools = QJsonDocument::fromJson(listBody).object().value(QStringLiteral("result")).toObject()
+                                 .value(QStringLiteral("tools")).toArray();
+    QVERIFY(tools.size() >= 20);
+
+    // 4. Call protocol_crc (read-only) -> exact CRC16-Modbus 0x0BC4
+    const QByteArray crcBody = httpReq("POST", "/mcp",
+                                       R"({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"protocol_crc","arguments":{"data":"01 03 00 00 00 02","as_hex":true}}})",
+                                       tok, &status);
+    QCOMPARE(status, 200);
+    const QJsonObject crcCall = QJsonDocument::fromJson(crcBody).object().value(QStringLiteral("result")).toObject();
+    QCOMPARE(crcCall.value(QStringLiteral("isError")).toBool(), false);
+    const QString crcText = crcCall.value(QStringLiteral("content")).toArray().at(0).toObject().value(QStringLiteral("text")).toString();
+    QVERIFY(crcText.contains(QStringLiteral("0x0BC4")));
+
+    // 5. Call scope_get_stats & scope_push_marker
+    const QByteArray statsBody = httpReq("POST", "/mcp",
+                                         R"({"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"scope_get_stats","arguments":{"window_sec":5.0}}})",
+                                         tok, &status);
+    QCOMPARE(status, 200);
+    QVERIFY(statsBody.contains("Vbus"));
+
+    httpReq("POST", "/mcp",
+            R"({"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"scope_push_marker","arguments":{"label":"AI Spike","level":"warn"}}})",
+            tok, &status);
+    QCOMPARE(status, 200);
+    QCOMPARE(store.markerCount(), 1);
+    QCOMPARE(store.markers().first().label, QStringLiteral("[AI] AI Spike"));
+
+    // 6. Write tool blocked by default ReadOnly safety policy
+    const QByteArray sendBody = httpReq("POST", "/mcp",
+                                        R"({"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"serial_send","arguments":{"data":"AT"}}})",
+                                        tok, &status);
+    QCOMPARE(status, 200);
+    const QJsonObject sendRes = QJsonDocument::fromJson(sendBody).object().value(QStringLiteral("result")).toObject();
+    QCOMPARE(sendRes.value(QStringLiteral("isError")).toBool(), true);
+    QVERIFY(sendBody.contains("Read-Only"));
+
+    // 7. Resource read
+    const QByteArray resBody = httpReq("POST", "/mcp",
+                                       R"({"jsonrpc":"2.0","id":7,"method":"resources/read","params":{"uri":"embstation://status"}})",
+                                       tok, &status);
+    QCOMPARE(status, 200);
+    QVERIFY(resBody.contains("ReadOnly"));
+
+    server.stop();
 }
 
 QTEST_MAIN(TestWorkbench)

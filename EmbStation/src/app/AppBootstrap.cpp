@@ -18,6 +18,16 @@ AppBootstrap::AppBootstrap(QObject *parent)
     , m_fwDiffVm(&m_exportService, &m_clipboard, this)
     , m_cryptoCalcVm(&m_exportService, &m_clipboard, this)
     , m_pluginManager(&m_toolRegistry, &m_exportService, &m_clipboard, m_scopeVm.dataSink(), this)
+    , m_mcpServer(McpServer::Dependencies{
+                      &m_toolRegistry,
+                      &m_serialVm,
+                      &m_bleVm,
+                      &m_scopeVm,
+                      m_scopeVm.dataStore(),
+                      &m_fwDiffVm,
+                      &m_clipboard
+                  },
+                  this)
 {
     registerTools();
     m_pluginManager.scanPlugins();
@@ -180,6 +190,7 @@ void AppBootstrap::initialize(QQmlApplicationEngine &engine)
     QQmlContext *ctx = engine.rootContext();
     ctx->setContextProperty("toolRegistry", &m_toolRegistry);
     ctx->setContextProperty("pluginManager", &m_pluginManager);
+    ctx->setContextProperty("mcpServer", &m_mcpServer);
     ctx->setContextProperty("clipboardHelper", &m_clipboard);
     ctx->setContextProperty("exportService", &m_exportService);
     ctx->setContextProperty("windowAppearance", &m_windowAppearance);

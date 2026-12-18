@@ -1,0 +1,23 @@
+{
+  "id": "demo.custom_motor_v1",
+  "name": "Custom 5AA5 Frame (JSON)",
+  "summary": "[5A A5][i16 rpm BE][f32 curr LE][u8 dio][sum8] — Declarative JSON example",
+  "streamId": 0,
+  "mode": "periodic",
+  "fs": 1000,
+  "syncHex": "5A A5",
+  "frameSize": 10,
+  "endian": "little",
+  "checksum": {
+    "type": "sum8",
+    "offset": -1,
+    "start": 0,
+    "end": -1
+  },
+  "channels": [
+    { "name": "Speed",  "kind": "analog", "type": "i16", "offset": 2, "endian": "big", "scale": 0.1, "unit": "rpm", "group": "Custom Motor", "color": "#0071E3" },
+    { "name": "Current","kind": "analog", "type": "f32", "offset": 4, "unit": "A",     "group": "Custom Motor", "color": "#30D158" },
+    { "name": "EN_Pin", "kind": "logic",  "type": "u8",  "offset": 8, "bit": 0,        "group": "Custom Logic", "color": "#FF9F0A" },
+    { "name": "Fault",  "kind": "logic",  "type": "u8",  "offset": 8, "bit": 1,        "group": "Custom Logic", "color": "#FF453A" }
+  ]
+}

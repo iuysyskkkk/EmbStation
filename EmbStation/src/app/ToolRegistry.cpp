@@ -9,40 +9,75 @@ int ToolRegistry::rowCount(const QModelIndex &parent) const
 {
     if (parent.isValid())
         return 0;
-    return m_tools.size();
+    return m_visibleIndices.size();
 }
 
 QVariant ToolRegistry::data(const QModelIndex &index, int role) const
 {
-    if (!index.isValid() || index.row() < 0 || index.row() >= m_tools.size())
+    if (!index.isValid() || index.row() < 0 || index.row() >= m_visibleIndices.size())
         return QVariant();
 
-    const ToolDescriptor &t = m_tools.at(index.row());
+    const ToolDescriptor &t = m_allTools.at(m_visibleIndices.at(index.row()));
     switch (role) {
-    case IdRole: return t.id;
-    case NameRole: return t.name;
+    case IdRole:          return t.id;
+    case NameRole:        return t.name;
     case DescriptionRole: return t.description;
-    case CategoryRole: return t.category;
-    case IconGlyphRole: return t.iconGlyph;
-    case QmlSourceRole: return t.qmlSource;
-    case StatusTextRole: return t.statusText;
-    case ActiveRole: return t.active;
-    default: return QVariant();
+    case CategoryRole:    return t.category;
+    case IconGlyphRole:   return t.iconGlyph;
+    case QmlSourceRole:   return t.qmlSource;
+    case StatusTextRole:  return t.statusText;
+    case ActiveRole:      return t.active;
+    case BuiltinRole:     return t.builtin;
+    case EnabledRole:     return t.enabled;
+    case LoadedRole:      return t.loaded;
+    case VersionRole:     return t.version;
+    case AuthorRole:      return t.author;
+    case BackendTypeRole: return t.backendType;
+    default:              return QVariant();
     }
 }
 
 QHash<int, QByteArray> ToolRegistry::roleNames() const
 {
     return {
-        { IdRole, "toolId" },
-        { NameRole, "name" },
+        { IdRole,          "toolId" },
+        { NameRole,        "name" },
         { DescriptionRole, "description" },
-        { CategoryRole, "category" },
-        { IconGlyphRole, "iconGlyph" },
-        { QmlSourceRole, "qmlSource" },
-        { StatusTextRole, "statusText" },
-        { ActiveRole, "active" }
+        { CategoryRole,    "category" },
+        { IconGlyphRole,   "iconGlyph" },
+        { QmlSourceRole,   "qmlSource" },
+        { StatusTextRole,  "statusText" },
+        { ActiveRole,      "active" },
+        { BuiltinRole,     "builtin" },
+        { EnabledRole,     "enabled" },
+        { LoadedRole,      "loaded" },
+        { VersionRole,     "version" },
+        { AuthorRole,      "author" },
+        { BackendTypeRole, "backendType" }
     };
+}
+
+int ToolRegistry::allIndexOf(const QString &id) const
+{
+    for (int i = 0; i < m_allTools.size(); ++i) {
+        if (m_allTools.at(i).id == id)
+            return i;
+    }
+    return -1;
+}
+
+void ToolRegistry::rebuildVisibleList()
+{
+    beginResetModel();
+    m_visibleIndices.clear();
+    m_visibleIndices.reserve(m_allTools.size());
+    for (int i = 0; i < m_allTools.size(); ++i) {
+        if (m_allTools.at(i).enabled)
+            m_visibleIndices.push_back(i);
+    }
+    endResetModel();
+    emit countChanged();
+    emit allToolsChanged();
 }
 
 void ToolRegistry::registerTool(const ToolDescriptor &descriptor)
@@ -50,40 +85,115 @@ void ToolRegistry::registerTool(const ToolDescriptor &descriptor)
     if (descriptor.id.trimmed().isEmpty())
         return;
 
-    const int existing = indexOf(descriptor.id);
+    const int existing = allIndexOf(descriptor.id);
     if (existing >= 0) {
-        m_tools[existing] = descriptor;
-        emit dataChanged(index(existing), index(existing));
+        const bool wasEnabled = m_allTools[existing].enabled;
+        m_allTools[existing] = descriptor;
+        if (wasEnabled != descriptor.enabled) {
+            rebuildVisibleList();
+        } else {
+            const int visRow = indexOf(descriptor.id);
+            if (visRow >= 0)
+                emit dataChanged(index(visRow), index(visRow));
+            emit allToolsChanged();
+        }
         return;
     }
 
-    const int row = m_tools.size();
-    beginInsertRows(QModelIndex(), row, row);
-    m_tools.push_back(descriptor);
-    endInsertRows();
-    emit countChanged();
+    m_allTools.push_back(descriptor);
+    if (descriptor.enabled) {
+        const int visRow = m_visibleIndices.size();
+        beginInsertRows(QModelIndex(), visRow, visRow);
+        m_visibleIndices.push_back(m_allTools.size() - 1);
+        endInsertRows();
+        emit countChanged();
+    }
+    emit allToolsChanged();
+}
+
+bool ToolRegistry::unregisterTool(const QString &id)
+{
+    const int idx = allIndexOf(id);
+    if (idx < 0)
+        return false;
+
+    m_allTools.removeAt(idx);
+    rebuildVisibleList();
+    emit toolRemoved(id);
+    return true;
 }
 
 void ToolRegistry::updateToolStatus(const QString &id, const QString &statusText, bool active)
 {
-    const int row = indexOf(id);
-    if (row < 0)
+    const int allIdx = allIndexOf(id);
+    if (allIdx < 0)
         return;
 
-    ToolDescriptor &t = m_tools[row];
+    ToolDescriptor &t = m_allTools[allIdx];
     if (t.statusText == statusText && t.active == active)
         return;
 
     t.statusText = statusText;
     t.active = active;
-    emit dataChanged(index(row), index(row), { StatusTextRole, ActiveRole });
+
+    const int visRow = indexOf(id);
+    if (visRow >= 0)
+        emit dataChanged(index(visRow), index(visRow), { StatusTextRole, ActiveRole });
     emit toolStatusUpdated(id);
+    emit allToolsChanged();
+}
+
+void ToolRegistry::setToolEnabled(const QString &id, bool enabled)
+{
+    const int allIdx = allIndexOf(id);
+    if (allIdx < 0 || m_allTools[allIdx].enabled == enabled)
+        return;
+
+    // Never allow hiding the last visible tool
+    if (!enabled && m_visibleIndices.size() <= 1)
+        return;
+
+    m_allTools[allIdx].enabled = enabled;
+    rebuildVisibleList();
+}
+
+void ToolRegistry::setToolLoaded(const QString &id, bool loaded)
+{
+    const int allIdx = allIndexOf(id);
+    if (allIdx < 0 || m_allTools[allIdx].loaded == loaded)
+        return;
+
+    m_allTools[allIdx].loaded = loaded;
+    const int visRow = indexOf(id);
+    if (visRow >= 0)
+        emit dataChanged(index(visRow), index(visRow), { LoadedRole });
+    emit allToolsChanged();
+}
+
+bool ToolRegistry::moveTool(const QString &id, int delta)
+{
+    if (delta == 0)
+        return false;
+    const int idx = allIndexOf(id);
+    const int target = idx + delta;
+    if (idx < 0 || target < 0 || target >= m_allTools.size())
+        return false;
+
+    m_allTools.swapItemsAt(idx, target);
+    rebuildVisibleList();
+    return true;
+}
+
+const ToolDescriptor *ToolRegistry::findDescriptor(const QString &id) const
+{
+    const int idx = allIndexOf(id);
+    return (idx >= 0) ? &m_allTools.at(idx) : nullptr;
 }
 
 int ToolRegistry::indexOf(const QString &id) const
 {
-    for (int i = 0; i < m_tools.size(); ++i) {
-        if (m_tools.at(i).id == id)
+    for (int i = 0; i < m_visibleIndices.size(); ++i) {
+        if (m_allTools.at(m_visibleIndices.at(i)).id == id)
             return i;
     }
     return -1;
@@ -91,36 +201,52 @@ int ToolRegistry::indexOf(const QString &id) const
 
 QString ToolRegistry::idAt(int index) const
 {
-    if (index < 0 || index >= m_tools.size())
+    if (index < 0 || index >= m_visibleIndices.size())
         return QString();
-    return m_tools.at(index).id;
+    return m_allTools.at(m_visibleIndices.at(index)).id;
 }
 
 QVariantMap ToolRegistry::toolInfo(const QString &id) const
 {
-    const int idx = indexOf(id);
-    if (idx < 0)
+    const int allIdx = allIndexOf(id);
+    if (allIdx < 0)
         return QVariantMap();
-    return toVariantMap(m_tools.at(idx));
+    return toVariantMap(m_allTools.at(allIdx));
 }
 
 QVariantMap ToolRegistry::toolInfoAt(int index) const
 {
-    if (index < 0 || index >= m_tools.size())
+    if (index < 0 || index >= m_visibleIndices.size())
         return QVariantMap();
-    return toVariantMap(m_tools.at(index));
+    return toVariantMap(m_allTools.at(m_visibleIndices.at(index)));
+}
+
+QVariantList ToolRegistry::allTools() const
+{
+    QVariantList out;
+    out.reserve(m_allTools.size());
+    for (const ToolDescriptor &t : m_allTools)
+        out.append(toVariantMap(t));
+    return out;
 }
 
 QVariantMap ToolRegistry::toVariantMap(const ToolDescriptor &t)
 {
     return {
-        { QStringLiteral("toolId"), t.id },
-        { QStringLiteral("name"), t.name },
+        { QStringLiteral("toolId"),      t.id },
+        { QStringLiteral("name"),        t.name },
         { QStringLiteral("description"), t.description },
-        { QStringLiteral("category"), t.category },
-        { QStringLiteral("iconGlyph"), t.iconGlyph },
-        { QStringLiteral("qmlSource"), t.qmlSource },
-        { QStringLiteral("statusText"), t.statusText },
-        { QStringLiteral("active"), t.active }
+        { QStringLiteral("category"),    t.category },
+        { QStringLiteral("iconGlyph"),   t.iconGlyph },
+        { QStringLiteral("qmlSource"),   t.qmlSource },
+        { QStringLiteral("statusText"),  t.statusText },
+        { QStringLiteral("active"),      t.active },
+        { QStringLiteral("builtin"),     t.builtin },
+        { QStringLiteral("enabled"),     t.enabled },
+        { QStringLiteral("loaded"),      t.loaded },
+        { QStringLiteral("version"),     t.version },
+        { QStringLiteral("author"),      t.author },
+        { QStringLiteral("pluginDir"),   t.pluginDir },
+        { QStringLiteral("backendType"), t.backendType }
     };
 }

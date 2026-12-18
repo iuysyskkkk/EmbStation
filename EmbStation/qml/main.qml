@@ -20,8 +20,10 @@ ApplicationWindow {
     property bool splitEnabled: false
     property bool sidebarCollapsed: false
     property var loadedTools: ({})
+    property var reloadVersions: ({})
     property var secondaryItems: []
     property var secondaryNames: []
+    property var allToolsSnapshot: []
 
     readonly property var activeToolInfo: toolRegistry ? toolRegistry.toolInfo(activeToolId) : ({})
 
@@ -48,17 +50,40 @@ ApplicationWindow {
         property int bleMaxReconnectAttempts: 5
     }
 
+    function refreshAllToolsSnapshot() {
+        allToolsSnapshot = toolRegistry ? toolRegistry.allTools() : []
+    }
+
     function markLoaded(toolId) {
         if (!toolId || loadedTools[toolId])
             return
         var next = Object.assign({}, loadedTools)
         next[toolId] = true
         loadedTools = next
+        if (typeof pluginManager !== "undefined" && pluginManager)
+            pluginManager.onToolActivated(toolId)
+    }
+
+    function markUnloaded(toolId) {
+        if (!toolId || !loadedTools[toolId])
+            return
+        var next = Object.assign({}, loadedTools)
+        delete next[toolId]
+        loadedTools = next
+    }
+
+    function bumpReload(toolId) {
+        markUnloaded(toolId)
+        var rv = Object.assign({}, reloadVersions)
+        rv[toolId] = (rv[toolId] || 0) + 1
+        reloadVersions = rv
+        Qt.callLater(function() { markLoaded(toolId) })
     }
 
     function selectTool(toolId) {
         if (!toolRegistry || toolRegistry.indexOf(toolId) < 0)
             return
+        var prevId = activeToolId
         if (splitEnabled && secondaryToolId === toolId) {
             // Swap panes smoothly if clicking the currently pinned secondary tool
             secondaryToolId = activeToolId
@@ -66,6 +91,11 @@ ApplicationWindow {
         }
         activeToolId = toolId
         markLoaded(toolId)
+        if (typeof pluginManager !== "undefined" && pluginManager) {
+            if (prevId && prevId !== toolId)
+                pluginManager.onToolDeactivated(prevId)
+            pluginManager.onToolActivated(toolId)
+        }
         appUiSettings.lastToolId = toolId
     }
 
@@ -191,6 +221,7 @@ ApplicationWindow {
         activeToolId = initialId
         markLoaded(activeToolId)
         refreshSecondaryChoices()
+        refreshAllToolsSnapshot()
 
         secondaryToolId = appUiSettings.lastSecondaryToolId
         if (appUiSettings.lastSplitEnabled && secondaryToolId && secondaryToolId !== activeToolId
@@ -242,6 +273,10 @@ ApplicationWindow {
             onToggleThemeRequested: window.toggleTheme()
             onSettingsRequested: settingsPopup.open()
             onAboutRequested: aboutPopup.open()
+            onManagePluginsRequested: {
+                window.refreshAllToolsSnapshot()
+                pluginPopup.open()
+            }
         }
 
         // ── Right Main Stage ─────────────────────────────────
@@ -345,10 +380,20 @@ ApplicationWindow {
                     model: toolRegistry
                     delegate: Item {
                         id: toolPane
-                        readonly property bool isPrimaryPane: model.toolId === window.activeToolId
+                        readonly property string tid: model.toolId
+                        readonly property bool isBuiltin: model.builtin
+                        readonly property bool isLoaded: !!window.loadedTools[tid]
+                        readonly property int rev: window.reloadVersions[tid] || 0
+                        // Scoped host & backend objects visible to external disk QML plugins without polluting rootContext
+                        readonly property var toolHost: (!isBuiltin && isLoaded && typeof pluginManager !== "undefined" && pluginManager)
+                                                        ? pluginManager.hostBridge(tid) : null
+                        readonly property var backend: (!isBuiltin && isLoaded && typeof pluginManager !== "undefined" && pluginManager)
+                                                       ? pluginManager.backendFor(tid) : null
+
+                        readonly property bool isPrimaryPane: tid === window.activeToolId
                         readonly property bool isSecondaryPane: window.splitEnabled
-                                                                && model.toolId === window.secondaryToolId
-                                                                && model.toolId !== window.activeToolId
+                                                                && tid === window.secondaryToolId
+                                                                && tid !== window.activeToolId
                         visible: isPrimaryPane || isSecondaryPane
                         SplitView.fillHeight: true
                         SplitView.fillWidth: !window.splitEnabled || isPrimaryPane
@@ -356,9 +401,61 @@ ApplicationWindow {
                         SplitView.minimumWidth: 380
 
                         Loader {
+                            id: pageLoader
                             anchors.fill: parent
-                            active: !!window.loadedTools[model.toolId]
-                            source: model.qmlSource
+                            active: toolPane.isLoaded
+                            source: toolPane.isLoaded ? (model.qmlSource + (toolPane.rev > 0 ? ("?r=" + toolPane.rev) : "")) : ""
+                        }
+
+                        // Error Boundary for external QML plugins (prevents broken plugin from crashing Workbench Shell)
+                        Rectangle {
+                            anchors.fill: parent
+                            visible: pageLoader.active && pageLoader.status === Loader.Error
+                            color: AppleTheme.windowBg
+
+                            AppleCard {
+                                anchors.centerIn: parent
+                                width: Math.min(parent.width - 48, 520)
+                                implicitHeight: errCol.implicitHeight + 36
+
+                                ColumnLayout {
+                                    id: errCol
+                                    anchors.fill: parent
+                                    anchors.margins: 18
+                                    spacing: 10
+
+                                    Label {
+                                        text: "Plugin Page Failed to Load"
+                                        font.family: AppleTheme.fontDisplay
+                                        font.pixelSize: 16
+                                        font.weight: Font.DemiBold
+                                        color: AppleTheme.danger
+                                    }
+                                    Label {
+                                        Layout.fillWidth: true
+                                        wrapMode: Text.Wrap
+                                        font.family: AppleTheme.fontMono
+                                        font.pixelSize: 11
+                                        color: AppleTheme.textSecondary
+                                        text: "Tool: " + model.name + " (" + toolPane.tid + ")\nSource: " + model.qmlSource
+                                    }
+                                    RowLayout {
+                                        spacing: 8
+                                        AppleButton {
+                                            variant: "primary"
+                                            text: "Reload Plugin"
+                                            visible: !toolPane.isBuiltin
+                                            onClicked: if (typeof pluginManager !== "undefined" && pluginManager) pluginManager.reloadPlugin(toolPane.tid)
+                                        }
+                                        AppleButton {
+                                            variant: "danger"
+                                            text: "Uninstall"
+                                            visible: !toolPane.isBuiltin
+                                            onClicked: if (typeof pluginManager !== "undefined" && pluginManager) pluginManager.uninstallPlugin(toolPane.tid)
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -741,6 +838,426 @@ ApplicationWindow {
                 Layout.alignment: Qt.AlignHCenter
                 Layout.topMargin: 6
                 onClicked: aboutPopup.close()
+            }
+        }
+    }
+
+    // ── Connections for Dynamic Tool & Plugin Lifecycle ──────
+    Connections {
+        target: toolRegistry
+        function onCountChanged() {
+            window.refreshSecondaryChoices()
+            window.refreshAllToolsSnapshot()
+            if (toolRegistry && toolRegistry.count > 0 && toolRegistry.indexOf(window.activeToolId) < 0)
+                window.selectTool(toolRegistry.idAt(0))
+            if (window.splitEnabled && toolRegistry && toolRegistry.indexOf(window.secondaryToolId) < 0) {
+                window.splitEnabled = false
+                appUiSettings.lastSplitEnabled = false
+            }
+        }
+        function onAllToolsChanged() {
+            window.refreshAllToolsSnapshot()
+        }
+    }
+
+    Connections {
+        target: typeof pluginManager !== "undefined" ? pluginManager : null
+        function onToolHibernated(toolId) {
+            window.markUnloaded(toolId)
+        }
+        function onPluginReloadRequested(toolId) {
+            window.bumpReload(toolId)
+        }
+    }
+
+    // ── Sidebar '+' Tools, Plugins & Codecs Manager Modal ────
+    Popup {
+        id: pluginPopup
+        anchors.centerIn: parent
+        width: 660
+        height: Math.min(window.height - 60, 620)
+        modal: true
+        focus: true
+        padding: 22
+
+        property int activeTab: 0
+
+        Overlay.modal: Rectangle { color: Qt.rgba(0, 0, 0, AppleTheme.dark ? 0.55 : 0.25) }
+        background: Rectangle {
+            color: AppleTheme.cardBg
+            border.color: AppleTheme.hairline
+            border.width: 1
+            radius: 18
+        }
+
+        contentItem: ColumnLayout {
+            spacing: 12
+
+            RowLayout {
+                Layout.fillWidth: true
+                ColumnLayout {
+                    spacing: 2
+                    Layout.fillWidth: true
+                    Label {
+                        text: "Tools, Plugins & Codecs"
+                        font.family: AppleTheme.fontDisplay
+                        font.pixelSize: 19
+                        font.weight: Font.DemiBold
+                        color: AppleTheme.textPrimary
+                    }
+                    Label {
+                        text: "Toggle or reorder sidebar tools, mount external QML / C-ABI plugins, or load custom Wave Scope codecs."
+                        font.pixelSize: 11
+                        color: AppleTheme.textSecondary
+                        wrapMode: Text.Wrap
+                        Layout.fillWidth: true
+                    }
+                }
+                AppleButton {
+                    variant: "ghost"
+                    pill: false
+                    text: "✕"
+                    onClicked: pluginPopup.close()
+                }
+            }
+
+            AppleSegmentedControl {
+                Layout.fillWidth: true
+                model: ["Sidebar Tools", "External Plugins", "Wave Scope Codecs"]
+                currentIndex: pluginPopup.activeTab
+                onSelected: function(idx) {
+                    pluginPopup.activeTab = idx
+                    window.refreshAllToolsSnapshot()
+                }
+            }
+
+            // Tab 0: All Tools (Visibility, Order, Hibernation)
+            ScrollView {
+                visible: pluginPopup.activeTab === 0
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                clip: true
+                contentWidth: availableWidth
+
+                ColumnLayout {
+                    width: parent.width - 6
+                    spacing: 6
+
+                    Repeater {
+                        model: window.allToolsSnapshot
+                        delegate: Rectangle {
+                            readonly property var t: modelData
+                            Layout.fillWidth: true
+                            implicitHeight: 54
+                            radius: AppleTheme.radiusMd
+                            color: AppleTheme.surfaceSubtle
+                            border.color: AppleTheme.hairline
+                            border.width: 1
+
+                            RowLayout {
+                                anchors.fill: parent
+                                anchors.leftMargin: 12
+                                anchors.rightMargin: 12
+                                spacing: 10
+
+                                AppleSwitch {
+                                    checked: !!t.enabled
+                                    onToggled: if (typeof pluginManager !== "undefined" && pluginManager) pluginManager.setToolEnabled(t.toolId, checked)
+                                }
+
+                                ColumnLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 1
+                                    RowLayout {
+                                        spacing: 6
+                                        Label {
+                                            text: t.name
+                                            font.pixelSize: 13
+                                            font.weight: Font.DemiBold
+                                            color: AppleTheme.textPrimary
+                                        }
+                                        AppleBadge {
+                                            tone: t.builtin ? "neutral" : "accent"
+                                            text: t.builtin ? "Built-in" : ("Plugin v" + t.version)
+                                        }
+                                        AppleBadge {
+                                            visible: !!t.loaded
+                                            tone: "success"
+                                            text: "Loaded"
+                                        }
+                                    }
+                                    Label {
+                                        text: t.description + "  ·  " + t.category
+                                        font.pixelSize: 11
+                                        color: AppleTheme.textSecondary
+                                        elide: Text.ElideRight
+                                        Layout.fillWidth: true
+                                    }
+                                }
+
+                                AppleButton {
+                                    visible: !!t.loaded && t.toolId !== window.activeToolId
+                                    variant: "secondary"
+                                    implicitHeight: 24
+                                    font.pixelSize: 10
+                                    text: "Hibernate"
+                                    ToolTip.visible: hovered
+                                    ToolTip.text: "Unload UI/backend to reclaim memory"
+                                    onClicked: if (typeof pluginManager !== "undefined" && pluginManager) pluginManager.hibernateTool(t.toolId)
+                                }
+
+                                AppleButton {
+                                    variant: "ghost"
+                                    pill: false
+                                    implicitWidth: 26
+                                    implicitHeight: 24
+                                    text: "↑"
+                                    onClicked: if (typeof pluginManager !== "undefined" && pluginManager) pluginManager.moveTool(t.toolId, -1)
+                                }
+                                AppleButton {
+                                    variant: "ghost"
+                                    pill: false
+                                    implicitWidth: 26
+                                    implicitHeight: 24
+                                    text: "↓"
+                                    onClicked: if (typeof pluginManager !== "undefined" && pluginManager) pluginManager.moveTool(t.toolId, 1)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Tab 1: External Plugins (Mount Dev Folder / Install / Reload / Uninstall)
+            ColumnLayout {
+                visible: pluginPopup.activeTab === 1
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                spacing: 10
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 8
+                    AppleButton {
+                        variant: "primary"
+                        text: "+ Mount Plugin Folder (Dev)"
+                        ToolTip.visible: hovered
+                        ToolTip.text: "Mount a folder containing manifest.json (supports live QML hot-reload)"
+                        onClicked: if (typeof pluginManager !== "undefined" && pluginManager) pluginManager.pickAndMountPluginFolder(false)
+                    }
+                    AppleButton {
+                        variant: "secondary"
+                        text: "Install Copy"
+                        ToolTip.visible: hovered
+                        ToolTip.text: "Copy plugin folder into EmbStation AppData plugins directory"
+                        onClicked: if (typeof pluginManager !== "undefined" && pluginManager) pluginManager.pickAndMountPluginFolder(true)
+                    }
+                    AppleButton {
+                        variant: "ghost"
+                        text: "Rescan"
+                        onClicked: if (typeof pluginManager !== "undefined" && pluginManager) pluginManager.rescanPlugins()
+                    }
+                    Item { Layout.fillWidth: true }
+                }
+
+                Label {
+                    Layout.fillWidth: true
+                    font.family: AppleTheme.fontMono
+                    font.pixelSize: 10
+                    color: AppleTheme.textTertiary
+                    wrapMode: Text.Wrap
+                    text: "Try sample plugin: sdk/examples/sample-qml-tool  ·  User plugins dir: "
+                          + (typeof pluginManager !== "undefined" && pluginManager ? pluginManager.userPluginsDir : "")
+                }
+
+                ScrollView {
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    clip: true
+                    contentWidth: availableWidth
+
+                    ColumnLayout {
+                        width: parent.width - 6
+                        spacing: 6
+
+                        Repeater {
+                            model: window.allToolsSnapshot.filter(function(x) { return !x.builtin })
+                            delegate: Rectangle {
+                                readonly property var p: modelData
+                                Layout.fillWidth: true
+                                implicitHeight: 60
+                                radius: AppleTheme.radiusMd
+                                color: AppleTheme.surfaceSubtle
+                                border.color: AppleTheme.hairline
+                                border.width: 1
+
+                                RowLayout {
+                                    anchors.fill: parent
+                                    anchors.leftMargin: 12
+                                    anchors.rightMargin: 12
+                                    spacing: 8
+
+                                    ColumnLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 2
+                                        RowLayout {
+                                            spacing: 6
+                                            Label { text: p.name; font.pixelSize: 13; font.weight: Font.DemiBold; color: AppleTheme.textPrimary }
+                                            AppleBadge { tone: "accent"; text: "v" + p.version + " · " + p.backendType }
+                                        }
+                                        Label {
+                                            text: p.pluginDir
+                                            font.family: AppleTheme.fontMono
+                                            font.pixelSize: 10
+                                            color: AppleTheme.textTertiary
+                                            elide: Text.ElideMiddle
+                                            Layout.fillWidth: true
+                                        }
+                                    }
+
+                                    AppleButton {
+                                        variant: "secondary"
+                                        implicitHeight: 26
+                                        font.pixelSize: 11
+                                        text: "Reload"
+                                        onClicked: if (typeof pluginManager !== "undefined" && pluginManager) pluginManager.reloadPlugin(p.toolId)
+                                    }
+                                    AppleButton {
+                                        variant: "danger"
+                                        implicitHeight: 26
+                                        font.pixelSize: 11
+                                        text: "Remove"
+                                        onClicked: if (typeof pluginManager !== "undefined" && pluginManager) pluginManager.uninstallPlugin(p.toolId)
+                                    }
+                                }
+                            }
+                        }
+
+                        Label {
+                            visible: window.allToolsSnapshot.filter(function(x) { return !x.builtin }).length === 0
+                            Layout.fillWidth: true
+                            horizontalAlignment: Text.AlignHCenter
+                            padding: 28
+                            font.pixelSize: 12
+                            color: AppleTheme.textTertiary
+                            text: "No external plugins installed yet. Click '+ Mount Plugin Folder' and pick sdk/examples/sample-qml-tool to test."
+                        }
+                    }
+                }
+            }
+
+            // Tab 2: Wave Scope Pluggable Protocol Codecs (.json / C-ABI .dll)
+            ColumnLayout {
+                visible: pluginPopup.activeTab === 2
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                spacing: 10
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 8
+                    AppleButton {
+                        variant: "primary"
+                        text: "+ Load Codec (.json / .dll)"
+                        onClicked: if (typeof scopeapp !== "undefined" && scopeapp) scopeapp.pickAndLoadExternalCodec()
+                    }
+                    Item { Layout.fillWidth: true }
+                }
+
+                Label {
+                    Layout.fillWidth: true
+                    font.family: AppleTheme.fontMono
+                    font.pixelSize: 10
+                    color: AppleTheme.textTertiary
+                    wrapMode: Text.Wrap
+                    text: "Try JSON template: sdk/examples/custom-codec-json/demo_frame_codec.json  ·  Or compile sdk/examples/sample-native-codec/sample_codec.c into a zero-Qt DLL."
+                }
+
+                ScrollView {
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    clip: true
+                    contentWidth: availableWidth
+
+                    ColumnLayout {
+                        width: parent.width - 6
+                        spacing: 6
+
+                        Repeater {
+                            model: (typeof scopeapp !== "undefined" && scopeapp) ? scopeapp.externalCodecsList : []
+                            delegate: Rectangle {
+                                readonly property var c: modelData
+                                Layout.fillWidth: true
+                                implicitHeight: 54
+                                radius: AppleTheme.radiusMd
+                                color: AppleTheme.surfaceSubtle
+                                border.color: AppleTheme.hairline
+                                border.width: 1
+
+                                RowLayout {
+                                    anchors.fill: parent
+                                    anchors.leftMargin: 12
+                                    anchors.rightMargin: 12
+                                    spacing: 8
+
+                                    ColumnLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 2
+                                        RowLayout {
+                                            spacing: 6
+                                            Label { text: c.name; font.pixelSize: 13; font.weight: Font.DemiBold; color: AppleTheme.textPrimary }
+                                            AppleBadge { tone: c.kind === "C-ABI DLL" ? "accent" : "success"; text: c.kind }
+                                        }
+                                        Label {
+                                            text: c.path
+                                            font.family: AppleTheme.fontMono
+                                            font.pixelSize: 10
+                                            color: AppleTheme.textTertiary
+                                            elide: Text.ElideMiddle
+                                            Layout.fillWidth: true
+                                        }
+                                    }
+
+                                    AppleButton {
+                                        variant: "danger"
+                                        implicitHeight: 26
+                                        font.pixelSize: 11
+                                        text: "Remove"
+                                        onClicked: if (typeof scopeapp !== "undefined" && scopeapp) scopeapp.removeExternalCodec(c.id)
+                                    }
+                                }
+                            }
+                        }
+
+                        Label {
+                            visible: !(typeof scopeapp !== "undefined" && scopeapp && scopeapp.externalCodecsList.length > 0)
+                            Layout.fillWidth: true
+                            horizontalAlignment: Text.AlignHCenter
+                            padding: 28
+                            font.pixelSize: 12
+                            color: AppleTheme.textTertiary
+                            text: "No external protocol codecs loaded yet. Built-in codecs: EmbPlot (Standard), CSV / Key:Val, JustFloat."
+                        }
+                    }
+                }
+            }
+
+            // Status footer inside modal
+            RowLayout {
+                Layout.fillWidth: true
+                Label {
+                    Layout.fillWidth: true
+                    font.pixelSize: 11
+                    elide: Text.ElideRight
+                    color: (typeof pluginManager !== "undefined" && pluginManager && pluginManager.lastMessageIsError)
+                           ? AppleTheme.danger : AppleTheme.textSecondary
+                    text: (typeof pluginManager !== "undefined" && pluginManager) ? pluginManager.lastMessage : ""
+                }
+                AppleButton {
+                    variant: "primary"
+                    text: "Done"
+                    onClicked: pluginPopup.close()
+                }
             }
         }
     }

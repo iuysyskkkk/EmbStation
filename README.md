@@ -4,7 +4,9 @@ An extensible, Apple-styled Windows desktop engineering workbench built with Qt 
 
 ## Architecture & Directory Structure
 
-See [docs/architecture-review-v3.md](docs/architecture-review-v3.md) for the full architecture review, dependency rules, and 3-step guide to adding new tools.
+- Core Workbench V3 Architecture: [docs/architecture-review-v3.md](docs/architecture-review-v3.md)
+- Wave Scope V4 & EmbPlot Protocol Spec (Multi-Stream / Logic Channels / Pluggable Codecs): [docs/embplot-protocol-and-scope-v4.md](docs/embplot-protocol-and-scope-v4.md)
+- Sidebar Plugin Framework V4 Spec (Hybrid QML + Pure C-ABI Plugins for Static EXE): [docs/sidebar-plugin-architecture-v4.md](docs/sidebar-plugin-architecture-v4.md)
 
 ```text
 EmbStation/

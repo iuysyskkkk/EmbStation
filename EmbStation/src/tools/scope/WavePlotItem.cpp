@@ -16,6 +16,22 @@ WavePlotItem::WavePlotItem(QQuickItem *parent)
     setAcceptHoverEvents(true);
     setAntialiasing(true);
     setRenderTarget(QQuickPaintedItem::FramebufferObject);
+
+    // 60 FPS repaint coalescing timer decouples UI redraw rate from high-frequency sampling
+    m_repaintTimer.setSingleShot(true);
+    m_repaintTimer.setInterval(16);
+    connect(&m_repaintTimer, &QTimer::timeout, this, [this]() {
+        m_repaintPending = false;
+        update();
+    });
+}
+
+void WavePlotItem::scheduleRepaint()
+{
+    if (!m_repaintPending) {
+        m_repaintPending = true;
+        m_repaintTimer.start();
+    }
 }
 
 void WavePlotItem::setStore(QObject *storeObj)
@@ -29,13 +45,14 @@ void WavePlotItem::setStore(QObject *storeObj)
 
     m_store = next;
     if (m_store) {
-        connect(m_store, &ScopeDataStore::dataUpdated, this, [this]() { update(); });
-        connect(m_store, &ScopeDataStore::structureChanged, this, [this]() { update(); });
-        connect(m_store, &ScopeDataStore::axesChanged, this, [this]() { update(); });
-        connect(m_store, &ScopeDataStore::crosshairChanged, this, [this]() { update(); });
+        connect(m_store, &ScopeDataStore::dataUpdated, this, &WavePlotItem::scheduleRepaint);
+        connect(m_store, &ScopeDataStore::structureChanged, this, &WavePlotItem::scheduleRepaint);
+        connect(m_store, &ScopeDataStore::axesChanged, this, &WavePlotItem::scheduleRepaint);
+        connect(m_store, &ScopeDataStore::crosshairChanged, this, &WavePlotItem::scheduleRepaint);
+        connect(m_store, &ScopeDataStore::markersChanged, this, &WavePlotItem::scheduleRepaint);
     }
     emit storeChanged();
-    update();
+    scheduleRepaint();
 }
 
 void WavePlotItem::setGroupId(int id)
@@ -44,7 +61,7 @@ void WavePlotItem::setGroupId(int id)
         return;
     m_groupId = id;
     emit groupIdChanged();
-    update();
+    scheduleRepaint();
 }
 
 void WavePlotItem::setDarkTheme(bool dark)
@@ -53,12 +70,31 @@ void WavePlotItem::setDarkTheme(bool dark)
         return;
     m_darkTheme = dark;
     emit darkThemeChanged();
-    update();
+    scheduleRepaint();
+}
+
+bool WavePlotItem::isLogicGroup() const
+{
+    if (!m_store)
+        return false;
+    const int gIdx = m_store->groupIndexById(m_groupId);
+    if (gIdx >= 0 && m_store->groups().at(gIdx).kind == ScopeGroupKind::LogicTracks)
+        return true;
+
+    bool hasVisible = false;
+    for (const ScopeChannel &ch : m_store->channels()) {
+        if (!ch.visible || ch.groupId != m_groupId)
+            continue;
+        hasVisible = true;
+        if (ch.kind == ScopeChannelKind::Analog)
+            return false;
+    }
+    return hasVisible;
 }
 
 QRectF WavePlotItem::plotRect() const
 {
-    constexpr double leftMargin = 62.0;
+    const double leftMargin = isLogicGroup() ? 86.0 : 62.0;
     constexpr double rightMargin = 14.0;
     constexpr double topMargin = 10.0;
     constexpr double bottomMargin = 24.0;
@@ -115,29 +151,28 @@ void WavePlotItem::resolveYRange(double xMin, double xMax, double *outYMin, doub
     double lo = 0.0;
     double hi = 0.0;
 
-    const int total = m_store->sampleCount();
-    if (total > 0) {
-        const int iStart = qMax(0, m_store->findIndexForTimestamp(xMin) - 1);
-        const int iEnd = qMin(total - 1, m_store->findIndexForTimestamp(xMax) + 1);
-        const auto &channels = m_store->channels();
-
-        for (int c = 0; c < channels.size(); ++c) {
-            if (!channels.at(c).visible || channels.at(c).groupId != m_groupId)
+    const auto &channels = m_store->channels();
+    for (int c = 0; c < channels.size(); ++c) {
+        const ScopeChannel &ch = channels.at(c);
+        if (!ch.visible || ch.groupId != m_groupId)
+            continue;
+        const int sCount = m_store->streamSampleCount(ch.streamId);
+        if (sCount <= 0)
+            continue;
+        const int iStart = qMax(0, m_store->streamFindIndexForTimestamp(ch.streamId, xMin) - 1);
+        const int iEnd = qMin(sCount - 1, m_store->streamFindIndexForTimestamp(ch.streamId, xMax) + 1);
+        const int span = iEnd - iStart + 1;
+        const int stride = qMax(1, span / 2000);
+        for (int i = iStart; i <= iEnd; i += stride) {
+            const double v = m_store->channelValueAt(c, i);
+            if (!std::isfinite(v))
                 continue;
-            // Stride scan if huge range for guaranteed sub-millisecond Auto-Y
-            const int span = iEnd - iStart + 1;
-            const int stride = qMax(1, span / 2000);
-            for (int i = iStart; i <= iEnd; i += stride) {
-                const double v = m_store->valueAt(c, i);
-                if (!std::isfinite(v))
-                    continue;
-                if (!hasAny) {
-                    lo = hi = v;
-                    hasAny = true;
-                } else {
-                    if (v < lo) lo = v;
-                    if (v > hi) hi = v;
-                }
+            if (!hasAny) {
+                lo = hi = v;
+                hasAny = true;
+            } else {
+                if (v < lo) lo = v;
+                if (v > hi) hi = v;
             }
         }
     }
@@ -190,6 +225,18 @@ void WavePlotItem::paint(QPainter *painter)
 
     const double xMin = m_store->xMin();
     const double xMax = m_store->xMax();
+
+    if (isLogicGroup()) {
+        paintLogicTracks(painter, pr, xMin, xMax, bgColor, gridColor, axisTextColor, borderColor);
+    } else {
+        paintAnalogPlot(painter, pr, xMin, xMax, bgColor, gridColor, zeroLineColor, axisTextColor, borderColor);
+    }
+}
+
+void WavePlotItem::paintAnalogPlot(QPainter *painter, const QRectF &pr, double xMin, double xMax,
+                                   const QColor &bgColor, const QColor &gridColor, const QColor &zeroLineColor,
+                                   const QColor &axisTextColor, const QColor &borderColor)
+{
     const double xSpan = qMax(1e-6, xMax - xMin);
 
     double yMin = -10.0;
@@ -247,183 +294,103 @@ void WavePlotItem::paint(QPainter *painter)
                           QStringLiteral("%1s").arg(formatAxisValue(xv)));
     }
 
-    // Plot area border hairline
     painter->setPen(QPen(borderColor, 1.0));
     painter->drawRect(pr);
 
-    // ── Waveforms (Clipped to Plot Rect, Min-Max Decimated) ──────
+    // ── Waveforms (Per-Stream Multi-Rate, Clipped, Min-Max Decimated) ──
     painter->save();
     painter->setClipRect(pr);
     painter->setRenderHint(QPainter::Antialiasing, true);
 
-    const int total = m_store->sampleCount();
     const auto &channels = m_store->channels();
     int visibleInGroup = 0;
+    const int pixelCols = qMax(1, static_cast<int>(pr.width()));
 
-    if (total > 0) {
-        const int iStart = qMax(0, m_store->findIndexForTimestamp(xMin) - 1);
-        const int iEnd = qMin(total - 1, m_store->findIndexForTimestamp(xMax) + 1);
+    for (int c = 0; c < channels.size(); ++c) {
+        const ScopeChannel &ch = channels.at(c);
+        if (!ch.visible || ch.groupId != m_groupId)
+            continue;
+        ++visibleInGroup;
+
+        const int sCount = m_store->streamSampleCount(ch.streamId);
+        if (sCount <= 0)
+            continue;
+
+        const int iStart = qMax(0, m_store->streamFindIndexForTimestamp(ch.streamId, xMin) - 1);
+        const int iEnd = qMin(sCount - 1, m_store->streamFindIndexForTimestamp(ch.streamId, xMax) + 1);
         const int visiblePoints = iEnd - iStart + 1;
-        const int pixelCols = qMax(1, static_cast<int>(pr.width()));
         const bool decimate = (visiblePoints > pixelCols * 2);
 
-        for (int c = 0; c < channels.size(); ++c) {
-            const ScopeChannel &ch = channels.at(c);
-            if (!ch.visible || ch.groupId != m_groupId)
-                continue;
-            ++visibleInGroup;
+        QPen pen(ch.color, 1.75);
+        pen.setJoinStyle(Qt::RoundJoin);
+        pen.setCapStyle(Qt::RoundCap);
+        painter->setPen(pen);
 
-            QPen pen(ch.color, 1.75);
-            pen.setJoinStyle(Qt::RoundJoin);
-            pen.setCapStyle(Qt::RoundCap);
-            painter->setPen(pen);
+        QPainterPath path;
+        bool started = false;
 
-            QPainterPath path;
-            bool started = false;
-
-            if (!decimate) {
-                for (int i = iStart; i <= iEnd; ++i) {
-                    const double px = mapX(m_store->timestampAt(i));
-                    const double py = mapY(m_store->valueAt(c, i));
-                    if (!started) {
-                        path.moveTo(px, py);
-                        started = true;
-                    } else {
-                        path.lineTo(px, py);
-                    }
-                }
-            } else {
-                // Per-pixel-column Min/Max envelope preserves spikes at guaranteed 60 FPS!
-                int curCol = -1;
-                double colMinY = 0.0;
-                double colMaxY = 0.0;
-                double colFirstY = 0.0;
-                double colLastY = 0.0;
-
-                auto flushCol = [&](int col) {
-                    if (col < 0)
-                        return;
-                    const double xPx = pr.left() + static_cast<double>(col) + 0.5;
-                    if (!started) {
-                        path.moveTo(xPx, colFirstY);
-                        started = true;
-                    } else {
-                        path.lineTo(xPx, colFirstY);
-                    }
-                    if (std::abs(colMaxY - colMinY) > 0.5) {
-                        path.lineTo(xPx, colMinY);
-                        path.lineTo(xPx, colMaxY);
-                    }
-                    path.lineTo(xPx, colLastY);
-                };
-
-                for (int i = iStart; i <= iEnd; ++i) {
-                    const double px = mapX(m_store->timestampAt(i));
-                    const double py = mapY(m_store->valueAt(c, i));
-                    const int col = static_cast<int>(std::floor(px - pr.left()));
-                    if (col != curCol) {
-                        flushCol(curCol);
-                        curCol = col;
-                        colFirstY = colLastY = colMinY = colMaxY = py;
-                    } else {
-                        if (py < colMinY) colMinY = py;
-                        if (py > colMaxY) colMaxY = py;
-                        colLastY = py;
-                    }
-                }
-                flushCol(curCol);
-            }
-
-            if (started)
-                painter->drawPath(path);
-        }
-    } else {
-        for (const ScopeChannel &ch : channels) {
-            if (ch.visible && ch.groupId == m_groupId)
-                ++visibleInGroup;
-        }
-    }
-
-    // ── Synchronized Crosshair & Floating Value HUD ──────────────
-    if (m_store->crosshairActive() && total > 0) {
-        const double cx = m_store->crosshairX();
-        const double px = mapX(cx);
-        if (px >= pr.left() && px <= pr.right()) {
-            const QColor crossColor = m_darkTheme ? QColor(255, 255, 255, 110) : QColor(0, 113, 227, 130);
-            QPen crossPen(crossColor, 1.0, Qt::DashLine);
-            painter->setPen(crossPen);
-            painter->drawLine(QPointF(px, pr.top()), QPointF(px, pr.bottom()));
-
-            const int idx = m_store->findIndexForTimestamp(cx);
-            if (idx >= 0 && idx < total) {
-                const double sampleT = m_store->timestampAt(idx);
-                struct HudLine { QColor color; QString text; };
-                QVector<HudLine> hudLines;
-
-                for (int c = 0; c < channels.size(); ++c) {
-                    const ScopeChannel &ch = channels.at(c);
-                    if (!ch.visible || ch.groupId != m_groupId)
-                        continue;
-                    const double val = m_store->valueAt(c, idx);
-                    const double py = mapY(val);
-                    // Draw glowing point marker on curve
-                    painter->setBrush(ch.color);
-                    painter->setPen(QPen(bgColor, 1.5));
-                    painter->drawEllipse(QPointF(px, py), 3.8, 3.8);
-
-                    hudLines.push_back({
-                        ch.color,
-                        QStringLiteral("%1: %2").arg(ch.name, formatAxisValue(val))
-                    });
-                }
-
-                if (!hudLines.isEmpty()) {
-                    QFont hudFont(QStringLiteral("Consolas"));
-                    hudFont.setPixelSize(11);
-                    painter->setFont(hudFont);
-                    QFontMetricsF fm(hudFont);
-
-                    const QString tHeader = QStringLiteral("t = %1 s").arg(sampleT, 0, 'f', 3);
-                    double maxW = fm.horizontalAdvance(tHeader);
-                    for (const auto &hl : hudLines)
-                        maxW = qMax(maxW, fm.horizontalAdvance(hl.text) + 14.0);
-
-                    const double lineH = 16.0;
-                    const double boxW = maxW + 18.0;
-                    const double boxH = (hudLines.size() + 1) * lineH + 12.0;
-                    double boxX = px + 12.0;
-                    if (boxX + boxW > pr.right() - 6.0)
-                        boxX = px - boxW - 12.0;
-                    boxX = qMax(pr.left() + 6.0, boxX);
-                    const double boxY = pr.top() + 8.0;
-
-                    const QRectF hudRect(boxX, boxY, boxW, boxH);
-                    painter->setBrush(m_darkTheme ? QColor(28, 28, 32, 232) : QColor(255, 255, 255, 238));
-                    painter->setPen(QPen(borderColor, 1.0));
-                    painter->drawRoundedRect(hudRect, 8.0, 8.0);
-
-                    painter->setPen(axisTextColor);
-                    painter->drawText(QRectF(boxX + 9, boxY + 6, boxW - 18, lineH), Qt::AlignLeft | Qt::AlignVCenter, tHeader);
-
-                    for (int i = 0; i < hudLines.size(); ++i) {
-                        const double rowY = boxY + 6 + (i + 1) * lineH;
-                        painter->setBrush(hudLines[i].color);
-                        painter->setPen(Qt::NoPen);
-                        painter->drawEllipse(QPointF(boxX + 13, rowY + lineH * 0.5), 3.2, 3.2);
-
-                        painter->setPen(m_darkTheme ? QColor("#F5F5F7") : QColor("#1D1D1F"));
-                        painter->drawText(QRectF(boxX + 22, rowY, boxW - 28, lineH),
-                                          Qt::AlignLeft | Qt::AlignVCenter,
-                                          hudLines[i].text);
-                    }
+        if (!decimate) {
+            for (int i = iStart; i <= iEnd; ++i) {
+                const double px = mapX(m_store->streamTimestampAt(ch.streamId, i));
+                const double py = mapY(m_store->channelValueAt(c, i));
+                if (!started) {
+                    path.moveTo(px, py);
+                    started = true;
+                } else {
+                    if (ch.kind != ScopeChannelKind::Analog)
+                        path.lineTo(px, path.currentPosition().y()); // Step-hold for mixed logic/state in analog pane
+                    path.lineTo(px, py);
                 }
             }
+        } else {
+            int curCol = -1;
+            double colMinY = 0.0;
+            double colMaxY = 0.0;
+            double colFirstY = 0.0;
+            double colLastY = 0.0;
+
+            auto flushCol = [&](int col) {
+                if (col < 0)
+                    return;
+                const double xPx = pr.left() + static_cast<double>(col) + 0.5;
+                if (!started) {
+                    path.moveTo(xPx, colFirstY);
+                    started = true;
+                } else {
+                    path.lineTo(xPx, colFirstY);
+                }
+                if (std::abs(colMaxY - colMinY) > 0.5) {
+                    path.lineTo(xPx, colMinY);
+                    path.lineTo(xPx, colMaxY);
+                }
+                path.lineTo(xPx, colLastY);
+            };
+
+            for (int i = iStart; i <= iEnd; ++i) {
+                const double px = mapX(m_store->streamTimestampAt(ch.streamId, i));
+                const double py = mapY(m_store->channelValueAt(c, i));
+                const int col = static_cast<int>(std::floor(px - pr.left()));
+                if (col != curCol) {
+                    flushCol(curCol);
+                    curCol = col;
+                    colFirstY = colLastY = colMinY = colMaxY = py;
+                } else {
+                    if (py < colMinY) colMinY = py;
+                    if (py > colMaxY) colMaxY = py;
+                    colLastY = py;
+                }
+            }
+            flushCol(curCol);
         }
+
+        if (started)
+            painter->drawPath(path);
     }
 
+    paintMarkers(painter, pr, xMin, xMax);
+    paintCrosshair(painter, pr, xMin, xMax, false, yMin, yMax, bgColor, axisTextColor, borderColor);
     painter->restore();
 
-    // Empty hint inside plot if no channels assigned to this group
     if (visibleInGroup == 0) {
         QFont hintFont(QStringLiteral("Segoe UI"));
         hintFont.setPixelSize(12);
@@ -431,6 +398,375 @@ void WavePlotItem::paint(QPainter *painter)
         painter->setPen(axisTextColor);
         painter->drawText(pr, Qt::AlignCenter,
                           QStringLiteral("Drag channels here to stack waveforms  ·  Ctrl+Wheel: X Zoom  ·  Shift+Wheel: Y Zoom"));
+    }
+}
+
+void WavePlotItem::paintLogicTracks(QPainter *painter, const QRectF &pr, double xMin, double xMax,
+                                    const QColor &bgColor, const QColor &gridColor,
+                                    const QColor &axisTextColor, const QColor &borderColor)
+{
+    const double xSpan = qMax(1e-6, xMax - xMin);
+    auto mapX = [&](double x) -> double {
+        return pr.left() + ((x - xMin) / xSpan) * pr.width();
+    };
+
+    QFont axisFont(QStringLiteral("Consolas"));
+    axisFont.setPixelSize(10);
+    painter->setFont(axisFont);
+
+    // ── Vertical Grid + X Axis Labels ────────────────────────────
+    const int targetXTicks = qBound(4, static_cast<int>(pr.width() / 95.0), 12);
+    const double xStep = niceStep(xSpan, targetXTicks);
+    const double xFirst = std::ceil(xMin / xStep) * xStep;
+
+    for (double xv = xFirst; xv <= xMax + xStep * 0.001; xv += xStep) {
+        const double px = mapX(xv);
+        if (px < pr.left() - 1.0 || px > pr.right() + 1.0)
+            continue;
+        painter->setPen(QPen(gridColor, 1.0));
+        painter->drawLine(QPointF(px, pr.top()), QPointF(px, pr.bottom()));
+
+        painter->setPen(axisTextColor);
+        painter->drawText(QRectF(px - 34, pr.bottom() + 4, 68, 16),
+                          Qt::AlignHCenter | Qt::AlignTop,
+                          QStringLiteral("%1s").arg(formatAxisValue(xv)));
+    }
+
+    painter->setPen(QPen(borderColor, 1.0));
+    painter->drawRect(pr);
+
+    // Collect visible tracks in this group
+    QVector<int> trackChIndices;
+    const auto &channels = m_store->channels();
+    for (int c = 0; c < channels.size(); ++c) {
+        if (channels.at(c).visible && channels.at(c).groupId == m_groupId)
+            trackChIndices.push_back(c);
+    }
+
+    if (trackChIndices.isEmpty()) {
+        QFont hintFont(QStringLiteral("Segoe UI"));
+        hintFont.setPixelSize(12);
+        painter->setFont(hintFont);
+        painter->setPen(axisTextColor);
+        painter->drawText(pr, Qt::AlignCenter, QStringLiteral("Logic / State Analyzer Group — Drop logic channels here"));
+        return;
+    }
+
+    const int nTracks = trackChIndices.size();
+    const double rowH = pr.height() / static_cast<double>(nTracks);
+    const double liveEndX = m_store->hasAnySamples() ? qMin(xMax, m_store->latestTimeSec()) : xMax;
+
+    // Draw track labels in left margin and horizontal separators
+    QFont labelFont(QStringLiteral("Segoe UI"));
+    labelFont.setPixelSize(11);
+    labelFont.setWeight(QFont::Medium);
+    QFont stateFont(QStringLiteral("Consolas"));
+    stateFont.setPixelSize(10);
+    stateFont.setWeight(QFont::DemiBold);
+
+    for (int r = 0; r < nTracks; ++r) {
+        const int c = trackChIndices.at(r);
+        const ScopeChannel &ch = channels.at(c);
+        const double yTop = pr.top() + r * rowH;
+        const double yBot = yTop + rowH;
+
+        if (r > 0) {
+            painter->setPen(QPen(gridColor, 1.0));
+            painter->drawLine(QPointF(pr.left(), yTop), QPointF(pr.right(), yTop));
+        }
+
+        // Left track swatch + name
+        painter->setBrush(ch.color);
+        painter->setPen(Qt::NoPen);
+        painter->drawEllipse(QPointF(10.0, yTop + rowH * 0.5), 3.5, 3.5);
+
+        painter->setFont(labelFont);
+        painter->setPen(m_darkTheme ? QColor("#F5F5F7") : QColor("#1D1D1F"));
+        painter->drawText(QRectF(18.0, yTop, pr.left() - 24.0, rowH),
+                          Qt::AlignLeft | Qt::AlignVCenter,
+                          QFontMetricsF(labelFont).elidedText(ch.name, Qt::ElideRight, pr.left() - 24.0));
+    }
+
+    // ── Draw Logic / State Waveforms (Clipped) ───────────────────
+    painter->save();
+    painter->setClipRect(pr);
+    painter->setRenderHint(QPainter::Antialiasing, true);
+
+    for (int r = 0; r < nTracks; ++r) {
+        const int c = trackChIndices.at(r);
+        const ScopeChannel &ch = channels.at(c);
+        const int sCount = m_store->streamSampleCount(ch.streamId);
+        if (sCount <= 0)
+            continue;
+
+        const double yTop = pr.top() + r * rowH;
+        const double pad = qBound(3.0, rowH * 0.16, 8.0);
+        const double yHigh = yTop + pad;
+        const double yLow = yTop + rowH - pad;
+
+        // Start from hold index <= xMin so transitions before the left edge still render across the viewport
+        int iStart = m_store->streamFindHoldIndexForTimestamp(ch.streamId, xMin);
+        if (iStart < 0)
+            iStart = 0;
+        const int iEnd = qMin(sCount - 1, m_store->streamFindIndexForTimestamp(ch.streamId, xMax));
+
+        if (ch.kind == ScopeChannelKind::State) {
+            // Render rounded state pills between state transitions
+            painter->setFont(stateFont);
+            int curState = static_cast<int>(std::llround(m_store->channelValueAt(c, iStart)));
+            double segStartT = qMax(xMin, m_store->streamTimestampAt(ch.streamId, iStart));
+
+            auto drawStateSeg = [&](double t0, double t1, int stVal) {
+                const double x0 = qMax(pr.left(), mapX(t0));
+                const double x1 = qMin(pr.right(), mapX(t1));
+                if (x1 - x0 < 1.0)
+                    return;
+                QColor base = ScopeDataStore::defaultColorForChannel(qAbs(stVal) + c);
+                QColor fill = base;
+                fill.setAlpha(m_darkTheme ? 72 : 46);
+                const QRectF pill(x0 + 0.5, yHigh, qMax(1.0, x1 - x0 - 1.0), yLow - yHigh);
+                painter->setBrush(fill);
+                painter->setPen(QPen(base, 1.2));
+                painter->drawRoundedRect(pill, 4.0, 4.0);
+
+                if (pill.width() >= 28.0) {
+                    const QString lbl = m_store->formatChannelValue(c, static_cast<double>(stVal));
+                    painter->setPen(m_darkTheme ? QColor("#F5F5F7") : QColor("#1D1D1F"));
+                    painter->drawText(pill.adjusted(4, 0, -4, 0), Qt::AlignCenter,
+                                      QFontMetricsF(stateFont).elidedText(lbl, Qt::ElideRight, pill.width() - 8.0));
+                }
+            };
+
+            for (int i = iStart + 1; i <= iEnd; ++i) {
+                const double ti = m_store->streamTimestampAt(ch.streamId, i);
+                if (ti > xMax)
+                    break;
+                const int nextState = static_cast<int>(std::llround(m_store->channelValueAt(c, i)));
+                if (nextState != curState) {
+                    drawStateSeg(segStartT, ti, curState);
+                    curState = nextState;
+                    segStartT = ti;
+                }
+            }
+            const double endT = qMax(segStartT, liveEndX);
+            if (endT > segStartT)
+                drawStateSeg(segStartT, endT, curState);
+        } else {
+            // Logic (1-bit digital step-hold waveform + translucent HIGH fill)
+            QColor highFill = ch.color;
+            highFill.setAlpha(m_darkTheme ? 48 : 34);
+            QPen stepPen(ch.color, 1.6);
+            stepPen.setJoinStyle(Qt::MiterJoin);
+
+            QPainterPath path;
+            bool curHigh = (m_store->channelValueAt(c, iStart) >= 0.5);
+            double prevT = qMax(xMin, m_store->streamTimestampAt(ch.streamId, iStart));
+            double prevX = qMax(pr.left(), mapX(prevT));
+            double prevY = curHigh ? yHigh : yLow;
+            path.moveTo(prevX, prevY);
+
+            int lastToggleCol = -999;
+            int togglesInCol = 0;
+
+            for (int i = iStart + 1; i <= iEnd; ++i) {
+                const double ti = m_store->streamTimestampAt(ch.streamId, i);
+                if (ti > xMax)
+                    break;
+                const bool nextHigh = (m_store->channelValueAt(c, i) >= 0.5);
+                const double nextX = mapX(ti);
+                const int col = static_cast<int>(std::floor(nextX));
+
+                if (nextHigh != curHigh) {
+                    if (curHigh && nextX > prevX)
+                        painter->fillRect(QRectF(prevX, yHigh, nextX - prevX, yLow - yHigh), highFill);
+
+                    if (col == lastToggleCol) {
+                        ++togglesInCol;
+                        if (togglesInCol <= 2) {
+                            path.lineTo(nextX, prevY);
+                            path.lineTo(nextX, nextHigh ? yHigh : yLow);
+                        }
+                    } else {
+                        lastToggleCol = col;
+                        togglesInCol = 1;
+                        path.lineTo(nextX, prevY);
+                        path.lineTo(nextX, nextHigh ? yHigh : yLow);
+                    }
+
+                    curHigh = nextHigh;
+                    prevX = nextX;
+                    prevY = curHigh ? yHigh : yLow;
+                }
+            }
+
+            const double endX = qMin(pr.right(), mapX(qMax(prevT, liveEndX)));
+            if (endX > prevX) {
+                if (curHigh)
+                    painter->fillRect(QRectF(prevX, yHigh, endX - prevX, yLow - yHigh), highFill);
+                path.lineTo(endX, prevY);
+            }
+
+            painter->setPen(stepPen);
+            painter->setBrush(Qt::NoBrush);
+            painter->drawPath(path);
+        }
+    }
+
+    paintMarkers(painter, pr, xMin, xMax);
+    paintCrosshair(painter, pr, xMin, xMax, true, 0.0, 1.0, bgColor, axisTextColor, borderColor);
+    painter->restore();
+}
+
+void WavePlotItem::paintMarkers(QPainter *painter, const QRectF &pr, double xMin, double xMax)
+{
+    const auto &markers = m_store->markers();
+    if (markers.isEmpty())
+        return;
+
+    const double xSpan = qMax(1e-6, xMax - xMin);
+    auto mapX = [&](double x) -> double {
+        return pr.left() + ((x - xMin) / xSpan) * pr.width();
+    };
+
+    QFont mFont(QStringLiteral("Segoe UI"));
+    mFont.setPixelSize(10);
+    mFont.setWeight(QFont::DemiBold);
+    painter->setFont(mFont);
+    QFontMetricsF fm(mFont);
+
+    double lastTagRight = -1e9;
+    int staggerRow = 0;
+
+    for (const ScopeEventMarker &m : markers) {
+        if (m.timestampSec < xMin || m.timestampSec > xMax)
+            continue;
+        const double px = mapX(m.timestampSec);
+        QColor mc = (m.level == 2) ? QColor("#FF453A")
+                  : (m.level == 1 ? QColor("#FF9F0A") : QColor("#0071E3"));
+
+        QPen linePen(mc, 1.1, Qt::DashLine);
+        painter->setPen(linePen);
+        painter->drawLine(QPointF(px, pr.top()), QPointF(px, pr.bottom()));
+
+        if (!m.label.isEmpty()) {
+            const double tagW = qMin(160.0, fm.horizontalAdvance(m.label) + 12.0);
+            const double tagH = 16.0;
+            if (px < lastTagRight + 4.0)
+                staggerRow = (staggerRow + 1) % 3;
+            else
+                staggerRow = 0;
+
+            double tagX = px + 3.0;
+            if (tagX + tagW > pr.right() - 2.0)
+                tagX = qMax(pr.left() + 2.0, px - tagW - 3.0);
+            const double tagY = pr.top() + 3.0 + staggerRow * (tagH + 2.0);
+            lastTagRight = tagX + tagW;
+
+            QColor bg = mc;
+            bg.setAlpha(m_darkTheme ? 215 : 225);
+            painter->setBrush(bg);
+            painter->setPen(Qt::NoPen);
+            painter->drawRoundedRect(QRectF(tagX, tagY, tagW, tagH), 4.0, 4.0);
+
+            painter->setPen(QColor("#FFFFFF"));
+            painter->drawText(QRectF(tagX + 5.0, tagY, tagW - 10.0, tagH),
+                              Qt::AlignLeft | Qt::AlignVCenter,
+                              fm.elidedText(m.label, Qt::ElideRight, tagW - 10.0));
+        }
+    }
+}
+
+void WavePlotItem::paintCrosshair(QPainter *painter, const QRectF &pr, double xMin, double xMax,
+                                  bool logicMode, double yMin, double yMax,
+                                  const QColor &bgColor, const QColor &axisTextColor, const QColor &borderColor)
+{
+    if (!m_store->crosshairActive() || !m_store->hasAnySamples())
+        return;
+
+    const double xSpan = qMax(1e-6, xMax - xMin);
+    const double ySpan = qMax(1e-9, yMax - yMin);
+    const double cx = m_store->crosshairX();
+    const double px = pr.left() + ((cx - xMin) / xSpan) * pr.width();
+    if (px < pr.left() || px > pr.right())
+        return;
+
+    const QColor crossColor = m_darkTheme ? QColor(255, 255, 255, 110) : QColor(0, 113, 227, 130);
+    painter->setPen(QPen(crossColor, 1.0, Qt::DashLine));
+    painter->drawLine(QPointF(px, pr.top()), QPointF(px, pr.bottom()));
+
+    struct HudLine { QColor color; QString text; };
+    QVector<HudLine> hudLines;
+
+    const auto &channels = m_store->channels();
+    for (int c = 0; c < channels.size(); ++c) {
+        const ScopeChannel &ch = channels.at(c);
+        if (!ch.visible || ch.groupId != m_groupId)
+            continue;
+
+        const int sCount = m_store->streamSampleCount(ch.streamId);
+        if (sCount <= 0)
+            continue;
+
+        const int idx = (ch.kind == ScopeChannelKind::Analog)
+                            ? m_store->streamFindIndexForTimestamp(ch.streamId, cx)
+                            : m_store->streamFindHoldIndexForTimestamp(ch.streamId, cx);
+        if (idx < 0 || idx >= sCount)
+            continue;
+
+        const double val = m_store->channelValueAt(c, idx);
+        if (!logicMode) {
+            const double py = pr.bottom() - ((val - yMin) / ySpan) * pr.height();
+            painter->setBrush(ch.color);
+            painter->setPen(QPen(bgColor, 1.5));
+            painter->drawEllipse(QPointF(px, py), 3.8, 3.8);
+        }
+
+        hudLines.push_back({
+            ch.color,
+            QStringLiteral("%1: %2").arg(ch.name, m_store->formatChannelValue(c, val))
+        });
+    }
+
+    if (hudLines.isEmpty())
+        return;
+
+    QFont hudFont(QStringLiteral("Consolas"));
+    hudFont.setPixelSize(11);
+    painter->setFont(hudFont);
+    QFontMetricsF fm(hudFont);
+
+    const QString tHeader = QStringLiteral("t = %1 s").arg(cx, 0, 'f', 4);
+    double maxW = fm.horizontalAdvance(tHeader);
+    for (const auto &hl : hudLines)
+        maxW = qMax(maxW, fm.horizontalAdvance(hl.text) + 14.0);
+
+    const double lineH = 16.0;
+    const double boxW = maxW + 18.0;
+    const double boxH = (hudLines.size() + 1) * lineH + 12.0;
+    double boxX = px + 12.0;
+    if (boxX + boxW > pr.right() - 6.0)
+        boxX = px - boxW - 12.0;
+    boxX = qMax(pr.left() + 6.0, boxX);
+    const double boxY = pr.top() + 8.0;
+
+    const QRectF hudRect(boxX, boxY, boxW, boxH);
+    painter->setBrush(m_darkTheme ? QColor(28, 28, 32, 232) : QColor(255, 255, 255, 238));
+    painter->setPen(QPen(borderColor, 1.0));
+    painter->drawRoundedRect(hudRect, 8.0, 8.0);
+
+    painter->setPen(axisTextColor);
+    painter->drawText(QRectF(boxX + 9, boxY + 6, boxW - 18, lineH), Qt::AlignLeft | Qt::AlignVCenter, tHeader);
+
+    for (int i = 0; i < hudLines.size(); ++i) {
+        const double rowY = boxY + 6 + (i + 1) * lineH;
+        painter->setBrush(hudLines[i].color);
+        painter->setPen(Qt::NoPen);
+        painter->drawEllipse(QPointF(boxX + 13, rowY + lineH * 0.5), 3.2, 3.2);
+
+        painter->setPen(m_darkTheme ? QColor("#F5F5F7") : QColor("#1D1D1F"));
+        painter->drawText(QRectF(boxX + 22, rowY, boxW - 28, lineH),
+                          Qt::AlignLeft | Qt::AlignVCenter,
+                          hudLines[i].text);
     }
 }
 
@@ -451,16 +787,15 @@ void WavePlotItem::wheelEvent(QWheelEvent *event)
 
     const bool ctrl = mods.testFlag(Qt::ControlModifier);
     const bool shift = mods.testFlag(Qt::ShiftModifier);
+    const bool logic = isLogicGroup();
 
-    // Ctrl + Wheel -> X-axis only
-    if (ctrl && !shift) {
+    if ((ctrl && !shift) || logic) {
         const double anchorX = pixelToX(pos.x(), pr);
         m_store->zoomXAt(anchorX, factor);
         event->accept();
         return;
     }
 
-    // Shift + Wheel -> Y-axis only (for this group)
     if (shift && !ctrl) {
         const double yMin = m_lastResolvedYMin;
         const double yMax = m_lastResolvedYMax;
@@ -474,7 +809,6 @@ void WavePlotItem::wheelEvent(QWheelEvent *event)
         return;
     }
 
-    // Default Wheel (no modifier or both) -> Zoom both X and Y smoothly
     const double anchorX = pixelToX(pos.x(), pr);
     m_store->zoomXAt(anchorX, factor);
 
@@ -516,18 +850,18 @@ void WavePlotItem::mouseMoveEvent(QMouseEvent *event)
         const QPointF delta = pos - m_lastDragPos;
         m_lastDragPos = pos;
 
-        // Pan X across all groups
         const double xSpan = m_store->xMax() - m_store->xMin();
         if (pr.width() > 0.0 && std::abs(delta.x()) > 0.1) {
             const double dxSec = -(delta.x() / pr.width()) * xSpan;
             m_store->panX(dxSec);
         }
 
-        // Pan Y for this group
-        const double ySpan = m_lastResolvedYMax - m_lastResolvedYMin;
-        if (pr.height() > 0.0 && std::abs(delta.y()) > 0.1) {
-            const double dyVal = (delta.y() / pr.height()) * ySpan;
-            m_store->setGroupYRange(m_groupId, m_lastResolvedYMin + dyVal, m_lastResolvedYMax + dyVal);
+        if (!isLogicGroup()) {
+            const double ySpan = m_lastResolvedYMax - m_lastResolvedYMin;
+            if (pr.height() > 0.0 && std::abs(delta.y()) > 0.1) {
+                const double dyVal = (delta.y() / pr.height()) * ySpan;
+                m_store->setGroupYRange(m_groupId, m_lastResolvedYMin + dyVal, m_lastResolvedYMax + dyVal);
+            }
         }
         event->accept();
     }

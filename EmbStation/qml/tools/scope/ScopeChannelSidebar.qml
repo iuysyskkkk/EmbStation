@@ -10,8 +10,11 @@ AppleCard {
     property var scope
     property Item dragOverlayParent: null
     property int draggingChannelIndex: -1
-    property string draggingChannelName: ""
-    property string draggingChannelColor: "#0071E3"
+
+    signal beginChannelDrag(int chIdx, string chName, string chColor, point overlayPt)
+    signal updateChannelDrag(point overlayPt)
+    signal finishChannelDrag()
+    signal cancelChannelDrag()
 
     readonly property var paletteColors: [
         "#0071E3", "#30D158", "#FF9F0A", "#FF453A",
@@ -45,7 +48,14 @@ AppleCard {
                 implicitHeight: 24
                 font.pixelSize: 11
                 text: "+ Group"
-                onClicked: if (scope) scope.addGroup()
+                onClicked: if (scope) scope.addGroup("", false)
+            }
+            AppleButton {
+                variant: "secondary"
+                implicitHeight: 24
+                font.pixelSize: 11
+                text: "+ Logic"
+                onClicked: if (scope) scope.addGroup("", true)
             }
         }
 
@@ -154,48 +164,7 @@ AppleCard {
                                     color: AppleTheme.cardBg
                                     border.color: AppleTheme.hairline
                                     border.width: 1
-                                    opacity: chData.visible ? 1.0 : 0.48
-
-                                    // Invisible drag proxy that moves across the entire window cleanly
-                                    Item {
-                                        id: dragProxy
-                                        width: chPill.width
-                                        height: chPill.height
-                                        Drag.active: dragArea.drag.active
-                                        Drag.hotSpot.x: width / 2
-                                        Drag.hotSpot.y: height / 2
-                                        Drag.keys: ["scope-channel"]
-
-                                        states: State {
-                                            when: dragArea.drag.active
-                                            ParentChange {
-                                                target: dragProxy
-                                                parent: channelSidebar.dragOverlayParent || channelSidebar
-                                            }
-                                        }
-
-                                        Rectangle {
-                                            visible: dragArea.drag.active
-                                            anchors.fill: parent
-                                            radius: AppleTheme.radiusSm
-                                            color: AppleTheme.cardBg
-                                            border.color: AppleTheme.accent
-                                            border.width: 1.5
-                                            opacity: 0.92
-                                            RowLayout {
-                                                anchors.fill: parent
-                                                anchors.margins: 6
-                                                spacing: 6
-                                                Rectangle { width: 8; height: 8; radius: 4; color: chData.color }
-                                                Label {
-                                                    text: chData.name
-                                                    font.pixelSize: 11
-                                                    font.weight: Font.DemiBold
-                                                    color: AppleTheme.textPrimary
-                                                }
-                                            }
-                                        }
-                                    }
+                                    opacity: chData.visible ? (channelSidebar.draggingChannelIndex === chData.index ? 0.35 : 1.0) : 0.48
 
                                     RowLayout {
                                         anchors.fill: parent
@@ -203,35 +172,33 @@ AppleCard {
                                         anchors.rightMargin: 6
                                         spacing: 6
 
-                                        // Drag handle
+                                        // Wide, reliable drag handle (prevents ScrollView from stealing drag)
                                         Item {
-                                            Layout.preferredWidth: 16
+                                            Layout.preferredWidth: 22
                                             Layout.fillHeight: true
                                             Label {
                                                 anchors.centerIn: parent
                                                 text: "⋮⋮"
-                                                font.pixelSize: 11
-                                                color: AppleTheme.textTertiary
+                                                font.pixelSize: 12
+                                                color: dragArea.containsMouse ? AppleTheme.accent : AppleTheme.textTertiary
                                             }
                                             MouseArea {
                                                 id: dragArea
                                                 anchors.fill: parent
-                                                cursorShape: Qt.OpenHandCursor
-                                                drag.target: dragProxy
+                                                hoverEnabled: true
+                                                preventStealing: true
+                                                cursorShape: pressed ? Qt.ClosedHandCursor : Qt.OpenHandCursor
                                                 onPressed: function(mouse) {
-                                                    channelSidebar.draggingChannelIndex = chData.index
-                                                    channelSidebar.draggingChannelName = chData.name
-                                                    channelSidebar.draggingChannelColor = chData.color
-                                                    var p = chPill.mapToItem(channelSidebar.dragOverlayParent || channelSidebar, 0, 0)
-                                                    dragProxy.x = p.x
-                                                    dragProxy.y = p.y
+                                                    var p = dragArea.mapToItem(channelSidebar.dragOverlayParent || channelSidebar, mouse.x, mouse.y)
+                                                    channelSidebar.beginChannelDrag(chData.index, chData.name, chData.color, p)
                                                 }
-                                                onReleased: {
-                                                    dragProxy.Drag.drop()
-                                                    dragProxy.x = 0
-                                                    dragProxy.y = 0
-                                                    channelSidebar.draggingChannelIndex = -1
+                                                onPositionChanged: function(mouse) {
+                                                    if (!pressed) return
+                                                    var p = dragArea.mapToItem(channelSidebar.dragOverlayParent || channelSidebar, mouse.x, mouse.y)
+                                                    channelSidebar.updateChannelDrag(p)
                                                 }
+                                                onReleased: channelSidebar.finishChannelDrag()
+                                                onCanceled: channelSidebar.cancelChannelDrag()
                                             }
                                         }
 
@@ -249,6 +216,15 @@ AppleCard {
                                             }
                                         }
 
+                                        // Channel kind tag (A=Analog, L=Logic, S=State)
+                                        Label {
+                                            text: chData.kind || "A"
+                                            font.family: AppleTheme.fontMono
+                                            font.pixelSize: 9
+                                            font.weight: Font.Bold
+                                            color: (chData.kind === "L" || chData.kind === "S") ? AppleTheme.accent : AppleTheme.textTertiary
+                                        }
+
                                         // Editable channel name
                                         TextInput {
                                             Layout.fillWidth: true
@@ -262,9 +238,11 @@ AppleCard {
                                             onEditingFinished: if (scope) scope.setChannelName(chData.index, text)
                                         }
 
-                                        // Live value
+                                        // Live value (updates smoothly at 4 Hz without rebuilding Repeaters!)
                                         Label {
-                                            text: chData.latestText
+                                            text: (scope && scope.channelLatestTexts[String(chData.index)] !== undefined)
+                                                  ? scope.channelLatestTexts[String(chData.index)]
+                                                  : chData.latestText
                                             font.family: AppleTheme.fontMono
                                             font.pixelSize: 10
                                             color: AppleTheme.textSecondary
@@ -289,6 +267,37 @@ AppleCard {
                                 padding: 4
                             }
                         }
+                    }
+                }
+
+                // Bottom drop zone inside sidebar to auto-create a new group on drop
+                Rectangle {
+                    visible: channelSidebar.draggingChannelIndex >= 0
+                    Layout.fillWidth: true
+                    implicitHeight: 44
+                    radius: AppleTheme.radiusMd
+                    color: newSidebarGroupDrop.containsDrag ? AppleTheme.accentTint : AppleTheme.surfaceSubtle
+                    border.color: newSidebarGroupDrop.containsDrag ? AppleTheme.accent : AppleTheme.border
+                    border.width: newSidebarGroupDrop.containsDrag ? 2 : 1
+
+                    DropArea {
+                        id: newSidebarGroupDrop
+                        anchors.fill: parent
+                        keys: ["scope-channel"]
+                        onDropped: function(drop) {
+                            if (scope && channelSidebar.draggingChannelIndex >= 0) {
+                                scope.createGroupWithChannel(channelSidebar.draggingChannelIndex)
+                                drop.accept()
+                            }
+                        }
+                    }
+
+                    Label {
+                        anchors.centerIn: parent
+                        text: newSidebarGroupDrop.containsDrag ? "Release to create new group" : "+ Drop here for new group"
+                        font.pixelSize: 11
+                        font.weight: Font.DemiBold
+                        color: newSidebarGroupDrop.containsDrag ? AppleTheme.accent : AppleTheme.textSecondary
                     }
                 }
             }

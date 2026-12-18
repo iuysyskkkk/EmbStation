@@ -2,11 +2,16 @@
 #include <QtTest>
 
 #include "app/ToolRegistry.h"
+#include "app/plugin/PluginManager.h"
+#include "core/ClipboardHelper.h"
 #include "core/ExportService.h"
 #include "core/ProtocolUtils.h"
+#include "tools/ble/BleAdvParser.h"
 #include "tools/ble/GattUuidRegistry.h"
+#include "tools/scope/PluggableCodecs.h"
 #include "tools/scope/ScopeDataStore.h"
 #include "tools/scope/TelemetryProtocol.h"
+#include "embplot_c/embplot.h"
 #include "tools/serial/SerialLogModel.h"
 #include "tools/utility/crypto/CryptoEngine.h"
 #include "tools/utility/firmware_diff/FirmwareDiffModel.h"
@@ -29,6 +34,11 @@ private slots:
     void testCryptoAesSm4CmacHash();
     void testCryptoFileByteRange();
     void testTelemetryProtocolsAndScopeStore();
+    void testEmbPlotMultiStreamLogicAndSdk();
+    void testDeclarativeJsonAndNativeDllCodecs();
+    void testPluginManagerLifecycleAndScopeBridge();
+    void testScopeAutoGroupByValueRange();
+    void testBleAdvParserNrfConnectFormat();
 };
 
 void TestWorkbench::testParseHexPayload()
@@ -377,53 +387,41 @@ void TestWorkbench::testCryptoFileByteRange()
 
 void TestWorkbench::testTelemetryProtocolsAndScopeStore()
 {
-    // 1. Named CSV / Key:Val protocol
-    TelemetryProtocolParser pCsv(TelemetryProtocolParser::Protocol::AutoTextCsv);
-    const auto sCsv = pCsv.feed("Id:1.25,Iq:3.50,Speed:1500\n", 1.0);
-    QCOMPARE(sCsv.size(), 1);
-    QCOMPARE(sCsv.first().values.size(), 3);
-    QCOMPARE(sCsv.first().channelNames, QStringList({ "Id", "Iq", "Speed" }));
-    QVERIFY(qFuzzyCompare(sCsv.first().values[2], 1500.0));
+    // 1. Named CSV / Key:Val codec -> ScopeDataStore sink
+    ScopeDataStore csvStore;
+    CsvTextCodec csvCodec;
+    csvCodec.feed("Id:1.25,Iq:3.50,Speed:1500\n", 1.0, csvStore);
+    QCOMPARE(csvCodec.decodedFrames(), quint64(1));
+    QCOMPARE(csvStore.channels().size(), 3);
+    QCOMPARE(csvStore.channels()[0].name, QStringLiteral("Id"));
+    QCOMPARE(csvStore.channels()[1].name, QStringLiteral("Iq"));
+    QCOMPARE(csvStore.channels()[2].name, QStringLiteral("Speed"));
+    QVERIFY(qFuzzyCompare(csvStore.valueAt(2, 0), 1500.0));
 
     // 2. JustFloat split across two chunks
-    TelemetryProtocolParser pJf(TelemetryProtocolParser::Protocol::JustFloat);
-    const QByteArray jf = TelemetryProtocolParser::encodeJustFloat({ 1.5f, -2.25f });
-    QVERIFY(pJf.feed(jf.left(5), 2.0).isEmpty());
-    const auto sJf = pJf.feed(jf.mid(5), 2.01);
-    QCOMPARE(sJf.size(), 1);
-    QCOMPARE(sJf.first().values.size(), 2);
-    QVERIFY(qFuzzyCompare(sJf.first().values[0], 1.5));
-    QVERIFY(qFuzzyCompare(sJf.first().values[1], -2.25));
+    ScopeDataStore jfStore;
+    JustFloatCodec jfCodec;
+    const QByteArray jf = JustFloatCodec::encodeJustFloat({ 1.5f, -2.25f });
+    jfCodec.feed(jf.left(5), 2.0, jfStore);
+    QCOMPARE(jfStore.sampleCount(), 0);
+    jfCodec.feed(jf.mid(5), 2.01, jfStore);
+    QCOMPARE(jfStore.sampleCount(), 1);
+    QCOMPARE(jfStore.channels().size(), 2);
+    QVERIFY(qFuzzyCompare(jfStore.valueAt(0, 0), 1.5));
+    QVERIFY(qFuzzyCompare(jfStore.valueAt(1, 0), -2.25));
 
-    // 3. EmbFrame (AA 55 + CRC16) with leading noise + corrupted frame
-    TelemetryProtocolParser pEmb(TelemetryProtocolParser::Protocol::EmbFrame);
-    QByteArray good = TelemetryProtocolParser::encodeEmbFrameFloat32({ 12.5f, 24.0f });
-    QByteArray bad = good;
-    bad[bad.size() - 1] = static_cast<char>(bad.back() ^ 0xFF);
-    const auto sEmb = pEmb.feed(QByteArray::fromHex("DEADBEEF") + good + bad, 3.0);
-    QCOMPARE(sEmb.size(), 1);
-    QCOMPARE(sEmb.first().values.size(), 2);
-    QVERIFY(qFuzzyCompare(sEmb.first().values[0], 12.5));
-    QVERIFY(qFuzzyCompare(sEmb.first().values[1], 24.0));
-    QVERIFY(pEmb.crcErrors() >= 1);
+    // 3. ScopeDataStore drag-to-group, X zoom, and JSON profile round-trip
+    const int gSpeed = csvStore.addGroup(QStringLiteral("Speed (RPM)"));
+    csvStore.moveChannelToGroup(2, gSpeed);
+    QCOMPARE(csvStore.channels()[2].groupId, gSpeed);
 
-    // 4. ScopeDataStore drag-to-group, X zoom, and JSON profile round-trip
-    ScopeDataStore store;
-    store.appendSamples(sCsv);
-    QCOMPARE(store.channels().size(), 3);
-    QCOMPARE(store.channels()[0].name, QStringLiteral("Id"));
-
-    const int gSpeed = store.addGroup(QStringLiteral("Speed (RPM)"));
-    store.moveChannelToGroup(2, gSpeed);
-    QCOMPARE(store.channels()[2].groupId, gSpeed);
-
-    store.zoomXAt(1.0, 0.5);
-    QVERIFY(qFuzzyCompare(store.xWindowSec(), 5.0));
+    csvStore.zoomXAt(1.0, 0.5);
+    QVERIFY(qFuzzyCompare(csvStore.xWindowSec(), 5.0));
 
     QVariantMap meta;
     meta.insert(QStringLiteral("sourceType"), QStringLiteral("J-Link RTT / TCP"));
     meta.insert(QStringLiteral("tcpPort"), 19021);
-    const QJsonObject profile = store.toProfileJson(meta);
+    const QJsonObject profile = csvStore.toProfileJson(meta);
 
     ScopeDataStore restored;
     QVariantMap restoredMeta;
@@ -433,6 +431,368 @@ void TestWorkbench::testTelemetryProtocolsAndScopeStore()
     QCOMPARE(restored.channels().size(), 3);
     QCOMPARE(restored.channels()[2].groupId, gSpeed);
     QCOMPARE(restoredMeta.value(QStringLiteral("tcpPort")).toInt(), 19021);
+}
+
+void TestWorkbench::testEmbPlotMultiStreamLogicAndSdk()
+{
+    ScopeDataStore store;
+    EmbPlotCodec codec;
+
+    // 1. Feed via header-only C99 firmware SDK (sdk/embplot_c/embplot.h)
+    QByteArray wire;
+    auto writeCb = [](const uint8_t *data, size_t len, void *user) {
+        auto *buf = static_cast<QByteArray *>(user);
+        buf->append(reinterpret_cast<const char *>(data), static_cast<int>(len));
+    };
+
+    ep_ctx_t ep;
+    ep_init(&ep, writeCb, &wire, 1 /* with_crc */);
+
+    // Stream 0: periodic analog (2 channels)
+    ep_send_schema(&ep, 0,
+                   "{\"name\":\"FOC_Fast\",\"mode\":\"periodic\",\"fs\":1000,\"ch\":["
+                   "{\"n\":\"Id\",\"kind\":\"analog\",\"t\":\"f32\",\"u\":\"A\",\"g\":\"Current\"},"
+                   "{\"n\":\"Iq\",\"kind\":\"analog\",\"t\":\"f32\",\"u\":\"A\",\"g\":\"Current\"}]}");
+
+    // Stream 1: event-driven logic bitfield (1B -> 3 logic channels) + 1B state enum
+    ep_send_schema(&ep, 1,
+                   "{\"name\":\"DIO_Logic\",\"mode\":\"event\",\"ch\":["
+                   "{\"n\":\"Hall_A\",\"kind\":\"logic\",\"t\":\"u8\",\"byte\":0,\"bit\":0,\"g\":\"Logic\"},"
+                   "{\"n\":\"Hall_B\",\"kind\":\"logic\",\"t\":\"u8\",\"byte\":0,\"bit\":1,\"g\":\"Logic\"},"
+                   "{\"n\":\"PWM_EN\",\"kind\":\"logic\",\"t\":\"u8\",\"byte\":0,\"bit\":2,\"g\":\"Logic\"},"
+                   "{\"n\":\"FSM\",\"kind\":\"state\",\"t\":\"u8\",\"byte\":1,\"g\":\"Logic\","
+                   "\"map\":{\"0\":\"IDLE\",\"1\":\"RUN\",\"2\":\"FAULT\"}}]}");
+
+    // Test 32-bit microsecond timestamp wrap-around across 0xFFFFFFFF -> 0x00000000!
+    const uint32_t tBeforeWrap = 0xFFFFF000u; // 4096 us before wrap
+    const float batch0[4] = { 1.5f, -2.5f, 1.75f, -2.25f }; // 2 samples, dt=1000us
+    ep_send_uniform_f32(&ep, 0, batch0, 2, 2, 1, tBeforeWrap, 1000u);
+
+    // Event logic packet right after wrap (+6096 us from tBeforeWrap -> wraps past 2^32)
+    const uint32_t tAfterWrap = static_cast<uint32_t>(tBeforeWrap + 6096u);
+    const uint8_t logicRec1[2] = { 0x05u /* Hall_A=1, Hall_B=0, PWM_EN=1 */, 1u /* RUN */ };
+    ep_send_mixed_event_single(&ep, 1, tAfterWrap, logicRec1, 2);
+
+    // Marker right at tAfterWrap + 1000 us
+    ep_send_marker(&ep, static_cast<uint32_t>(tAfterWrap + 1000u), EP_LEVEL_FAULT, "OCP Fault");
+
+    // Inject leading noise + a corrupted frame + a sequence gap to test resync & drop detection
+    QByteArray corrupted = EmbPlotCodec::encodeUniformFloat32(0, { 9.0f, 9.0f }, 2, 1, true, tAfterWrap + 2000u, 0, false, 99, true);
+    corrupted[corrupted.size() - 1] = static_cast<char>(corrupted.back() ^ 0xFF);
+    QByteArray afterGap = EmbPlotCodec::encodeUniformFloat32(0, { 3.25f, 4.5f }, 2, 1, true, tAfterWrap + 3000u, 0, false, static_cast<uint16_t>(ep.seq + 3), true);
+
+    codec.feed(QByteArray::fromHex("DEADBEEF") + wire + corrupted + afterGap, 0.0, store);
+
+    // Verify CRC error & sequence drop detection
+    QVERIFY(codec.crcErrors() >= 1);
+    QCOMPARE(codec.droppedFrames(), quint64(3));
+
+    // Verify multi-stream schema auto-grouping (Analog group + LogicTracks group)
+    QCOMPARE(store.streamCount(), 2);
+    QCOMPARE(store.groups().size(), 2);
+    QCOMPARE(store.groups()[0].kind, ScopeGroupKind::AnalogPlot);
+    QCOMPARE(store.groups()[1].kind, ScopeGroupKind::LogicTracks);
+    QCOMPARE(store.channels().size(), 6);
+
+    // Verify Stream 0 (3 analog samples) & unwrapped monotonic timestamps across 32-bit wrap
+    QCOMPARE(store.streamSampleCount(0), 3);
+    QVERIFY(qFuzzyCompare(store.streamTimestampAt(0, 0), 0.0));
+    QVERIFY(qFuzzyCompare(store.streamTimestampAt(0, 1), 0.001));
+    QVERIFY(std::abs(store.streamTimestampAt(0, 2) - 0.009096) < 1e-5);
+    QVERIFY(qFuzzyCompare(store.channelValueAt(0, 2), 3.25));
+    QVERIFY(qFuzzyCompare(store.channelValueAt(1, 2), 4.5));
+
+    // Verify Stream 1 bitfield unpacking & state mapping
+    QCOMPARE(store.streamSampleCount(1), 1);
+    QVERIFY(qFuzzyCompare(store.channelValueAt(2, 0), 1.0)); // Hall_A
+    QVERIFY(qFuzzyCompare(store.channelValueAt(3, 0), 0.0)); // Hall_B
+    QVERIFY(qFuzzyCompare(store.channelValueAt(4, 0), 1.0)); // PWM_EN
+    QVERIFY(qFuzzyCompare(store.channelValueAt(5, 0), 1.0)); // FSM == RUN
+    QCOMPARE(store.channelLatestFormatted(2), QStringLiteral("HIGH"));
+    QCOMPARE(store.channelLatestFormatted(3), QStringLiteral("LOW"));
+    QCOMPARE(store.channelLatestFormatted(5), QStringLiteral("RUN"));
+
+    // Verify Marker decoded
+    QCOMPARE(store.markerCount(), 1);
+    QCOMPARE(store.markers().first().label, QStringLiteral("OCP Fault"));
+    QCOMPARE(store.markers().first().level, uint8_t(2));
+}
+
+void TestWorkbench::testDeclarativeJsonAndNativeDllCodecs()
+{
+    // 1. Declarative JSON codec (mixed endianness + bitfield logic + Sum8 checksum)
+    const QByteArray jsonSpec = QByteArrayLiteral(
+        "{"
+        "\"id\":\"test.5aa5\",\"name\":\"Test 5AA5\",\"streamId\":0,\"fs\":1000,"
+        "\"syncHex\":\"5A A5\",\"frameSize\":10,\"endian\":\"little\","
+        "\"checksum\":{\"type\":\"sum8\",\"offset\":-1,\"start\":0,\"end\":-1},"
+        "\"channels\":["
+        "{\"name\":\"Speed\",\"kind\":\"analog\",\"type\":\"i16\",\"offset\":2,\"endian\":\"big\",\"scale\":0.1,\"group\":\"Motor\"},"
+        "{\"name\":\"Curr\",\"kind\":\"analog\",\"type\":\"f32\",\"offset\":4,\"group\":\"Motor\"},"
+        "{\"name\":\"EN\",\"kind\":\"logic\",\"type\":\"u8\",\"offset\":8,\"bit\":0,\"group\":\"Logic\"},"
+        "{\"name\":\"FLT\",\"kind\":\"logic\",\"type\":\"u8\",\"offset\":8,\"bit\":1,\"group\":\"Logic\"}"
+        "]}");
+
+    QString err;
+    auto jsonCodec = DeclarativeJsonCodec::loadFromJson(jsonSpec, QStringLiteral("mem.json"), &err);
+    QVERIFY2(jsonCodec != nullptr, qPrintable(err));
+
+    // Build valid 10-byte frame: [5A A5][i16 BE 15000 = 0x3A 0x98][f32 LE 3.5][dio 0x01][sum8]
+    QByteArray frame;
+    frame.append(static_cast<char>(0x5A));
+    frame.append(static_cast<char>(0xA5));
+    frame.append(static_cast<char>(0x3A));
+    frame.append(static_cast<char>(0x98)); // 15000 BE -> *0.1 = 1500.0
+    const float curr = 3.5f;
+    char fbytes[4];
+    std::memcpy(fbytes, &curr, 4);
+    frame.append(fbytes, 4);
+    frame.append(static_cast<char>(0x01)); // EN=1, FLT=0
+    const quint8 sum = ProtocolUtils::checksumSum8(frame);
+    frame.append(static_cast<char>(sum));
+
+    QByteArray badFrame = frame;
+    badFrame[9] = static_cast<char>(badFrame[9] ^ 0xFF);
+
+    ScopeDataStore store;
+    jsonCodec->feed(QByteArray::fromHex("FF00") + frame + badFrame, 1.0, store);
+    QCOMPARE(jsonCodec->decodedFrames(), quint64(1));
+    QVERIFY(jsonCodec->crcErrors() >= 1);
+    QCOMPARE(store.channels().size(), 4);
+    QVERIFY(qFuzzyCompare(store.channelValueAt(0, 0), 1500.0));
+    QVERIFY(qFuzzyCompare(store.channelValueAt(1, 0), 3.5));
+    QVERIFY(qFuzzyCompare(store.channelValueAt(2, 0), 1.0));
+    QVERIFY(qFuzzyCompare(store.channelValueAt(3, 0), 0.0));
+
+    // 2. Real Pure C-ABI DLL codec verification (when compiled test DLL path is provided via env)
+    const QString dllPath = qEnvironmentVariable("EMBSTATION_TEST_CODEC_DLL");
+    if (!dllPath.isEmpty() && QFileInfo::exists(dllPath)) {
+        auto dllCodec = NativeDllCodec::loadFromFile(dllPath, &err);
+        QVERIFY2(dllCodec != nullptr, qPrintable(err));
+        QCOMPARE(dllCodec->id(), QStringLiteral("sample.native_c_7e"));
+
+        // Build [7E][f32 12.25][f32 -4.75][7F]
+        QByteArray pkt;
+        pkt.append(static_cast<char>(0x7E));
+        const float x = 12.25f, y = -4.75f;
+        char bx[4], by[4];
+        std::memcpy(bx, &x, 4);
+        std::memcpy(by, &y, 4);
+        pkt.append(bx, 4);
+        pkt.append(by, 4);
+        pkt.append(static_cast<char>(0x7F));
+
+        ScopeDataStore dllStore;
+        dllCodec->feed(QByteArray::fromHex("AA") + pkt, 2.5, dllStore);
+        QCOMPARE(dllCodec->decodedFrames(), quint64(1));
+        QCOMPARE(dllStore.channels().size(), 2);
+        QCOMPARE(dllStore.channels()[0].name, QStringLiteral("Native_X"));
+        QVERIFY(qFuzzyCompare(dllStore.channelValueAt(0, 0), 12.25));
+        QVERIFY(qFuzzyCompare(dllStore.channelValueAt(1, 0), -4.75));
+    }
+}
+
+void TestWorkbench::testPluginManagerLifecycleAndScopeBridge()
+{
+    QTemporaryDir tmpDir;
+    QVERIFY(tmpDir.isValid());
+    const QString uiDir = tmpDir.filePath(QStringLiteral("ui"));
+    QVERIFY(QDir().mkpath(uiDir));
+
+    QFile qmlFile(uiDir + QStringLiteral("/MainPage.qml"));
+    QVERIFY(qmlFile.open(QIODevice::WriteOnly));
+    qmlFile.write("import QtQuick\nItem {}\n");
+    qmlFile.close();
+
+    QFile manifestFile(tmpDir.filePath(QStringLiteral("manifest.json")));
+    QVERIFY(manifestFile.open(QIODevice::WriteOnly));
+    manifestFile.write(
+        "{"
+        "\"apiVersion\":1,"
+        "\"id\":\"test.ext-tool\","
+        "\"name\":\"Ext Tool\","
+        "\"version\":\"1.2.3\","
+        "\"category\":\"Plugins\","
+        "\"entryQml\":\"ui/MainPage.qml\","
+        "\"backend\":{\"type\":\"none\"},"
+        "\"permissions\":[\"clipboard\",\"scope.sink\"]"
+        "}");
+    manifestFile.close();
+
+    ToolRegistry reg;
+    reg.registerTool({ QStringLiteral("serial"), QStringLiteral("Serial"), QStringLiteral("Desc"),
+                       QStringLiteral("Connect"), QStringLiteral("COM"), QStringLiteral("qrc:/s.qml"),
+                       QStringLiteral("Closed"), false });
+
+    ExportService exp;
+    ClipboardHelper clip;
+    ScopeDataStore scopeStore;
+    PluginManager pm(&reg, &exp, &clip, &scopeStore);
+
+    QVERIFY(pm.installFromFolder(tmpDir.path(), false));
+    QCOMPARE(reg.count(), 2);
+    QCOMPARE(reg.totalCount(), 2);
+
+    // Move plugin up in ordering & test visibility toggle
+    pm.moveTool(QStringLiteral("test.ext-tool"), -1);
+    QCOMPARE(reg.idAt(0), QStringLiteral("test.ext-tool"));
+
+    pm.setToolEnabled(QStringLiteral("test.ext-tool"), false);
+    QCOMPARE(reg.count(), 1);
+    QCOMPARE(reg.totalCount(), 2);
+    pm.setToolEnabled(QStringLiteral("test.ext-tool"), true);
+    QCOMPARE(reg.count(), 2);
+
+    // Test lazy PluginHostBridge + cross-tool Wave Scope injection
+    auto *bridge = qobject_cast<PluginHostBridge *>(pm.hostBridge(QStringLiteral("test.ext-tool")));
+    QVERIFY(bridge != nullptr);
+    bridge->setStatus(QStringLiteral("Active 10Hz"), true);
+    QCOMPARE(reg.toolInfo(QStringLiteral("test.ext-tool")).value(QStringLiteral("statusText")).toString(),
+             QStringLiteral("Active 10Hz"));
+    QVERIFY(bridge->configureScopeSchema(7, QStringLiteral(
+        "{\"name\":\"ExtStream\",\"mode\":\"event\",\"ch\":[{\"n\":\"Sig\",\"kind\":\"logic\",\"t\":\"u8\",\"g\":\"Ext\"}]}")));
+    QVERIFY(bridge->pushScopeSample(7, 0.5, QVariantList{ 1 }));
+    QVERIFY(bridge->pushScopeMarker(0.5, 1, QStringLiteral("Ext Event")));
+    QCOMPARE(scopeStore.streamSampleCount(7), 1);
+    QCOMPARE(scopeStore.markerCount(), 1);
+
+    // Hibernate & uninstall cleanly
+    pm.hibernateTool(QStringLiteral("test.ext-tool"));
+    QVERIFY(!reg.toolInfo(QStringLiteral("test.ext-tool")).value(QStringLiteral("loaded")).toBool());
+    QVERIFY(pm.uninstallPlugin(QStringLiteral("test.ext-tool")));
+    QCOMPARE(reg.totalCount(), 1);
+}
+
+void TestWorkbench::testScopeAutoGroupByValueRange()
+{
+    ScopeDataStore store;
+
+    // 5 analog channels across 3 distinct numeric scales + 2 logic channels
+    ScopeStreamSchema analogSchema;
+    analogSchema.streamId = 0;
+    analogSchema.streamName = QStringLiteral("Analog");
+    auto makeSpec = [](const QString &name, const QString &unit, ScopeChannelKind kind) {
+        ScopeChannelSpec c;
+        c.name = name;
+        c.unit = unit;
+        c.groupName = QStringLiteral("Default");
+        c.kind = kind;
+        return c;
+    };
+    analogSchema.channels = {
+        makeSpec(QStringLiteral("Id"), QStringLiteral("A"), ScopeChannelKind::Analog),
+        makeSpec(QStringLiteral("Iq"), QStringLiteral("A"), ScopeChannelKind::Analog),
+        makeSpec(QStringLiteral("Vbus"), QStringLiteral("V"), ScopeChannelKind::Analog),
+        makeSpec(QStringLiteral("Temp"), QStringLiteral("C"), ScopeChannelKind::Analog),
+        makeSpec(QStringLiteral("Speed"), QStringLiteral("RPM"), ScopeChannelKind::Analog),
+    };
+    store.configureStream(analogSchema);
+
+    ScopeStreamSchema logicSchema;
+    logicSchema.streamId = 1;
+    logicSchema.streamName = QStringLiteral("Logic");
+    logicSchema.isEventMode = true;
+    logicSchema.channels = {
+        makeSpec(QStringLiteral("PWM_EN"), QString(), ScopeChannelKind::Logic),
+        makeSpec(QStringLiteral("FAULT"), QString(), ScopeChannelKind::Logic),
+    };
+    store.configureStream(logicSchema);
+
+    // Feed representative samples with widely separated value scales
+    ScopeSampleBatch analogBatch;
+    analogBatch.streamId = 0;
+    analogBatch.channelCount = 5;
+    ScopeSampleBatch logicBatch;
+    logicBatch.streamId = 1;
+    logicBatch.channelCount = 2;
+
+    for (int i = 0; i < 40; ++i) {
+        const double t = i * 0.01;
+        analogBatch.timestampsSec.push_back(t);
+        analogBatch.values.push_back(0.4 + 0.1 * (i % 5));        // ~0.4 .. 0.8 A
+        analogBatch.values.push_back(0.9 + 0.15 * (i % 4));       // ~0.9 .. 1.35 A
+        analogBatch.values.push_back(24.0 + 0.2 * (i % 3));       // ~24.0 .. 24.4 V
+        analogBatch.values.push_back(36.0 + 0.5 * (i % 4));       // ~36.0 .. 37.5 C
+        analogBatch.values.push_back(1450.0 + 15.0 * (i % 5));    // ~1450 .. 1510 RPM
+        ++analogBatch.frameCount;
+
+        if (i % 4 == 0) {
+            logicBatch.timestampsSec.push_back(t);
+            logicBatch.values.push_back(double(i % 8 == 0 ? 1 : 0));
+            logicBatch.values.push_back(0.0);
+            ++logicBatch.frameCount;
+        }
+    }
+    store.pushBatch(std::move(analogBatch));
+    store.pushBatch(std::move(logicBatch));
+
+    store.autoGroupByValueRange();
+
+    // Expect 3 analog range clusters (~1, ~30, ~1500) + 1 Logic & State group = 4 groups
+    QCOMPARE(store.groups().size(), 4);
+    const auto &chs = store.channels();
+    QCOMPARE(chs.size(), 7);
+    QCOMPARE(chs[0].groupId, chs[1].groupId); // Id & Iq together
+    QCOMPARE(chs[2].groupId, chs[3].groupId); // Vbus & Temp together
+    QVERIFY(chs[0].groupId != chs[2].groupId);
+    QVERIFY(chs[2].groupId != chs[4].groupId); // Speed separate
+    QCOMPARE(chs[5].groupId, chs[6].groupId); // Logic channels together
+    const int logicGrpIdx = store.groupIndexById(chs[5].groupId);
+    QVERIFY(logicGrpIdx >= 0);
+    QCOMPARE(store.groups()[logicGrpIdx].kind, ScopeGroupKind::LogicTracks);
+
+    // Verify drag-to-new-group helper works cleanly
+    const int newGrpId = store.createGroupWithChannel(4, QStringLiteral("Custom Speed"));
+    QVERIFY(newGrpId >= 0);
+    QCOMPARE(store.channels()[4].groupId, newGrpId);
+    const int newGrpIdx = store.groupIndexById(newGrpId);
+    QVERIFY(newGrpIdx >= 0);
+    QCOMPARE(store.groups()[newGrpIdx].name, QStringLiteral("Custom Speed"));
+    QCOMPARE(store.groups()[newGrpIdx].kind, ScopeGroupKind::AnalogPlot);
+}
+
+void TestWorkbench::testBleAdvParserNrfConnectFormat()
+{
+    QVector<BleAdSection> sections;
+    // 0x01 Flags: LE General Discoverable (0x02) + BR/EDR Not Supported (0x04) = 0x06
+    sections.push_back({ 0x01, QByteArray::fromHex("06") });
+    // 0x09 Complete Local Name: "EmbSensor"
+    sections.push_back({ 0x09, QByteArray("EmbSensor") });
+    // 0x03 Complete List of 16-bit Service UUIDs: 0x180F (Battery) + 0x180D (Heart Rate)
+    sections.push_back({ 0x03, QByteArray::fromHex("0F180D18") });
+    // 0x0A Tx Power Level: +4 dBm
+    sections.push_back({ 0x0A, QByteArray::fromHex("04") });
+    // 0x16 Service Data - 16-bit UUID 0x180F: 0x5A (90%)
+    sections.push_back({ 0x16, QByteArray::fromHex("0F185A") });
+    // 0xFF Apple iBeacon (Company 0x004C, 0x02 0x15 + 16B UUID + Major 0x0001 + Minor 0x0002 + Tx -59 (0xC5))
+    sections.push_back({ 0xFF, QByteArray::fromHex("4C000215E2C56DB5DFFB48D2B060D0F5A71096E000010002C5") });
+
+    const BleParsedAdvPacket parsed = BleAdvParser::parseSections(sections);
+    QCOMPARE(parsed.localName, QStringLiteral("EmbSensor"));
+    QCOMPARE(parsed.adRecords.size(), 6);
+    QCOMPARE(parsed.serviceCount, 2);
+    QCOMPARE(parsed.txPowerText, QStringLiteral("4 dBm"));
+    QVERIFY(parsed.isIBeacon);
+    QVERIFY(parsed.flagsText.contains(QStringLiteral("LE General Discoverable")));
+    QVERIFY(parsed.flagsText.contains(QStringLiteral("BR/EDR Not Supported")));
+    QVERIFY(parsed.manufacturerSummary.contains(QStringLiteral("Apple")));
+    QVERIFY(parsed.advDataPreview.contains(QStringLiteral("iBeacon Maj:1 Min:2")));
+    QVERIFY(parsed.servicesSummary.contains(QStringLiteral("0x180F")));
+    const QVariantMap svcRec = parsed.adRecords.at(2).toMap();
+    QVERIFY(svcRec.value(QStringLiteral("valueText")).toString().contains(QStringLiteral("Battery")));
+    const QVariantMap mfrRec = parsed.adRecords.at(5).toMap();
+    QVERIFY(mfrRec.value(QStringLiteral("valueText")).toString().contains(QStringLiteral("iBeacon")));
+    QVERIFY(mfrRec.value(QStringLiteral("valueText")).toString().contains(QStringLiteral("Tx=-59 dBm")));
+    QVERIFY(parsed.rawPacketHex.startsWith(QStringLiteral("02 01 06")));
+
+    // Round-trip splitRawPacket from reconstructed RAW bytes
+    const QByteArray rawBytes = ProtocolUtils::parseHexPayload(parsed.rawPacketHex);
+    const QVector<BleAdSection> roundTrip = BleAdvParser::splitRawPacket(rawBytes);
+    QCOMPARE(roundTrip.size(), sections.size());
+    for (int i = 0; i < sections.size(); ++i) {
+        QCOMPARE(roundTrip[i].type, sections[i].type);
+        QCOMPARE(roundTrip[i].data, sections[i].data);
+    }
 }
 
 QTEST_MAIN(TestWorkbench)

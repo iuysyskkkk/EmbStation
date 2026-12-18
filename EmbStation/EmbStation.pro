@@ -10,24 +10,29 @@ lessThan(QT_MAJOR_VERSION, 6) {
 DEFINES += QT_DEPRECATED_WARNINGS
 
 win32: LIBS += -ldwmapi -luser32 -lcomdlg32 -lole32 -lshell32 -luuid
+win32-msvc*: LIBS += -lruntimeobject
 
-INCLUDEPATH += $$PWD/src
+INCLUDEPATH += $$PWD/src $$PWD/../sdk
 
 SOURCES += \
     src/app/main.cpp \
     src/app/AppBootstrap.cpp \
     src/app/ToolRegistry.cpp \
+    src/app/plugin/PluginManager.cpp \
     src/core/ProtocolUtils.cpp \
     src/core/ExportService.cpp \
     src/core/ClipboardHelper.cpp \
     src/core/WindowAppearanceHelper.cpp \
     src/tools/ble/GattUuidRegistry.cpp \
+    src/tools/ble/BleAdvParser.cpp \
+    src/tools/ble/WinRtBleAdvWatcher.cpp \
     src/tools/ble/BleService.cpp \
     src/tools/ble/BleViewModel.cpp \
     src/tools/serial/SerialLogModel.cpp \
     src/tools/serial/SerialWorker.cpp \
     src/tools/serial/SerialViewModel.cpp \
     src/tools/scope/TelemetryProtocol.cpp \
+    src/tools/scope/PluggableCodecs.cpp \
     src/tools/scope/TelemetrySource.cpp \
     src/tools/scope/ScopeDataStore.cpp \
     src/tools/scope/WavePlotItem.cpp \
@@ -43,17 +48,22 @@ HEADERS += \
     src/app/AppBootstrap.h \
     src/app/ToolDescriptor.h \
     src/app/ToolRegistry.h \
+    src/app/plugin/PluginManager.h \
     src/core/ProtocolUtils.h \
     src/core/ExportService.h \
     src/core/ClipboardHelper.h \
     src/core/WindowAppearanceHelper.h \
     src/tools/ble/GattUuidRegistry.h \
+    src/tools/ble/BleAdvParser.h \
+    src/tools/ble/WinRtBleAdvWatcher.h \
     src/tools/ble/BleService.h \
     src/tools/ble/BleViewModel.h \
     src/tools/serial/SerialLogModel.h \
     src/tools/serial/SerialWorker.h \
     src/tools/serial/SerialViewModel.h \
+    src/tools/scope/ScopeTypes.h \
     src/tools/scope/TelemetryProtocol.h \
+    src/tools/scope/PluggableCodecs.h \
     src/tools/scope/TelemetrySource.h \
     src/tools/scope/ScopeDataStore.h \
     src/tools/scope/WavePlotItem.h \

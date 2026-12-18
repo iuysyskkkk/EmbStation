@@ -1,9 +1,11 @@
 #ifndef SCOPEDATASTORE_H
 #define SCOPEDATASTORE_H
 
+#include "ScopeTypes.h"
 #include "TelemetryProtocol.h"
 
 #include <QColor>
+#include <QHash>
 #include <QJsonObject>
 #include <QObject>
 #include <QString>
@@ -13,6 +15,7 @@
 struct ScopeGroup {
     int id = 1;
     QString name;
+    ScopeGroupKind kind = ScopeGroupKind::AnalogPlot;
     bool autoY = true;
     double yMin = -10.0;
     double yMax = 10.0;
@@ -21,14 +24,31 @@ struct ScopeGroup {
 
 struct ScopeChannel {
     int index = 0;
+    uint8_t streamId = 0;
+    int localIndex = 0;
+    ScopeChannelKind kind = ScopeChannelKind::Analog;
     QString name;
+    QString unit;
     QColor color;
     int groupId = 1;
     bool visible = true;
     double scale = 1.0;
     double offset = 0.0;
     double latestValue = 0.0;
-    QVector<double> buffer; // Circular buffer matching m_timestamps capacity
+    QHash<int, QString> stateMap;
+    QVector<double> buffer; // Circular buffer aligned to its owning ScopeStreamBuffer
+};
+
+struct ScopeStreamBuffer {
+    uint8_t streamId = 0;
+    QString name;
+    bool isEventMode = false;
+    double sampleRateHz = 0.0;
+    int capacity = 50000;
+    int head = 0;
+    int count = 0;
+    QVector<double> timestamps;
+    QVector<int> channelIndices; // localIndex -> global index in m_channels
 };
 
 struct ScopeCommand {
@@ -43,32 +63,66 @@ struct ScopeCommand {
     int decimals = 1;
 };
 
-class ScopeDataStore : public QObject
+class ScopeDataStore : public QObject, public IScopeDataSink
 {
     Q_OBJECT
 public:
     explicit ScopeDataStore(QObject *parent = nullptr);
 
-    // Sample ingestion (fast ring-buffer append)
+    // ── IScopeDataSink implementation (standard plotting ingestion interface) ──
+    void configureStream(const ScopeStreamSchema &schema) override;
+    void pushBatch(ScopeSampleBatch &&batch) override;
+    void pushMarker(const ScopeEventMarker &marker) override;
+    void reportDrop(uint8_t streamId, uint32_t droppedFrames) override;
+    void reportCrcError(uint32_t count) override;
+
+    // Convenience helper for single-stream legacy samples (routes to stream 0)
     void appendSamples(const QVector<TelemetrySample> &samples);
     void clearData();
+    void resetAll();
 
-    int capacity() const { return m_capacity; }
-    int sampleCount() const { return m_count; }
-    int sampleHead() const { return m_head; } // Oldest index = (m_head - m_count + m_capacity) % m_capacity
+    // ── Multi-stream query API ────────────────────────────────────────────────
+    int streamCount() const { return m_streams.size(); }
+    QList<uint8_t> streamIds() const { return m_streams.keys(); }
+    const ScopeStreamBuffer *stream(uint8_t streamId) const;
+
+    int totalSampleCount() const;
+    int streamSampleCount(uint8_t streamId) const;
+    double streamTimestampAt(uint8_t streamId, int logicalIndex) const;
+    int streamFindIndexForTimestamp(uint8_t streamId, double t) const;      // First idx with ts >= t
+    int streamFindHoldIndexForTimestamp(uint8_t streamId, double t) const;  // Last idx with ts <= t
+
+    double channelValueAt(int channelIndex, int logicalIndex) const;
+    double channelTimestampAt(int channelIndex, int logicalIndex) const;
+    QString formatChannelValue(int channelIndex, double val) const;
+    QString channelLatestFormatted(int channelIndex) const;
+
+    // Primary-stream convenience accessors (defaults to stream 0 or first available stream)
+    int capacity() const { return m_defaultCapacity; }
+    int sampleCount() const;
     double timestampAt(int logicalIndex) const;
-    double valueAt(int channelIndex, int logicalIndex) const;
+    double valueAt(int channelIndex, int logicalIndex) const { return channelValueAt(channelIndex, logicalIndex); }
     int findIndexForTimestamp(double t) const;
+    bool hasAnySamples() const { return m_hasLatestTime; }
+    double latestTimeSec() const { return m_latestTimeSec; }
 
-    // Channels & Groups
+    // Markers & Telemetry diagnostics
+    const QVector<ScopeEventMarker> &markers() const { return m_markers; }
+    int markerCount() const { return m_markers.size(); }
+    quint64 droppedFrames() const { return m_droppedFrames; }
+    quint64 crcErrors() const { return m_crcErrors; }
+
+    // ── Channels & Groups ─────────────────────────────────────────────────────
     const QVector<ScopeGroup> &groups() const { return m_groups; }
     const QVector<ScopeChannel> &channels() const { return m_channels; }
     const QVector<ScopeCommand> &commands() const { return m_commands; }
 
     int groupIndexById(int groupId) const;
-    int addGroup(const QString &name);
+    int findGroupByName(const QString &name) const;
+    int addGroup(const QString &name = QString(), ScopeGroupKind kind = ScopeGroupKind::AnalogPlot);
     bool renameGroup(int groupId, const QString &name);
     bool removeGroup(int groupId); // Moves any channels in this group to the first remaining group
+    void setGroupKind(int groupId, ScopeGroupKind kind);
     void setGroupAutoY(int groupId, bool autoY);
     void setGroupYRange(int groupId, double yMin, double yMax);
     void setGroupCollapsed(int groupId, bool collapsed);
@@ -101,14 +155,16 @@ public:
     double crosshairX() const { return m_crosshairX; }
     void setCrosshair(bool active, double xSec);
 
-    // Smart auto-grouping preset for Motor FOC channels
+    // Smart auto-grouping presets
     void applySmartMotorGrouping();
+    void autoGroupByValueRange();
+    int createGroupWithChannel(int channelIndex, const QString &name = QString());
 
     // Profile JSON serialization (entire setup: groups, channels, commands, transport metadata)
     QJsonObject toProfileJson(const QVariantMap &transportMeta) const;
     bool loadProfileJson(const QJsonObject &root, QVariantMap *outTransportMeta, QString *errorOut);
 
-    // CSV export of captured waveform samples
+    // CSV export of captured waveform samples (merges all streams cleanly)
     QByteArray buildCsvExport() const;
 
     static QColor defaultColorForChannel(int index);
@@ -119,20 +175,28 @@ signals:
     void axesChanged();
     void crosshairChanged();
     void commandsChanged();
+    void markersChanged();
 
 private:
-    void ensureChannelCount(int count, const QStringList &names);
-    int physicalIndex(int logicalIndex) const;
+    ScopeStreamBuffer &ensureStream(uint8_t streamId);
+    void ensureStreamChannels(uint8_t streamId, int count, const QStringList &names);
+    int resolveOrCreateGroup(const QString &groupName, ScopeGroupKind preferredKind);
+    int physicalIndex(const ScopeStreamBuffer &sb, int logicalIndex) const;
+    uint8_t primaryStreamId() const;
 
-    int m_capacity = 50000;
-    int m_head = 0;
-    int m_count = 0;
-    QVector<double> m_timestamps;
+    int m_defaultCapacity = 50000;
+    QHash<uint8_t, ScopeStreamBuffer> m_streams;
 
     int m_nextGroupId = 1;
     QVector<ScopeGroup> m_groups;
     QVector<ScopeChannel> m_channels;
     QVector<ScopeCommand> m_commands;
+    QVector<ScopeEventMarker> m_markers;
+
+    bool m_hasLatestTime = false;
+    double m_latestTimeSec = 0.0;
+    quint64 m_droppedFrames = 0;
+    quint64 m_crcErrors = 0;
 
     bool m_followLive = true;
     double m_xMin = 0.0;

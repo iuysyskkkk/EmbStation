@@ -88,3 +88,5 @@ debug/
 
 # Local scratch
 qtprobe.cpp
+__pycache__/
+*.pyc

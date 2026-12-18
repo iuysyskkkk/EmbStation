@@ -11,6 +11,37 @@ Page {
     property bool showChannelsPanel: true
     property bool showCommandsPanel: true
 
+    // Centralized drag state in top overlay so ScrollView / Repeater never breaks drag-and-drop
+    property int draggingChannelIndex: -1
+    property string draggingChannelName: ""
+    property string draggingChannelColor: "#0071E3"
+    property real dragX: 0
+    property real dragY: 0
+
+    function beginChannelDrag(chIdx, chName, chColor, overlayPt) {
+        draggingChannelIndex = chIdx
+        draggingChannelName = chName
+        draggingChannelColor = chColor
+        dragX = overlayPt.x
+        dragY = overlayPt.y
+    }
+
+    function updateChannelDrag(overlayPt) {
+        if (draggingChannelIndex < 0) return
+        dragX = overlayPt.x
+        dragY = overlayPt.y
+    }
+
+    function finishChannelDrag() {
+        if (draggingChannelIndex < 0) return
+        dragGhost.Drag.drop()
+        draggingChannelIndex = -1
+    }
+
+    function cancelChannelDrag() {
+        draggingChannelIndex = -1
+    }
+
     background: Rectangle { color: AppleTheme.windowBg }
 
     // Support dragging a .json profile directly onto the Wave Scope page
@@ -26,11 +57,50 @@ Page {
         }
     }
 
-    // Floating overlay parent for cross-pane channel drag ghost
+    // Floating overlay parent for cross-pane channel drag ghost (never clipped by ScrollView)
     Item {
         id: dragOverlay
         anchors.fill: parent
         z: 999
+
+        Rectangle {
+            id: dragGhost
+            visible: scopePage.draggingChannelIndex >= 0
+            width: 176
+            height: 32
+            x: scopePage.dragX - width / 2
+            y: scopePage.dragY - height / 2
+            radius: AppleTheme.radiusSm
+            color: AppleTheme.cardBg
+            border.color: AppleTheme.accent
+            border.width: 2
+            opacity: 0.95
+
+            Drag.active: scopePage.draggingChannelIndex >= 0
+            Drag.hotSpot.x: width / 2
+            Drag.hotSpot.y: height / 2
+            Drag.keys: ["scope-channel"]
+
+            RowLayout {
+                anchors.fill: parent
+                anchors.leftMargin: 10
+                anchors.rightMargin: 10
+                spacing: 8
+                Rectangle {
+                    width: 9; height: 9; radius: 4.5
+                    color: scopePage.draggingChannelColor
+                }
+                Label {
+                    Layout.fillWidth: true
+                    text: scopePage.draggingChannelName
+                    font.family: AppleTheme.fontSans
+                    font.pixelSize: 12
+                    font.weight: Font.DemiBold
+                    color: AppleTheme.textPrimary
+                    elide: Text.ElideRight
+                }
+            }
+        }
     }
 
     ColumnLayout {
@@ -82,8 +152,8 @@ Page {
                             anchors.fill: parent
                             keys: ["scope-channel"]
                             onDropped: function(drop) {
-                                if (scopeapp && channelPanel.draggingChannelIndex >= 0) {
-                                    scopeapp.moveChannelToGroup(channelPanel.draggingChannelIndex, plotCard.gid)
+                                if (scopeapp && scopePage.draggingChannelIndex >= 0) {
+                                    scopeapp.moveChannelToGroup(scopePage.draggingChannelIndex, plotCard.gid)
                                     drop.accept()
                                 }
                             }
@@ -131,7 +201,10 @@ Page {
                                                     color: modelData.color
                                                 }
                                                 Label {
-                                                    text: modelData.name + " " + modelData.latestText
+                                                    text: modelData.name + " "
+                                                          + ((scopeapp && scopeapp.channelLatestTexts[String(modelData.index)] !== undefined)
+                                                             ? scopeapp.channelLatestTexts[String(modelData.index)]
+                                                             : modelData.latestText)
                                                     font.family: AppleTheme.fontMono
                                                     font.pixelSize: 10
                                                     color: AppleTheme.textSecondary
@@ -142,6 +215,18 @@ Page {
                                 }
 
                                 AppleButton {
+                                    variant: "secondary"
+                                    implicitHeight: 22
+                                    font.pixelSize: 10
+                                    active: !!groupData.isLogic
+                                    text: groupData.isLogic ? "Logic" : "Analog"
+                                    ToolTip.visible: hovered
+                                    ToolTip.text: "Toggle Analog curve vs Logic/State multi-track rendering"
+                                    onClicked: if (scopeapp) scopeapp.setGroupLogicMode(plotCard.gid, !groupData.isLogic)
+                                }
+
+                                AppleButton {
+                                    visible: !groupData.isLogic
                                     variant: "secondary"
                                     implicitHeight: 22
                                     font.pixelSize: 10
@@ -173,6 +258,40 @@ Page {
                         }
                     }
                 }
+
+                // Auto-create new plot group drop zone (appears whenever dragging a channel — works even with 1 group!)
+                Rectangle {
+                    visible: scopePage.draggingChannelIndex >= 0
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 54
+                    radius: AppleTheme.radiusMd
+                    color: newPlotDrop.containsDrag ? AppleTheme.accentTint : AppleTheme.surfaceSubtle
+                    border.color: newPlotDrop.containsDrag ? AppleTheme.accent : AppleTheme.border
+                    border.width: newPlotDrop.containsDrag ? 2 : 1.5
+
+                    DropArea {
+                        id: newPlotDrop
+                        anchors.fill: parent
+                        keys: ["scope-channel"]
+                        onDropped: function(drop) {
+                            if (scopeapp && scopePage.draggingChannelIndex >= 0) {
+                                scopeapp.createGroupWithChannel(scopePage.draggingChannelIndex)
+                                drop.accept()
+                            }
+                        }
+                    }
+
+                    Label {
+                        anchors.centerIn: parent
+                        text: newPlotDrop.containsDrag
+                              ? ("Release to create new plot group for \"" + scopePage.draggingChannelName + "\"")
+                              : "+ Drop channel here to auto-create a new plot group"
+                        font.family: AppleTheme.fontSans
+                        font.pixelSize: 12
+                        font.weight: Font.DemiBold
+                        color: newPlotDrop.containsDrag ? AppleTheme.accent : AppleTheme.textSecondary
+                    }
+                }
             }
 
             // Right Panel 1: Drag-and-Drop Channel Grouping
@@ -180,9 +299,14 @@ Page {
                 id: channelPanel
                 visible: scopePage.showChannelsPanel
                 Layout.fillHeight: true
-                Layout.preferredWidth: 238
+                Layout.preferredWidth: 244
                 scope: scopeapp
                 dragOverlayParent: dragOverlay
+                draggingChannelIndex: scopePage.draggingChannelIndex
+                onBeginChannelDrag: function(chIdx, chName, chColor, pt) { scopePage.beginChannelDrag(chIdx, chName, chColor, pt) }
+                onUpdateChannelDrag: function(pt) { scopePage.updateChannelDrag(pt) }
+                onFinishChannelDrag: scopePage.finishChannelDrag()
+                onCancelChannelDrag: scopePage.cancelChannelDrag()
             }
 
             // Right Panel 2: Custom Commands & Parameter Sliders
@@ -216,8 +340,11 @@ Page {
                     font.family: AppleTheme.fontMono
                     font.pixelSize: 11
                     color: AppleTheme.textSecondary
-                    text: "Samples: " + (scopeapp ? scopeapp.sampleCount : 0)
+                    text: "Streams: " + (scopeapp ? scopeapp.streamCount : 0)
+                          + "  ·  Samples: " + (scopeapp ? scopeapp.sampleCount : 0)
                           + "  ·  X Win: " + (scopeapp ? scopeapp.xWindowText : "10.00 s")
+                          + (scopeapp && scopeapp.markerCount > 0 ? ("  ·  Markers: " + scopeapp.markerCount) : "")
+                          + (scopeapp && scopeapp.droppedFrames > 0 ? ("  ·  Drop: " + scopeapp.droppedFrames) : "")
                           + (scopeapp && scopeapp.crcErrors > 0 ? ("  ·  CRC Err: " + scopeapp.crcErrors) : "")
                 }
 
@@ -273,7 +400,17 @@ Page {
 
             Rectangle { Layout.fillWidth: true; height: 1; color: AppleTheme.hairline }
 
-            Label { text: "1. CSV / Key:Val (Easiest for printf / SEGGER_RTT_printf)"; font.weight: Font.DemiBold; font.pixelSize: 12; color: AppleTheme.accent }
+            Label { text: "1. EmbPlot (Recommended — Multi-Stream Analog + Logic/State + Marker)"; font.weight: Font.DemiBold; font.pixelSize: 12; color: AppleTheme.accent }
+            Label {
+                Layout.fillWidth: true
+                font.family: AppleTheme.fontMono
+                font.pixelSize: 11
+                color: AppleTheme.textPrimary
+                wrapMode: Text.Wrap
+                text: "Header(8B): [AA 55][Type: 0=SYNC,1=UNIFORM,2=MIXED,3=SCHEMA,4=MARKER,5=CMD][Flags][Seq:u16][Len:u16] + Payload + [CRC16?]\nSDKs: sdk/embplot_c/embplot.h (C99) · sdk/embplot_py/embplot.py (Pipe/UDP Feeder)"
+            }
+
+            Label { text: "2. CSV / Key:Val (Quick printf / SEGGER_RTT_printf)"; font.weight: Font.DemiBold; font.pixelSize: 12; color: AppleTheme.accent }
             Label {
                 Layout.fillWidth: true
                 font.family: AppleTheme.fontMono
@@ -283,7 +420,7 @@ Page {
                 text: "printf(\"Id:%.3f,Iq:%.3f,Speed:%.1f\\n\", id, iq, rpm);\n// or plain CSV:  1.25, 3.40, 1500.0\\n"
             }
 
-            Label { text: "2. JustFloat (VOFA+ Compatible High-Speed Binary)"; font.weight: Font.DemiBold; font.pixelSize: 12; color: AppleTheme.accent }
+            Label { text: "3. JustFloat (VOFA+ Compatible Binary)"; font.weight: Font.DemiBold; font.pixelSize: 12; color: AppleTheme.accent }
             Label {
                 Layout.fillWidth: true
                 font.family: AppleTheme.fontMono
@@ -291,16 +428,6 @@ Page {
                 color: AppleTheme.textPrimary
                 wrapMode: Text.Wrap
                 text: "float ch[N] (Little-Endian) + 4-byte tail { 0x00, 0x00, 0x80, 0x7F }"
-            }
-
-            Label { text: "3. EmbFrame (CRC16-Protected Industrial Motor Frame)"; font.weight: Font.DemiBold; font.pixelSize: 12; color: AppleTheme.accent }
-            Label {
-                Layout.fillWidth: true
-                font.family: AppleTheme.fontMono
-                font.pixelSize: 11
-                color: AppleTheme.textPrimary
-                wrapMode: Text.Wrap
-                text: "[0xAA][0x55][Type: 0x01=f32 / 0x02=i16 / 0x03=i32][Count: 1..32][Payload LE][CRC16-Modbus LE]"
             }
 
             RowLayout {

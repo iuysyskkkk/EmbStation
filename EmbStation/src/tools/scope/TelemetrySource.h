@@ -4,6 +4,8 @@
 #include "TelemetryProtocol.h"
 
 #include <QByteArray>
+#include <QLocalServer>
+#include <QLocalSocket>
 #include <QObject>
 #include <QSerialPort>
 #include <QString>
@@ -11,6 +13,7 @@
 #include <QTimer>
 #include <QUdpSocket>
 #include <QVariantMap>
+#include <QVector>
 
 class ITelemetrySource : public QObject
 {
@@ -97,7 +100,41 @@ private:
     quint16 m_remotePort = 9001;
 };
 
-// 4. Built-in Motor FOC Simulator (500 Hz 6-channel motor telemetry, responds to SPEED=/KP=/LOAD= commands)
+// 4. Local External Feeder Source (Windows Named Pipe + Local UDP 127.0.0.1:19520)
+// Allows external Python/C++/Rust/CAN scripts to push standard EmbPlot frames straight into Wave Scope.
+class LocalFeederTelemetrySource : public ITelemetrySource
+{
+    Q_OBJECT
+public:
+    explicit LocalFeederTelemetrySource(QObject *parent = nullptr);
+    ~LocalFeederTelemetrySource() override;
+
+    QString sourceType() const override { return QStringLiteral("Local Feeder"); }
+    bool isConnected() const override { return m_listening; }
+    QString endpointSummary() const override;
+    bool open(const QVariantMap &params, QString *errorOut) override;
+    void close() override;
+    bool sendBytes(const QByteArray &data, QString *errorOut) override;
+
+    int connectedPipeClients() const { return m_pipeClients.size(); }
+
+private slots:
+    void onNewPipeConnection();
+    void onUdpReadyRead();
+
+private:
+    QLocalServer m_pipeServer;
+    QVector<QLocalSocket *> m_pipeClients;
+    QUdpSocket m_udpSocket;
+    bool m_listening = false;
+    QString m_pipeName = QStringLiteral("EmbStation.Scope");
+    quint16 m_udpPort = 19520;
+    QString m_lastUdpHost;
+    quint16 m_lastUdpPort = 0;
+};
+
+// 5. Built-in Multi-Stream Motor FOC + Logic/FSM Simulator
+// In EmbPlot mode emits Stream 0 (250 Hz analog FOC batch) + Stream 1 (event-driven Hall/PWM/FSM logic) + Markers.
 class MotorSimTelemetrySource : public ITelemetrySource
 {
     Q_OBJECT
@@ -112,21 +149,29 @@ public:
     void close() override;
     bool sendBytes(const QByteArray &data, QString *errorOut) override;
 
-    void setProtocol(TelemetryProtocolParser::Protocol proto) { m_protocol = proto; }
+    void setProtocolId(const QString &protoId) { m_protocolId = protoId; }
 
 private slots:
     void onTick();
 
 private:
+    void emitEmbPlotSchemas();
+    uint8_t computeHallBits(double elecAngleRad, bool pwmOn) const;
+    uint8_t computeFsmState() const;
+
     QTimer m_timer;
     bool m_running = false;
-    TelemetryProtocolParser::Protocol m_protocol = TelemetryProtocolParser::Protocol::AutoTextCsv;
+    QString m_protocolId = QStringLiteral("embplot");
+    uint16_t m_seq = 0;
     double m_t = 0.0;
+    double m_elecAngle = 0.0;
     double m_targetRpm = 1500.0;
     double m_actualRpm = 0.0;
     double m_kp = 0.08;
     double m_loadTorque = 1.2;
     double m_tempC = 38.0;
+    uint8_t m_lastDioBits = 0xFF;
+    uint8_t m_lastFsmState = 0xFF;
 };
 
 #endif // TELEMETRYSOURCE_H

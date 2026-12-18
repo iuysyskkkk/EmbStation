@@ -4,6 +4,7 @@
 #include "ScopeDataStore.h"
 
 #include <QQuickPaintedItem>
+#include <QTimer>
 
 class WavePlotItem : public QQuickPaintedItem
 {
@@ -41,8 +42,21 @@ protected:
     void hoverLeaveEvent(QHoverEvent *event) override;
 
 private:
+    void scheduleRepaint();
+    bool isLogicGroup() const;
     QRectF plotRect() const;
     void resolveYRange(double xMin, double xMax, double *outYMin, double *outYMax) const;
+    void paintAnalogPlot(QPainter *painter, const QRectF &pr, double xMin, double xMax,
+                         const QColor &bgColor, const QColor &gridColor, const QColor &zeroLineColor,
+                         const QColor &axisTextColor, const QColor &borderColor);
+    void paintLogicTracks(QPainter *painter, const QRectF &pr, double xMin, double xMax,
+                          const QColor &bgColor, const QColor &gridColor,
+                          const QColor &axisTextColor, const QColor &borderColor);
+    void paintMarkers(QPainter *painter, const QRectF &pr, double xMin, double xMax);
+    void paintCrosshair(QPainter *painter, const QRectF &pr, double xMin, double xMax,
+                        bool logicMode, double yMin, double yMax,
+                        const QColor &bgColor, const QColor &axisTextColor, const QColor &borderColor);
+
     double pixelToX(double px, const QRectF &pr) const;
     double pixelToY(double py, const QRectF &pr, double yMin, double yMax) const;
     static double niceStep(double range, int targetTicks);
@@ -51,6 +65,9 @@ private:
     ScopeDataStore *m_store = nullptr;
     int m_groupId = 1;
     bool m_darkTheme = false;
+
+    QTimer m_repaintTimer;
+    bool m_repaintPending = false;
 
     bool m_dragging = false;
     QPointF m_lastDragPos;

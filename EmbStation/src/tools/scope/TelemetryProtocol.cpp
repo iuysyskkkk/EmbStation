@@ -2,127 +2,935 @@
 
 #include "core/ProtocolUtils.h"
 
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <cmath>
 #include <cstring>
 
 namespace {
-constexpr int kMaxBufferSize = 256 * 1024;
+constexpr int kMaxBufferSize = 512 * 1024;
 
-inline float readFloatLE(const char *p)
+inline uint16_t readU16LE(const char *p)
 {
-    quint32 u = static_cast<quint8>(p[0])
-              | (static_cast<quint32>(static_cast<quint8>(p[1])) << 8)
-              | (static_cast<quint32>(static_cast<quint8>(p[2])) << 16)
-              | (static_cast<quint32>(static_cast<quint8>(p[3])) << 24);
+    return static_cast<uint16_t>(static_cast<uint8_t>(p[0]))
+         | (static_cast<uint16_t>(static_cast<uint8_t>(p[1])) << 8);
+}
+
+inline int16_t readI16LE(const char *p)
+{
+    return static_cast<int16_t>(readU16LE(p));
+}
+
+inline uint32_t readU32LE(const char *p)
+{
+    return static_cast<uint32_t>(static_cast<uint8_t>(p[0]))
+         | (static_cast<uint32_t>(static_cast<uint8_t>(p[1])) << 8)
+         | (static_cast<uint32_t>(static_cast<uint8_t>(p[2])) << 16)
+         | (static_cast<uint32_t>(static_cast<uint8_t>(p[3])) << 24);
+}
+
+inline int32_t readI32LE(const char *p)
+{
+    return static_cast<int32_t>(readU32LE(p));
+}
+
+inline uint64_t readU64LE(const char *p)
+{
+    return static_cast<uint64_t>(readU32LE(p))
+         | (static_cast<uint64_t>(readU32LE(p + 4)) << 32);
+}
+
+inline float readF32LE(const char *p)
+{
+    const uint32_t u = readU32LE(p);
     float f = 0.0f;
     std::memcpy(&f, &u, sizeof(float));
     return f;
 }
 
-inline qint16 readInt16LE(const char *p)
+inline double readF64LE(const char *p)
 {
-    const quint16 u = static_cast<quint8>(p[0]) | (static_cast<quint16>(static_cast<quint8>(p[1])) << 8);
-    return static_cast<qint16>(u);
+    const uint64_t u = readU64LE(p);
+    double d = 0.0;
+    std::memcpy(&d, &u, sizeof(double));
+    return d;
 }
 
-inline qint32 readInt32LE(const char *p)
+inline void appendU16LE(QByteArray &out, uint16_t v)
 {
-    const quint32 u = static_cast<quint8>(p[0])
-                    | (static_cast<quint32>(static_cast<quint8>(p[1])) << 8)
-                    | (static_cast<quint32>(static_cast<quint8>(p[2])) << 16)
-                    | (static_cast<quint32>(static_cast<quint8>(p[3])) << 24);
-    return static_cast<qint32>(u);
+    out.append(static_cast<char>(v & 0xFFu));
+    out.append(static_cast<char>((v >> 8) & 0xFFu));
+}
+
+inline void appendU32LE(QByteArray &out, uint32_t v)
+{
+    out.append(static_cast<char>(v & 0xFFu));
+    out.append(static_cast<char>((v >> 8) & 0xFFu));
+    out.append(static_cast<char>((v >> 16) & 0xFFu));
+    out.append(static_cast<char>((v >> 24) & 0xFFu));
+}
+
+inline void appendU64LE(QByteArray &out, uint64_t v)
+{
+    appendU32LE(out, static_cast<uint32_t>(v & 0xFFFFFFFFULL));
+    appendU32LE(out, static_cast<uint32_t>((v >> 32) & 0xFFFFFFFFULL));
+}
+
+inline void appendF32LE(QByteArray &out, float f)
+{
+    uint32_t u = 0;
+    std::memcpy(&u, &f, sizeof(float));
+    appendU32LE(out, u);
 }
 } // namespace
 
-TelemetryProtocolParser::TelemetryProtocolParser(Protocol proto)
-    : m_protocol(proto)
-{
-}
+namespace EmbPlotProto {
 
-void TelemetryProtocolParser::setProtocol(Protocol proto)
+int dtypeSize(EmbPlotDType dt)
 {
-    if (m_protocol != proto) {
-        m_protocol = proto;
-        reset();
+    switch (dt) {
+    case EmbPlotDType::I8:
+    case EmbPlotDType::U8:  return 1;
+    case EmbPlotDType::I16:
+    case EmbPlotDType::U16: return 2;
+    case EmbPlotDType::I32:
+    case EmbPlotDType::U32:
+    case EmbPlotDType::F32: return 4;
+    case EmbPlotDType::F64: return 8;
+    default: return 0;
     }
 }
 
-void TelemetryProtocolParser::reset()
+EmbPlotDType parseDTypeString(const QString &s, bool *ok)
+{
+    const QString k = s.trimmed().toLower();
+    if (ok) *ok = true;
+    if (k == QStringLiteral("i8")  || k == QStringLiteral("int8"))    return EmbPlotDType::I8;
+    if (k == QStringLiteral("u8")  || k == QStringLiteral("uint8"))   return EmbPlotDType::U8;
+    if (k == QStringLiteral("i16") || k == QStringLiteral("int16"))   return EmbPlotDType::I16;
+    if (k == QStringLiteral("u16") || k == QStringLiteral("uint16"))  return EmbPlotDType::U16;
+    if (k == QStringLiteral("i32") || k == QStringLiteral("int32"))   return EmbPlotDType::I32;
+    if (k == QStringLiteral("u32") || k == QStringLiteral("uint32"))  return EmbPlotDType::U32;
+    if (k == QStringLiteral("f32") || k == QStringLiteral("float") || k == QStringLiteral("float32")) return EmbPlotDType::F32;
+    if (k == QStringLiteral("f64") || k == QStringLiteral("double") || k == QStringLiteral("float64")) return EmbPlotDType::F64;
+    if (ok) *ok = false;
+    return EmbPlotDType::F32;
+}
+
+ScopeChannelKind parseChannelKindString(const QString &s)
+{
+    const QString k = s.trimmed().toLower();
+    if (k == QStringLiteral("logic") || k == QStringLiteral("digital") || k == QStringLiteral("bool"))
+        return ScopeChannelKind::Logic;
+    if (k == QStringLiteral("state") || k == QStringLiteral("enum"))
+        return ScopeChannelKind::State;
+    return ScopeChannelKind::Analog;
+}
+
+} // namespace EmbPlotProto
+
+// ═════════════════════════════════════════════════════════════════════════════
+// 1. EmbPlotCodec
+// ═════════════════════════════════════════════════════════════════════════════
+EmbPlotCodec::EmbPlotCodec() = default;
+
+QString EmbPlotCodec::specSummary() const
+{
+    return QStringLiteral(
+        "EmbPlot: [AA 55][Type][Flags][Seq:u16][Len:u16][Payload][CRC16?] — Multi-Stream Analog/Logic/State + Marker");
+}
+
+void EmbPlotCodec::reset()
 {
     m_buffer.clear();
+    m_schemas.clear();
+    m_streamTimes.clear();
+    m_hasGlobalBaseUs = false;
+    m_globalBaseUs = 0;
+    m_hasLastSeq = false;
+    m_lastSeq = 0;
     m_decodedFrames = 0;
     m_crcErrors = 0;
+    m_droppedFrames = 0;
 }
 
-TelemetryProtocolParser::Protocol TelemetryProtocolParser::parseProtocolName(const QString &name)
+double EmbPlotCodec::resolveTimestampSec(uint8_t streamId, bool hasTs, bool ts64, uint64_t rawUs, double hostNowSec)
 {
-    const QString u = name.trimmed().toUpper();
-    if (u.contains(QStringLiteral("JUSTFLOAT")) || u.contains(QStringLiteral("FLOAT")))
-        return Protocol::JustFloat;
-    if (u.contains(QStringLiteral("EMBFRAME")) || u.contains(QStringLiteral("CRC")) || u.contains(QStringLiteral("BINARY")))
-        return Protocol::EmbFrame;
-    return Protocol::AutoTextCsv;
+    auto &st = m_streamTimes[streamId];
+    if (!hasTs) {
+        const auto it = m_schemas.constFind(streamId);
+        if (it != m_schemas.constEnd() && it->sampleRateHz > 0.0) {
+            const double t = static_cast<double>(st.syntheticSampleIndex) / it->sampleRateHz;
+            ++st.syntheticSampleIndex;
+            return t;
+        }
+        return hostNowSec;
+    }
+
+    uint64_t fullUs = rawUs;
+    if (!ts64) {
+        const uint32_t raw32 = static_cast<uint32_t>(rawUs & 0xFFFFFFFFULL);
+        if (!st.initialized) {
+            st.initialized = true;
+            st.lastRaw32 = raw32;
+            st.wrapOffset = 0;
+        } else {
+            if (raw32 < st.lastRaw32 && (st.lastRaw32 - raw32) > 0x80000000u) {
+                st.wrapOffset += (1ULL << 32);
+            }
+            st.lastRaw32 = raw32;
+        }
+        fullUs = st.wrapOffset + static_cast<uint64_t>(raw32);
+    }
+
+    if (!m_hasGlobalBaseUs) {
+        m_hasGlobalBaseUs = true;
+        m_globalBaseUs = fullUs;
+    }
+    const int64_t relUs = static_cast<int64_t>(fullUs) - static_cast<int64_t>(m_globalBaseUs);
+    return (relUs > 0 ? static_cast<double>(relUs) : 0.0) * 1e-6;
 }
 
-QString TelemetryProtocolParser::protocolToName(Protocol proto)
+double EmbPlotCodec::readTypedValue(const char *ptr, EmbPlotDType dt)
 {
-    switch (proto) {
-    case Protocol::JustFloat:   return QStringLiteral("JustFloat");
-    case Protocol::EmbFrame:    return QStringLiteral("EmbFrame (CRC16)");
-    case Protocol::AutoTextCsv:
-    default:                    return QStringLiteral("CSV / Key:Val");
+    switch (dt) {
+    case EmbPlotDType::I8:  return static_cast<double>(static_cast<int8_t>(ptr[0]));
+    case EmbPlotDType::U8:  return static_cast<double>(static_cast<uint8_t>(ptr[0]));
+    case EmbPlotDType::I16: return static_cast<double>(readI16LE(ptr));
+    case EmbPlotDType::U16: return static_cast<double>(readU16LE(ptr));
+    case EmbPlotDType::I32: return static_cast<double>(readI32LE(ptr));
+    case EmbPlotDType::U32: return static_cast<double>(readU32LE(ptr));
+    case EmbPlotDType::F32: return static_cast<double>(readF32LE(ptr));
+    case EmbPlotDType::F64: return readF64LE(ptr);
+    default: return 0.0;
     }
 }
 
-QString TelemetryProtocolParser::protocolSpecSummary(Protocol proto)
+double EmbPlotCodec::extractChannelValue(const char *recordPtr, int recordSize, const ScopeChannelSpec &spec, bool *ok)
 {
-    switch (proto) {
-    case Protocol::JustFloat:
-        return QStringLiteral("JustFloat: float32[N] LE + tail [00 00 80 7F] (VOFA+ compatible)");
-    case Protocol::EmbFrame:
-        return QStringLiteral("EmbFrame: [AA 55] [Type: 01=f32,02=i16,03=i32] [Count: 1..32] [Payload LE] [CRC16-Modbus LE]");
-    case Protocol::AutoTextCsv:
-    default:
-        return QStringLiteral("Text Line: \"1.25, 3.40, 1500\\n\" or \"Id:1.25, Iq:3.40, Speed:1500\\n\"");
+    const int sz = EmbPlotProto::dtypeSize(spec.dtype);
+    if (sz <= 0 || spec.byteOffset < 0 || spec.byteOffset + sz > recordSize) {
+        if (ok) *ok = false;
+        return 0.0;
     }
+
+    if (spec.bitOffset >= 0) {
+        uint64_t rawBits = 0;
+        switch (spec.dtype) {
+        case EmbPlotDType::I8:
+        case EmbPlotDType::U8:  rawBits = static_cast<uint8_t>(recordPtr[spec.byteOffset]); break;
+        case EmbPlotDType::I16:
+        case EmbPlotDType::U16: rawBits = readU16LE(recordPtr + spec.byteOffset); break;
+        case EmbPlotDType::I32:
+        case EmbPlotDType::U32: rawBits = readU32LE(recordPtr + spec.byteOffset); break;
+        default: rawBits = static_cast<uint8_t>(recordPtr[spec.byteOffset]); break;
+        }
+        const int width = qBound(1, spec.bitWidth, 32);
+        const uint64_t mask = (width >= 32) ? 0xFFFFFFFFULL : ((1ULL << width) - 1ULL);
+        const uint64_t val = (rawBits >> spec.bitOffset) & mask;
+        if (ok) *ok = true;
+        return static_cast<double>(val);
+    }
+
+    const double v = readTypedValue(recordPtr + spec.byteOffset, spec.dtype);
+    if (!std::isfinite(v)) {
+        if (ok) *ok = false;
+        return 0.0;
+    }
+    if (ok) *ok = true;
+    return v;
 }
 
-QVector<TelemetrySample> TelemetryProtocolParser::feed(const QByteArray &chunk, double nowSec)
+void EmbPlotCodec::feed(const QByteArray &chunk, double hostNowSec, IScopeDataSink &sink)
 {
-    QVector<TelemetrySample> out;
     if (chunk.isEmpty())
-        return out;
+        return;
 
     m_buffer.append(chunk);
     if (m_buffer.size() > kMaxBufferSize)
         m_buffer.remove(0, m_buffer.size() - kMaxBufferSize);
 
-    switch (m_protocol) {
-    case Protocol::AutoTextCsv:
-        parseTextLines(nowSec, out);
-        break;
-    case Protocol::JustFloat:
-        parseJustFloat(nowSec, out);
-        break;
-    case Protocol::EmbFrame:
-        parseEmbFrames(nowSec, out);
-        break;
+    int pos = 0;
+    const int n = m_buffer.size();
+
+    while (pos + EmbPlotProto::kHeaderSize <= n) {
+        if (static_cast<uint8_t>(m_buffer[pos]) != EmbPlotProto::kMagicByte0
+            || static_cast<uint8_t>(m_buffer[pos + 1]) != EmbPlotProto::kMagicByte1) {
+            ++pos;
+            continue;
+        }
+
+        const uint8_t msgType = static_cast<uint8_t>(m_buffer[pos + 2]);
+        const uint8_t flags   = static_cast<uint8_t>(m_buffer[pos + 3]);
+        const uint16_t seq    = readU16LE(m_buffer.constData() + pos + 4);
+        const uint16_t payLen = readU16LE(m_buffer.constData() + pos + 6);
+
+        if (msgType > EmbPlotProto::MsgAck) {
+            // Invalid message type; resync 1 byte
+            ++pos;
+            continue;
+        }
+
+        const bool hasCrc = (flags & EmbPlotProto::FlagHasCrc) != 0;
+        const int crcBytes = hasCrc ? 2 : 0;
+        const int totalFrameLen = EmbPlotProto::kHeaderSize + static_cast<int>(payLen) + crcBytes;
+
+        if (pos + totalFrameLen > n)
+            break; // Wait for more bytes
+
+        if (hasCrc) {
+            const QByteArray body = m_buffer.mid(pos, EmbPlotProto::kHeaderSize + static_cast<int>(payLen));
+            const uint16_t expectedCrc = ProtocolUtils::crc16Modbus(body);
+            const uint16_t actualCrc = readU16LE(m_buffer.constData() + pos + EmbPlotProto::kHeaderSize + payLen);
+            if (expectedCrc != actualCrc) {
+                ++m_crcErrors;
+                sink.reportCrcError(1);
+                ++pos; // Resync
+                continue;
+            }
+        }
+
+        // Track sequence drops across data/schema/marker frames
+        if (m_hasLastSeq) {
+            const uint16_t delta = static_cast<uint16_t>(seq - m_lastSeq);
+            if (delta > 1 && delta < 32768u) {
+                const uint32_t dropped = static_cast<uint32_t>(delta - 1u);
+                m_droppedFrames += dropped;
+                const uint8_t sid = (payLen > 0) ? static_cast<uint8_t>(m_buffer[pos + EmbPlotProto::kHeaderSize]) : 0;
+                sink.reportDrop(sid, dropped);
+            }
+        }
+        m_hasLastSeq = true;
+        m_lastSeq = seq;
+
+        const char *payloadPtr = m_buffer.constData() + pos + EmbPlotProto::kHeaderSize;
+        switch (msgType) {
+        case EmbPlotProto::MsgSchema:
+            handleSchemaFrame(payloadPtr, static_cast<int>(payLen), sink);
+            break;
+        case EmbPlotProto::MsgDataUniform:
+            handleUniformDataFrame(payloadPtr, static_cast<int>(payLen), flags, hostNowSec, sink);
+            break;
+        case EmbPlotProto::MsgDataMixed:
+            handleMixedDataFrame(payloadPtr, static_cast<int>(payLen), flags, hostNowSec, sink);
+            break;
+        case EmbPlotProto::MsgMarker:
+            handleMarkerFrame(payloadPtr, static_cast<int>(payLen), flags, hostNowSec, sink);
+            break;
+        case EmbPlotProto::MsgSync:
+            if (payLen >= 1 && static_cast<uint8_t>(payloadPtr[0]) == EmbPlotProto::SyncResetTimeBase) {
+                m_hasGlobalBaseUs = false;
+                m_globalBaseUs = 0;
+                m_streamTimes.clear();
+            }
+            break;
+        default:
+            break;
+        }
+
+        pos += totalFrameLen;
     }
 
-    // Spread timestamps evenly across a burst so sub-millisecond frames don't collapse onto one X
-    if (out.size() > 1) {
-        const double step = 0.0005; // 0.5 ms synthetic spacing within a single read burst
-        const double start = nowSec - step * static_cast<double>(out.size() - 1);
-        for (int i = 0; i < out.size(); ++i)
-            out[i].timestampSec = start + step * static_cast<double>(i);
-    }
-
-    return out;
+    if (pos > 0)
+        m_buffer.remove(0, pos);
 }
 
-void TelemetryProtocolParser::parseTextLines(double nowSec, QVector<TelemetrySample> &out)
+void EmbPlotCodec::handleSchemaFrame(const char *payload, int len, IScopeDataSink &sink)
 {
+    if (len < 4)
+        return;
+
+    const uint8_t streamId = static_cast<uint8_t>(payload[0]);
+    const uint16_t jsonLen = readU16LE(payload + 2);
+    if (4 + static_cast<int>(jsonLen) > len)
+        return;
+
+    const QByteArray jsonBytes(payload + 4, static_cast<int>(jsonLen));
+    QJsonParseError parseErr;
+    const QJsonDocument doc = QJsonDocument::fromJson(jsonBytes, &parseErr);
+    if (parseErr.error != QJsonParseError::NoError || !doc.isObject())
+        return;
+
+    const QJsonObject root = doc.object();
+    ScopeStreamSchema schema;
+    schema.streamId = streamId;
+    schema.streamName = root.value(QStringLiteral("name")).toString(QStringLiteral("Stream %1").arg(streamId));
+    schema.isEventMode = (root.value(QStringLiteral("mode")).toString().trimmed().toLower() == QStringLiteral("event"));
+    schema.sampleRateHz = root.value(QStringLiteral("fs")).toDouble(0.0);
+
+    const QJsonArray chArr = root.value(QStringLiteral("ch")).toArray();
+    int autoByteOffset = 0;
+    for (int i = 0; i < chArr.size() && i < 64; ++i) {
+        const QJsonObject co = chArr.at(i).toObject();
+        ScopeChannelSpec spec;
+        spec.name = co.value(QStringLiteral("n")).toString(QStringLiteral("S%1_CH%2").arg(streamId).arg(i));
+        spec.kind = EmbPlotProto::parseChannelKindString(co.value(QStringLiteral("kind")).toString(QStringLiteral("analog")));
+        spec.dtype = EmbPlotProto::parseDTypeString(co.value(QStringLiteral("t")).toString(QStringLiteral("f32")));
+        spec.unit = co.value(QStringLiteral("u")).toString();
+        spec.groupName = co.value(QStringLiteral("g")).toString();
+
+        const QString colorStr = co.value(QStringLiteral("c")).toString();
+        if (!colorStr.isEmpty()) {
+            const QColor c(colorStr);
+            if (c.isValid())
+                spec.color = c;
+        }
+
+        if (co.contains(QStringLiteral("byte"))) {
+            spec.byteOffset = co.value(QStringLiteral("byte")).toInt(autoByteOffset);
+        } else {
+            spec.byteOffset = autoByteOffset;
+            autoByteOffset += EmbPlotProto::dtypeSize(spec.dtype);
+        }
+
+        if (co.contains(QStringLiteral("bit"))) {
+            spec.bitOffset = co.value(QStringLiteral("bit")).toInt(-1);
+            spec.bitWidth = qBound(1, co.value(QStringLiteral("bits")).toInt(1), 32);
+        }
+
+        spec.scale = co.value(QStringLiteral("k")).toDouble(1.0);
+        spec.offset = co.value(QStringLiteral("b")).toDouble(0.0);
+
+        if (co.value(QStringLiteral("map")).isObject()) {
+            const QJsonObject mapObj = co.value(QStringLiteral("map")).toObject();
+            for (auto it = mapObj.constBegin(); it != mapObj.constEnd(); ++it) {
+                bool okKey = false;
+                const int keyVal = it.key().toInt(&okKey);
+                if (okKey)
+                    spec.stateMap.insert(keyVal, it.value().toString());
+            }
+        }
+
+        schema.channels.push_back(std::move(spec));
+    }
+
+    if (!schema.channels.isEmpty()) {
+        m_schemas.insert(streamId, schema);
+        sink.configureStream(schema);
+    }
+}
+
+void EmbPlotCodec::handleUniformDataFrame(const char *payload, int len, uint8_t flags, double hostNowSec, IScopeDataSink &sink)
+{
+    if (len < 4)
+        return;
+
+    const uint8_t streamId    = static_cast<uint8_t>(payload[0]);
+    const auto dtype          = static_cast<EmbPlotDType>(static_cast<uint8_t>(payload[1]));
+    const uint8_t chCount     = static_cast<uint8_t>(payload[2]);
+    const uint8_t sampleCount = static_cast<uint8_t>(payload[3]);
+
+    const int elemSize = EmbPlotProto::dtypeSize(dtype);
+    if (elemSize <= 0 || chCount == 0 || chCount > 64 || sampleCount == 0)
+        return;
+
+    const bool hasTs       = (flags & EmbPlotProto::FlagHasTs) != 0;
+    const bool ts64        = (flags & EmbPlotProto::FlagTs64Bit) != 0;
+    const bool perSampleTs = (flags & EmbPlotProto::FlagPerSampleTs) != 0;
+    const int tsBytes      = hasTs ? (ts64 ? 8 : 4) : 0;
+
+    int offset = 4;
+    const int rowBytes = static_cast<int>(chCount) * elemSize;
+
+    ScopeSampleBatch batch;
+    batch.streamId = streamId;
+    batch.channelCount = chCount;
+    batch.timestampsSec.reserve(sampleCount);
+    batch.values.reserve(static_cast<int>(sampleCount) * static_cast<int>(chCount));
+
+    if (!perSampleTs) {
+        uint64_t t0Us = 0;
+        uint32_t dtUs = 0;
+        if (hasTs) {
+            if (offset + tsBytes > len)
+                return;
+            t0Us = ts64 ? readU64LE(payload + offset) : static_cast<uint64_t>(readU32LE(payload + offset));
+            offset += tsBytes;
+            if (sampleCount > 1) {
+                if (offset + 4 > len)
+                    return;
+                dtUs = readU32LE(payload + offset);
+                offset += 4;
+            }
+        }
+
+        if (offset + static_cast<int>(sampleCount) * rowBytes > len)
+            return;
+
+        double baseT = 0.0;
+        if (hasTs)
+            baseT = resolveTimestampSec(streamId, true, ts64, t0Us, hostNowSec);
+
+        for (int s = 0; s < sampleCount; ++s) {
+            double tSec = 0.0;
+            if (hasTs) {
+                tSec = baseT + static_cast<double>(dtUs) * static_cast<double>(s) * 1e-6;
+                // Keep 32-bit wrap tracker aligned to last sample in batch
+                if (s == sampleCount - 1 && sampleCount > 1 && dtUs > 0) {
+                    const uint64_t lastRaw = t0Us + static_cast<uint64_t>(dtUs) * static_cast<uint64_t>(s);
+                    tSec = resolveTimestampSec(streamId, true, ts64, lastRaw, hostNowSec);
+                }
+            } else {
+                const auto it = m_schemas.constFind(streamId);
+                if (it != m_schemas.constEnd() && it->sampleRateHz > 0.0) {
+                    tSec = resolveTimestampSec(streamId, false, false, 0, hostNowSec);
+                } else {
+                    const double step = 0.0005;
+                    const double start = hostNowSec - step * static_cast<double>(sampleCount - 1);
+                    tSec = start + step * static_cast<double>(s);
+                }
+            }
+
+            const char *rowPtr = payload + offset + s * rowBytes;
+            bool rowValid = true;
+            QVector<double> rowVals;
+            rowVals.reserve(chCount);
+            for (int c = 0; c < chCount; ++c) {
+                const double v = readTypedValue(rowPtr + c * elemSize, dtype);
+                if (!std::isfinite(v)) {
+                    rowValid = false;
+                    break;
+                }
+                rowVals.push_back(v);
+            }
+            if (rowValid) {
+                batch.timestampsSec.push_back(tSec);
+                for (double v : rowVals)
+                    batch.values.push_back(v);
+                ++batch.frameCount;
+                ++m_decodedFrames;
+            }
+        }
+    } else {
+        // Per-sample timestamp event mode
+        const int entryBytes = tsBytes + rowBytes;
+        if (offset + static_cast<int>(sampleCount) * entryBytes > len)
+            return;
+
+        for (int s = 0; s < sampleCount; ++s) {
+            const char *entryPtr = payload + offset + s * entryBytes;
+            uint64_t tsUs = 0;
+            if (hasTs)
+                tsUs = ts64 ? readU64LE(entryPtr) : static_cast<uint64_t>(readU32LE(entryPtr));
+            const double tSec = resolveTimestampSec(streamId, hasTs, ts64, tsUs, hostNowSec);
+
+            const char *rowPtr = entryPtr + tsBytes;
+            bool rowValid = true;
+            QVector<double> rowVals;
+            rowVals.reserve(chCount);
+            for (int c = 0; c < chCount; ++c) {
+                const double v = readTypedValue(rowPtr + c * elemSize, dtype);
+                if (!std::isfinite(v)) {
+                    rowValid = false;
+                    break;
+                }
+                rowVals.push_back(v);
+            }
+            if (rowValid) {
+                batch.timestampsSec.push_back(tSec);
+                for (double v : rowVals)
+                    batch.values.push_back(v);
+                ++batch.frameCount;
+                ++m_decodedFrames;
+            }
+        }
+    }
+
+    if (batch.frameCount > 0)
+        sink.pushBatch(std::move(batch));
+}
+
+void EmbPlotCodec::handleMixedDataFrame(const char *payload, int len, uint8_t flags, double hostNowSec, IScopeDataSink &sink)
+{
+    if (len < 4)
+        return;
+
+    const uint8_t streamId    = static_cast<uint8_t>(payload[0]);
+    const uint8_t sampleCount = static_cast<uint8_t>(payload[1]);
+    const uint16_t recordSize = readU16LE(payload + 2);
+    if (sampleCount == 0 || recordSize == 0)
+        return;
+
+    const auto it = m_schemas.constFind(streamId);
+    if (it == m_schemas.constEnd() || it->channels.isEmpty())
+        return; // Cannot unpack mixed struct without schema
+
+    const ScopeStreamSchema &schema = it.value();
+    const int chCount = schema.channels.size();
+
+    const bool hasTs       = (flags & EmbPlotProto::FlagHasTs) != 0;
+    const bool ts64        = (flags & EmbPlotProto::FlagTs64Bit) != 0;
+    const bool perSampleTs = (flags & EmbPlotProto::FlagPerSampleTs) != 0;
+    const int tsBytes      = hasTs ? (ts64 ? 8 : 4) : 0;
+
+    int offset = 4;
+
+    ScopeSampleBatch batch;
+    batch.streamId = streamId;
+    batch.channelCount = static_cast<uint16_t>(chCount);
+    batch.timestampsSec.reserve(sampleCount);
+    batch.values.reserve(static_cast<int>(sampleCount) * chCount);
+
+    if (!perSampleTs) {
+        uint64_t t0Us = 0;
+        uint32_t dtUs = 0;
+        if (hasTs) {
+            if (offset + tsBytes > len)
+                return;
+            t0Us = ts64 ? readU64LE(payload + offset) : static_cast<uint64_t>(readU32LE(payload + offset));
+            offset += tsBytes;
+            if (sampleCount > 1) {
+                if (offset + 4 > len)
+                    return;
+                dtUs = readU32LE(payload + offset);
+                offset += 4;
+            }
+        }
+        if (offset + static_cast<int>(sampleCount) * static_cast<int>(recordSize) > len)
+            return;
+
+        const double baseT = hasTs ? resolveTimestampSec(streamId, true, ts64, t0Us, hostNowSec) : 0.0;
+        for (int s = 0; s < sampleCount; ++s) {
+            double tSec = 0.0;
+            if (hasTs) {
+                tSec = baseT + static_cast<double>(dtUs) * static_cast<double>(s) * 1e-6;
+                if (s == sampleCount - 1 && sampleCount > 1 && dtUs > 0) {
+                    const uint64_t lastRaw = t0Us + static_cast<uint64_t>(dtUs) * static_cast<uint64_t>(s);
+                    tSec = resolveTimestampSec(streamId, true, ts64, lastRaw, hostNowSec);
+                }
+            } else if (schema.sampleRateHz > 0.0) {
+                tSec = resolveTimestampSec(streamId, false, false, 0, hostNowSec);
+            } else {
+                const double step = 0.0005;
+                tSec = (hostNowSec - step * static_cast<double>(sampleCount - 1)) + step * static_cast<double>(s);
+            }
+
+            const char *recPtr = payload + offset + s * static_cast<int>(recordSize);
+            bool rowValid = true;
+            QVector<double> rowVals;
+            rowVals.reserve(chCount);
+            for (int c = 0; c < chCount; ++c) {
+                bool ok = false;
+                const double v = extractChannelValue(recPtr, static_cast<int>(recordSize), schema.channels.at(c), &ok);
+                if (!ok) {
+                    rowValid = false;
+                    break;
+                }
+                rowVals.push_back(v);
+            }
+            if (rowValid) {
+                batch.timestampsSec.push_back(tSec);
+                for (double v : rowVals)
+                    batch.values.push_back(v);
+                ++batch.frameCount;
+                ++m_decodedFrames;
+            }
+        }
+    } else {
+        const int entryBytes = tsBytes + static_cast<int>(recordSize);
+        if (offset + static_cast<int>(sampleCount) * entryBytes > len)
+            return;
+
+        for (int s = 0; s < sampleCount; ++s) {
+            const char *entryPtr = payload + offset + s * entryBytes;
+            uint64_t tsUs = 0;
+            if (hasTs)
+                tsUs = ts64 ? readU64LE(entryPtr) : static_cast<uint64_t>(readU32LE(entryPtr));
+            const double tSec = resolveTimestampSec(streamId, hasTs, ts64, tsUs, hostNowSec);
+
+            const char *recPtr = entryPtr + tsBytes;
+            bool rowValid = true;
+            QVector<double> rowVals;
+            rowVals.reserve(chCount);
+            for (int c = 0; c < chCount; ++c) {
+                bool ok = false;
+                const double v = extractChannelValue(recPtr, static_cast<int>(recordSize), schema.channels.at(c), &ok);
+                if (!ok) {
+                    rowValid = false;
+                    break;
+                }
+                rowVals.push_back(v);
+            }
+            if (rowValid) {
+                batch.timestampsSec.push_back(tSec);
+                for (double v : rowVals)
+                    batch.values.push_back(v);
+                ++batch.frameCount;
+                ++m_decodedFrames;
+            }
+        }
+    }
+
+    if (batch.frameCount > 0)
+        sink.pushBatch(std::move(batch));
+}
+
+void EmbPlotCodec::handleMarkerFrame(const char *payload, int len, uint8_t flags, double hostNowSec, IScopeDataSink &sink)
+{
+    const bool hasTs = (flags & EmbPlotProto::FlagHasTs) != 0;
+    const bool ts64  = (flags & EmbPlotProto::FlagTs64Bit) != 0;
+    const int tsBytes = hasTs ? (ts64 ? 8 : 4) : 0;
+
+    if (len < tsBytes + 3)
+        return;
+
+    uint64_t tsUs = 0;
+    if (hasTs)
+        tsUs = ts64 ? readU64LE(payload) : static_cast<uint64_t>(readU32LE(payload));
+
+    const uint8_t level = static_cast<uint8_t>(payload[tsBytes]);
+    const uint16_t textLen = readU16LE(payload + tsBytes + 1);
+    if (tsBytes + 3 + static_cast<int>(textLen) > len)
+        return;
+
+    ScopeEventMarker marker;
+    marker.timestampSec = resolveTimestampSec(0xFFu, hasTs, ts64, tsUs, hostNowSec);
+    marker.level = qMin<uint8_t>(level, 2u);
+    marker.label = QString::fromUtf8(payload + tsBytes + 3, static_cast<int>(textLen));
+    sink.pushMarker(marker);
+}
+
+// ── Static Reference Encoders ───────────────────────────────────────────────
+QByteArray EmbPlotCodec::wrapFrame(uint8_t msgType, uint8_t flags, uint16_t seq, const QByteArray &payload)
+{
+    const bool hasCrc = (flags & EmbPlotProto::FlagHasCrc) != 0;
+    QByteArray frame;
+    frame.reserve(EmbPlotProto::kHeaderSize + payload.size() + (hasCrc ? 2 : 0));
+    frame.append(static_cast<char>(EmbPlotProto::kMagicByte0));
+    frame.append(static_cast<char>(EmbPlotProto::kMagicByte1));
+    frame.append(static_cast<char>(msgType));
+    frame.append(static_cast<char>(flags));
+    appendU16LE(frame, seq);
+    appendU16LE(frame, static_cast<uint16_t>(payload.size()));
+    frame.append(payload);
+    if (hasCrc) {
+        const uint16_t crc = ProtocolUtils::crc16Modbus(frame);
+        appendU16LE(frame, crc);
+    }
+    return frame;
+}
+
+QByteArray EmbPlotCodec::encodeSync(uint8_t action, uint8_t streamId, uint16_t seq, bool withCrc)
+{
+    QByteArray payload;
+    payload.append(static_cast<char>(action));
+    payload.append(static_cast<char>(streamId));
+    appendU16LE(payload, 0);
+    const uint8_t flags = withCrc ? EmbPlotProto::FlagHasCrc : 0;
+    return wrapFrame(EmbPlotProto::MsgSync, flags, seq, payload);
+}
+
+QByteArray EmbPlotCodec::encodeSchema(uint8_t streamId, const QByteArray &utf8Json, uint16_t seq, bool withCrc)
+{
+    QByteArray payload;
+    payload.reserve(4 + utf8Json.size());
+    payload.append(static_cast<char>(streamId));
+    payload.append(static_cast<char>(0));
+    appendU16LE(payload, static_cast<uint16_t>(utf8Json.size()));
+    payload.append(utf8Json);
+    const uint8_t flags = withCrc ? EmbPlotProto::FlagHasCrc : 0;
+    return wrapFrame(EmbPlotProto::MsgSchema, flags, seq, payload);
+}
+
+QByteArray EmbPlotCodec::encodeUniformFloat32(uint8_t streamId,
+                                              const QVector<float> &valuesRowMajor,
+                                              uint8_t chCount,
+                                              uint8_t sampleCount,
+                                              bool hasTs,
+                                              uint64_t t0Us,
+                                              uint32_t dtUs,
+                                              bool ts64,
+                                              uint16_t seq,
+                                              bool withCrc)
+{
+    QByteArray payload;
+    payload.append(static_cast<char>(streamId));
+    payload.append(static_cast<char>(EmbPlotDType::F32));
+    payload.append(static_cast<char>(chCount));
+    payload.append(static_cast<char>(sampleCount));
+
+    uint8_t flags = withCrc ? EmbPlotProto::FlagHasCrc : 0;
+    if (hasTs) {
+        flags |= EmbPlotProto::FlagHasTs;
+        if (ts64) {
+            flags |= EmbPlotProto::FlagTs64Bit;
+            appendU64LE(payload, t0Us);
+        } else {
+            appendU32LE(payload, static_cast<uint32_t>(t0Us & 0xFFFFFFFFULL));
+        }
+        if (sampleCount > 1)
+            appendU32LE(payload, dtUs);
+    }
+
+    const int expected = static_cast<int>(chCount) * static_cast<int>(sampleCount);
+    for (int i = 0; i < expected; ++i)
+        appendF32LE(payload, (i < valuesRowMajor.size()) ? valuesRowMajor.at(i) : 0.0f);
+
+    return wrapFrame(EmbPlotProto::MsgDataUniform, flags, seq, payload);
+}
+
+QByteArray EmbPlotCodec::encodeUniformInt16(uint8_t streamId,
+                                            const QVector<int16_t> &valuesRowMajor,
+                                            uint8_t chCount,
+                                            uint8_t sampleCount,
+                                            bool hasTs,
+                                            uint64_t t0Us,
+                                            uint32_t dtUs,
+                                            uint16_t seq,
+                                            bool withCrc)
+{
+    QByteArray payload;
+    payload.append(static_cast<char>(streamId));
+    payload.append(static_cast<char>(EmbPlotDType::I16));
+    payload.append(static_cast<char>(chCount));
+    payload.append(static_cast<char>(sampleCount));
+
+    uint8_t flags = withCrc ? EmbPlotProto::FlagHasCrc : 0;
+    if (hasTs) {
+        flags |= EmbPlotProto::FlagHasTs;
+        appendU32LE(payload, static_cast<uint32_t>(t0Us & 0xFFFFFFFFULL));
+        if (sampleCount > 1)
+            appendU32LE(payload, dtUs);
+    }
+
+    const int expected = static_cast<int>(chCount) * static_cast<int>(sampleCount);
+    for (int i = 0; i < expected; ++i) {
+        const uint16_t u = static_cast<uint16_t>((i < valuesRowMajor.size()) ? valuesRowMajor.at(i) : 0);
+        appendU16LE(payload, u);
+    }
+
+    return wrapFrame(EmbPlotProto::MsgDataUniform, flags, seq, payload);
+}
+
+QByteArray EmbPlotCodec::encodeMixedPeriodic(uint8_t streamId,
+                                             const QByteArray &recordsBytes,
+                                             uint8_t sampleCount,
+                                             uint16_t recordSize,
+                                             bool hasTs,
+                                             uint64_t t0Us,
+                                             uint32_t dtUs,
+                                             bool ts64,
+                                             uint16_t seq,
+                                             bool withCrc)
+{
+    QByteArray payload;
+    payload.append(static_cast<char>(streamId));
+    payload.append(static_cast<char>(sampleCount));
+    appendU16LE(payload, recordSize);
+
+    uint8_t flags = withCrc ? EmbPlotProto::FlagHasCrc : 0;
+    if (hasTs) {
+        flags |= EmbPlotProto::FlagHasTs;
+        if (ts64) {
+            flags |= EmbPlotProto::FlagTs64Bit;
+            appendU64LE(payload, t0Us);
+        } else {
+            appendU32LE(payload, static_cast<uint32_t>(t0Us & 0xFFFFFFFFULL));
+        }
+        if (sampleCount > 1)
+            appendU32LE(payload, dtUs);
+    }
+    payload.append(recordsBytes);
+    return wrapFrame(EmbPlotProto::MsgDataMixed, flags, seq, payload);
+}
+
+QByteArray EmbPlotCodec::encodeMixedEvent(uint8_t streamId,
+                                          const QVector<uint64_t> &timestampsUs,
+                                          const QVector<QByteArray> &records,
+                                          uint16_t recordSize,
+                                          bool ts64,
+                                          uint16_t seq,
+                                          bool withCrc)
+{
+    const int count = qMin(timestampsUs.size(), records.size());
+    QByteArray payload;
+    payload.append(static_cast<char>(streamId));
+    payload.append(static_cast<char>(count));
+    appendU16LE(payload, recordSize);
+
+    uint8_t flags = (withCrc ? EmbPlotProto::FlagHasCrc : 0)
+                  | EmbPlotProto::FlagHasTs
+                  | EmbPlotProto::FlagPerSampleTs;
+    if (ts64)
+        flags |= EmbPlotProto::FlagTs64Bit;
+
+    for (int i = 0; i < count; ++i) {
+        if (ts64)
+            appendU64LE(payload, timestampsUs.at(i));
+        else
+            appendU32LE(payload, static_cast<uint32_t>(timestampsUs.at(i) & 0xFFFFFFFFULL));
+
+        QByteArray rec = records.at(i);
+        if (rec.size() < recordSize)
+            rec.append(QByteArray(recordSize - rec.size(), '\0'));
+        payload.append(rec.left(recordSize));
+    }
+
+    return wrapFrame(EmbPlotProto::MsgDataMixed, flags, seq, payload);
+}
+
+QByteArray EmbPlotCodec::encodeMarker(const QString &label,
+                                      uint8_t level,
+                                      bool hasTs,
+                                      uint64_t tsUs,
+                                      bool ts64,
+                                      uint16_t seq,
+                                      bool withCrc)
+{
+    const QByteArray utf8 = label.toUtf8();
+    QByteArray payload;
+    uint8_t flags = withCrc ? EmbPlotProto::FlagHasCrc : 0;
+    if (hasTs) {
+        flags |= EmbPlotProto::FlagHasTs;
+        if (ts64) {
+            flags |= EmbPlotProto::FlagTs64Bit;
+            appendU64LE(payload, tsUs);
+        } else {
+            appendU32LE(payload, static_cast<uint32_t>(tsUs & 0xFFFFFFFFULL));
+        }
+    }
+    payload.append(static_cast<char>(level));
+    appendU16LE(payload, static_cast<uint16_t>(utf8.size()));
+    payload.append(utf8);
+    return wrapFrame(EmbPlotProto::MsgMarker, flags, seq, payload);
+}
+
+QByteArray EmbPlotCodec::encodeCmdFloat32(uint16_t cmdId, float value, uint16_t seq, bool withCrc)
+{
+    QByteArray payload;
+    appendU16LE(payload, cmdId);
+    payload.append(static_cast<char>(EmbPlotDType::F32));
+    payload.append(static_cast<char>(4));
+    appendF32LE(payload, value);
+    const uint8_t flags = withCrc ? EmbPlotProto::FlagHasCrc : 0;
+    return wrapFrame(EmbPlotProto::MsgCmd, flags, seq, payload);
+}
+
+// ═════════════════════════════════════════════════════════════════════════════
+// 2. CsvTextCodec
+// ═════════════════════════════════════════════════════════════════════════════
+QString CsvTextCodec::specSummary() const
+{
+    return QStringLiteral("Text Line: \"1.25, 3.40, 1500\\n\" or \"Id:1.25, Iq:3.40, Speed:1500\\n\"");
+}
+
+void CsvTextCodec::reset()
+{
+    m_buffer.clear();
+    m_decodedFrames = 0;
+}
+
+void CsvTextCodec::feed(const QByteArray &chunk, double hostNowSec, IScopeDataSink &sink)
+{
+    if (chunk.isEmpty())
+        return;
+
+    m_buffer.append(chunk);
+    if (m_buffer.size() > kMaxBufferSize)
+        m_buffer.remove(0, m_buffer.size() - kMaxBufferSize);
+
+    QVector<TelemetrySample> decoded;
     int searchFrom = 0;
     while (true) {
         const int nl = m_buffer.indexOf('\n', searchFrom);
@@ -134,23 +942,19 @@ void TelemetryProtocolParser::parseTextLines(double nowSec, QVector<TelemetrySam
         if (rawLine.isEmpty())
             continue;
 
-        QString line = QString::fromUtf8(rawLine);
-        // Handle VOFA+ FireWater optional prefix "tag:1.0,2.0,3.0"
-        // Distinguish "Id:1.2,Iq:3.4" (each token has ':') vs "motor:1.2,3.4" (only first token has ':' followed by comma list)
+        const QString line = QString::fromUtf8(rawLine);
         const QStringList tokens = line.split(QLatin1Char(','), Qt::SkipEmptyParts);
         TelemetrySample sample;
-        sample.timestampSec = nowSec;
+        sample.timestampSec = hostNowSec;
         bool hasAnyNames = false;
 
         for (int i = 0; i < tokens.size(); ++i) {
-            QString tok = tokens.at(i).trimmed();
+            const QString tok = tokens.at(i).trimmed();
             if (tok.isEmpty())
                 continue;
 
-            QString name;
-            QString valStr = tok;
             const int sepIdx = tok.indexOf(QLatin1Char(':'));
-            const int eqIdx = tok.indexOf(QLatin1Char('='));
+            const int eqIdx  = tok.indexOf(QLatin1Char('='));
             const int keySep = (sepIdx >= 0 && eqIdx >= 0) ? qMin(sepIdx, eqIdx) : qMax(sepIdx, eqIdx);
 
             if (keySep > 0) {
@@ -159,22 +963,20 @@ void TelemetryProtocolParser::parseTextLines(double nowSec, QVector<TelemetrySam
                 bool okVal = false;
                 const double v = maybeVal.toDouble(&okVal);
                 if (okVal && std::isfinite(v)) {
-                    // If only token 0 has ':' and there are more plain numeric tokens, check if it's FireWater prefix "d:1,2,3"
-                    if (i == 0 && tokens.size() > 1 && !tokens.at(1).contains(QLatin1Char(':')) && !tokens.at(1).contains(QLatin1Char('='))) {
-                        // FireWater prefix ignored as channel name unless single-channel
+                    if (i == 0 && tokens.size() > 1
+                        && !tokens.at(1).contains(QLatin1Char(':'))
+                        && !tokens.at(1).contains(QLatin1Char('='))) {
                         sample.values.push_back(v);
                         sample.channelNames.push_back(QString());
                     } else {
-                        name = maybeKey;
                         hasAnyNames = true;
                         sample.values.push_back(v);
-                        sample.channelNames.push_back(name);
+                        sample.channelNames.push_back(maybeKey);
                     }
                     continue;
                 }
             }
 
-            // Also support whitespace/tab-separated numeric lines if no commas
             if (tokens.size() == 1 && (tok.contains(QLatin1Char(' ')) || tok.contains(QLatin1Char('\t')))) {
                 const QStringList wsTokens = tok.split(QLatin1Char(' '), Qt::SkipEmptyParts);
                 for (const QString &wt : wsTokens) {
@@ -187,7 +989,7 @@ void TelemetryProtocolParser::parseTextLines(double nowSec, QVector<TelemetrySam
             }
 
             bool okNum = false;
-            const double v = valStr.toDouble(&okNum);
+            const double v = tok.toDouble(&okNum);
             if (okNum && std::isfinite(v)) {
                 sample.values.push_back(v);
                 sample.channelNames.push_back(QString());
@@ -199,41 +1001,97 @@ void TelemetryProtocolParser::parseTextLines(double nowSec, QVector<TelemetrySam
 
         if (!sample.values.isEmpty()) {
             ++m_decodedFrames;
-            out.push_back(std::move(sample));
+            decoded.push_back(std::move(sample));
         }
     }
 
     if (searchFrom > 0)
         m_buffer.remove(0, searchFrom);
+
+    if (decoded.isEmpty())
+        return;
+
+    const int nFrames = decoded.size();
+    const double step = 0.0005;
+    const double start = hostNowSec - step * static_cast<double>(nFrames - 1);
+
+    int maxCh = 0;
+    QStringList names;
+    for (const auto &s : decoded) {
+        maxCh = qMax(maxCh, s.values.size());
+        if (names.isEmpty() && !s.channelNames.isEmpty())
+            names = s.channelNames;
+    }
+
+    ScopeSampleBatch batch;
+    batch.streamId = 0;
+    batch.frameCount = static_cast<uint32_t>(nFrames);
+    batch.channelCount = static_cast<uint16_t>(maxCh);
+    batch.channelNames = names;
+    batch.timestampsSec.reserve(nFrames);
+    batch.values.reserve(nFrames * maxCh);
+
+    for (int i = 0; i < nFrames; ++i) {
+        batch.timestampsSec.push_back(start + step * static_cast<double>(i));
+        const auto &vals = decoded.at(i).values;
+        for (int c = 0; c < maxCh; ++c)
+            batch.values.push_back((c < vals.size()) ? vals.at(c) : 0.0);
+    }
+
+    sink.pushBatch(std::move(batch));
 }
 
-void TelemetryProtocolParser::parseJustFloat(double nowSec, QVector<TelemetrySample> &out)
+// ═════════════════════════════════════════════════════════════════════════════
+// 3. JustFloatCodec
+// ═════════════════════════════════════════════════════════════════════════════
+QString JustFloatCodec::specSummary() const
 {
+    return QStringLiteral("JustFloat: float32[N] LE + tail [00 00 80 7F] (VOFA+ compatible)");
+}
+
+void JustFloatCodec::reset()
+{
+    m_buffer.clear();
+    m_decodedFrames = 0;
+}
+
+void JustFloatCodec::feed(const QByteArray &chunk, double hostNowSec, IScopeDataSink &sink)
+{
+    if (chunk.isEmpty())
+        return;
+
+    m_buffer.append(chunk);
+    if (m_buffer.size() > kMaxBufferSize)
+        m_buffer.remove(0, m_buffer.size() - kMaxBufferSize);
+
     static const QByteArray kTail = QByteArray::fromHex("0000807F");
+    QVector<QVector<double>> frames;
+    int maxCh = 0;
     int pos = 0;
+
     while (true) {
         const int tailIdx = m_buffer.indexOf(kTail, pos);
         if (tailIdx < 0)
             break;
 
         const int frameBytes = tailIdx - pos;
-        if (frameBytes > 0 && (frameBytes % 4) == 0 && frameBytes <= 32 * 4) {
+        if (frameBytes > 0 && (frameBytes % 4) == 0 && frameBytes <= 64 * 4) {
             const int chCount = frameBytes / 4;
-            TelemetrySample sample;
-            sample.timestampSec = nowSec;
-            sample.values.reserve(chCount);
+            QVector<double> vals;
+            vals.reserve(chCount);
             bool allFinite = true;
             for (int c = 0; c < chCount; ++c) {
-                const float f = readFloatLE(m_buffer.constData() + pos + c * 4);
+                const float f = readF32LE(m_buffer.constData() + pos + c * 4);
                 if (!std::isfinite(f)) {
                     allFinite = false;
                     break;
                 }
-                sample.values.push_back(static_cast<double>(f));
+                vals.push_back(static_cast<double>(f));
             }
-            if (allFinite && !sample.values.isEmpty()) {
+            if (allFinite && !vals.isEmpty()) {
+                maxCh = qMax(maxCh, chCount);
                 ++m_decodedFrames;
-                out.push_back(std::move(sample));
+                frames.push_back(std::move(vals));
             }
         }
         pos = tailIdx + 4;
@@ -241,118 +1099,116 @@ void TelemetryProtocolParser::parseJustFloat(double nowSec, QVector<TelemetrySam
 
     if (pos > 0)
         m_buffer.remove(0, pos);
-}
 
-void TelemetryProtocolParser::parseEmbFrames(double nowSec, QVector<TelemetrySample> &out)
-{
-    // Frame format: [0xAA][0x55][type:1B][count:1B][payload:count*elemSize][crc16_modbus_LE:2B]
-    // type: 0x01 = float32 (4B), 0x02 = int16 (2B), 0x03 = int32 (4B)
-    int pos = 0;
-    const int n = m_buffer.size();
-    while (pos + 6 <= n) {
-        if (static_cast<quint8>(m_buffer[pos]) != 0xAAu || static_cast<quint8>(m_buffer[pos + 1]) != 0x55u) {
-            ++pos;
-            continue;
-        }
+    if (frames.isEmpty())
+        return;
 
-        const quint8 type = static_cast<quint8>(m_buffer[pos + 2]);
-        const quint8 count = static_cast<quint8>(m_buffer[pos + 3]);
-        int elemSize = 0;
-        if (type == 0x01u || type == 0x03u)
-            elemSize = 4;
-        else if (type == 0x02u)
-            elemSize = 2;
+    const int nFrames = frames.size();
+    const double step = 0.0005;
+    const double start = hostNowSec - step * static_cast<double>(nFrames - 1);
 
-        if (elemSize == 0 || count == 0 || count > 32) {
-            // Invalid header, advance 1 byte to resync
-            ++pos;
-            continue;
-        }
+    ScopeSampleBatch batch;
+    batch.streamId = 0;
+    batch.frameCount = static_cast<uint32_t>(nFrames);
+    batch.channelCount = static_cast<uint16_t>(maxCh);
+    batch.timestampsSec.reserve(nFrames);
+    batch.values.reserve(nFrames * maxCh);
 
-        const int frameLen = 4 + count * elemSize + 2;
-        if (pos + frameLen > n)
-            break; // Wait for more bytes
-
-        const QByteArray body = m_buffer.mid(pos, 4 + count * elemSize);
-        const quint16 expectedCrc = ProtocolUtils::crc16Modbus(body);
-        const quint16 actualCrc = static_cast<quint8>(m_buffer[pos + frameLen - 2])
-                                | (static_cast<quint16>(static_cast<quint8>(m_buffer[pos + frameLen - 1])) << 8);
-        if (expectedCrc != actualCrc) {
-            ++m_crcErrors;
-            ++pos; // Resync on next byte
-            continue;
-        }
-
-        TelemetrySample sample;
-        sample.timestampSec = nowSec;
-        sample.values.reserve(count);
-        const char *payload = m_buffer.constData() + pos + 4;
-        bool valid = true;
-        for (int c = 0; c < count; ++c) {
-            double v = 0.0;
-            if (type == 0x01u)
-                v = static_cast<double>(readFloatLE(payload + c * 4));
-            else if (type == 0x02u)
-                v = static_cast<double>(readInt16LE(payload + c * 2));
-            else
-                v = static_cast<double>(readInt32LE(payload + c * 4));
-
-            if (!std::isfinite(v)) {
-                valid = false;
-                break;
-            }
-            sample.values.push_back(v);
-        }
-
-        if (valid) {
-            ++m_decodedFrames;
-            out.push_back(std::move(sample));
-        }
-        pos += frameLen;
+    for (int i = 0; i < nFrames; ++i) {
+        batch.timestampsSec.push_back(start + step * static_cast<double>(i));
+        const auto &vals = frames.at(i);
+        for (int c = 0; c < maxCh; ++c)
+            batch.values.push_back((c < vals.size()) ? vals.at(c) : 0.0);
     }
 
-    if (pos > 0)
-        m_buffer.remove(0, pos);
+    sink.pushBatch(std::move(batch));
 }
 
-QByteArray TelemetryProtocolParser::encodeEmbFrameFloat32(const QVector<float> &values)
-{
-    QByteArray frame;
-    const int count = qMin(values.size(), 32);
-    frame.reserve(4 + count * 4 + 2);
-    frame.append(static_cast<char>(0xAA));
-    frame.append(static_cast<char>(0x55));
-    frame.append(static_cast<char>(0x01));
-    frame.append(static_cast<char>(count));
-    for (int i = 0; i < count; ++i) {
-        quint32 u = 0;
-        std::memcpy(&u, &values[i], sizeof(float));
-        frame.append(static_cast<char>(u & 0xFFu));
-        frame.append(static_cast<char>((u >> 8) & 0xFFu));
-        frame.append(static_cast<char>((u >> 16) & 0xFFu));
-        frame.append(static_cast<char>((u >> 24) & 0xFFu));
-    }
-    const quint16 crc = ProtocolUtils::crc16Modbus(frame);
-    frame.append(static_cast<char>(crc & 0xFFu));
-    frame.append(static_cast<char>((crc >> 8) & 0xFFu));
-    return frame;
-}
-
-QByteArray TelemetryProtocolParser::encodeJustFloat(const QVector<float> &values)
+QByteArray JustFloatCodec::encodeJustFloat(const QVector<float> &values)
 {
     QByteArray frame;
     frame.reserve(values.size() * 4 + 4);
-    for (float f : values) {
-        quint32 u = 0;
-        std::memcpy(&u, &f, sizeof(float));
-        frame.append(static_cast<char>(u & 0xFFu));
-        frame.append(static_cast<char>((u >> 8) & 0xFFu));
-        frame.append(static_cast<char>((u >> 16) & 0xFFu));
-        frame.append(static_cast<char>((u >> 24) & 0xFFu));
-    }
+    for (float f : values)
+        appendF32LE(frame, f);
     frame.append(static_cast<char>(0x00));
     frame.append(static_cast<char>(0x00));
     frame.append(static_cast<char>(0x80));
     frame.append(static_cast<char>(0x7F));
     return frame;
+}
+
+// ═════════════════════════════════════════════════════════════════════════════
+// 4. CodecRegistry
+// ═════════════════════════════════════════════════════════════════════════════
+CodecRegistry::CodecRegistry()
+{
+    registerCodec(std::make_shared<EmbPlotCodec>());
+    registerCodec(std::make_shared<CsvTextCodec>());
+    registerCodec(std::make_shared<JustFloatCodec>());
+}
+
+void CodecRegistry::registerCodec(std::shared_ptr<IProtocolCodec> codec)
+{
+    if (!codec || codec->id().trimmed().isEmpty())
+        return;
+    for (int i = 0; i < m_codecs.size(); ++i) {
+        if (m_codecs.at(i)->id() == codec->id()) {
+            m_codecs[i] = std::move(codec);
+            return;
+        }
+    }
+    m_codecs.push_back(std::move(codec));
+}
+
+bool CodecRegistry::unregisterCodec(const QString &id)
+{
+    for (int i = 0; i < m_codecs.size(); ++i) {
+        if (m_codecs.at(i)->id() == id) {
+            m_codecs.removeAt(i);
+            return true;
+        }
+    }
+    return false;
+}
+
+QStringList CodecRegistry::codecNames() const
+{
+    QStringList names;
+    for (const auto &c : m_codecs)
+        names << c->displayName();
+    return names;
+}
+
+QStringList CodecRegistry::codecIds() const
+{
+    QStringList ids;
+    for (const auto &c : m_codecs)
+        ids << c->id();
+    return ids;
+}
+
+std::shared_ptr<IProtocolCodec> CodecRegistry::findById(const QString &id) const
+{
+    for (const auto &c : m_codecs) {
+        if (c->id().compare(id, Qt::CaseInsensitive) == 0)
+            return c;
+    }
+    return nullptr;
+}
+
+std::shared_ptr<IProtocolCodec> CodecRegistry::findByName(const QString &nameOrId) const
+{
+    const QString q = nameOrId.trimmed();
+    for (const auto &c : m_codecs) {
+        if (c->displayName().compare(q, Qt::CaseInsensitive) == 0
+            || c->id().compare(q, Qt::CaseInsensitive) == 0) {
+            return c;
+        }
+    }
+    const QString u = q.toUpper();
+    if (u.contains(QStringLiteral("JUSTFLOAT")) || u.contains(QStringLiteral("FLOAT")))
+        return findById(QStringLiteral("justfloat"));
+    if (u.contains(QStringLiteral("CSV")) || u.contains(QStringLiteral("TEXT")))
+        return findById(QStringLiteral("csv"));
+    return findById(QStringLiteral("embplot"));
 }

@@ -17,8 +17,11 @@ AppBootstrap::AppBootstrap(QObject *parent)
     , m_protocolCalcVm(&m_clipboard, this)
     , m_fwDiffVm(&m_exportService, &m_clipboard, this)
     , m_cryptoCalcVm(&m_exportService, &m_clipboard, this)
+    , m_pluginManager(&m_toolRegistry, &m_exportService, &m_clipboard, m_scopeVm.dataSink(), this)
 {
     registerTools();
+    m_pluginManager.scanPlugins();
+    m_pluginManager.applySavedToolPreferences();
     bindToolStatuses();
 }
 
@@ -157,12 +160,26 @@ void AppBootstrap::bindToolStatuses()
 
 void AppBootstrap::initialize(QQmlApplicationEngine &engine)
 {
+    m_pluginManager.setQmlEngine(&engine);
+
     qmlRegisterSingletonType(QUrl(QStringLiteral("qrc:/theme/AppleTheme.qml")),
                              "AppleTheme", 1, 0, "AppleTheme");
     qmlRegisterType<WavePlotItem>("EmbScope", 1, 0, "WavePlot");
 
+    // Register Apple UI Design System as `import EmbUI 1.0` for external disk QML plugins
+    qmlRegisterType(QUrl(QStringLiteral("qrc:/components/AppleBadge.qml")),            "EmbUI", 1, 0, "AppleBadge");
+    qmlRegisterType(QUrl(QStringLiteral("qrc:/components/AppleButton.qml")),           "EmbUI", 1, 0, "AppleButton");
+    qmlRegisterType(QUrl(QStringLiteral("qrc:/components/AppleCard.qml")),             "EmbUI", 1, 0, "AppleCard");
+    qmlRegisterType(QUrl(QStringLiteral("qrc:/components/AppleCheckBox.qml")),         "EmbUI", 1, 0, "AppleCheckBox");
+    qmlRegisterType(QUrl(QStringLiteral("qrc:/components/AppleComboBox.qml")),         "EmbUI", 1, 0, "AppleComboBox");
+    qmlRegisterType(QUrl(QStringLiteral("qrc:/components/AppleSegmentedControl.qml")), "EmbUI", 1, 0, "AppleSegmentedControl");
+    qmlRegisterType(QUrl(QStringLiteral("qrc:/components/AppleSlider.qml")),           "EmbUI", 1, 0, "AppleSlider");
+    qmlRegisterType(QUrl(QStringLiteral("qrc:/components/AppleSwitch.qml")),           "EmbUI", 1, 0, "AppleSwitch");
+    qmlRegisterType(QUrl(QStringLiteral("qrc:/components/AppleTextField.qml")),        "EmbUI", 1, 0, "AppleTextField");
+
     QQmlContext *ctx = engine.rootContext();
     ctx->setContextProperty("toolRegistry", &m_toolRegistry);
+    ctx->setContextProperty("pluginManager", &m_pluginManager);
     ctx->setContextProperty("clipboardHelper", &m_clipboard);
     ctx->setContextProperty("exportService", &m_exportService);
     ctx->setContextProperty("windowAppearance", &m_windowAppearance);

@@ -11,7 +11,22 @@ Item {
     signal deviceConnectRequested(var deviceObj)
 
     property string sortMode: "RSSI_DESC"
+    property var expandedMap: ({})
+    property var favoriteMap: ({})
     ListModel { id: sortedDeviceModel }
+
+    function toggleExpanded(addr) {
+        var next = Object.assign({}, expandedMap)
+        next[addr] = !next[addr]
+        expandedMap = next
+    }
+
+    function toggleFavorite(addr) {
+        var next = Object.assign({}, favoriteMap)
+        next[addr] = !next[addr]
+        favoriteMap = next
+        rebuildSortedDevices()
+    }
 
     property var localFilter: ({
         nameFilter: "", macFilter: "", dataFilter: "", rssiMin: -100, rssiMax: 0, connectableOnly: false, bondedOnly: false
@@ -50,13 +65,20 @@ Item {
                 name: item.name, address: item.address, rssi: item.rssi,
                 lastSeenMs: item.lastSeenMs, updatedAt: item.updatedAt || "",
                 manufacturer: item.manufacturer || "", advDataHex: item.advDataHex || "",
-                servicesSummary: item.servicesSummary || "", connectable: item.connectable
+                rawAdvHex: item.rawAdvHex || "", advType: item.advType || "LE Adv",
+                addressType: item.addressType || "LE", txPower: item.txPower || "",
+                isIBeacon: !!item.isIBeacon, packetCount: item.packetCount || 1,
+                servicesSummary: item.servicesSummary || "", connectable: item.connectable,
+                favorite: !!favoriteMap[item.address]
             })
         }
         buffer.sort(function(a, b) {
+            if (a.favorite !== b.favorite) return a.favorite ? -1 : 1
             if (sortMode === "LAST_SEEN_ASC") return a.lastSeenMs - b.lastSeenMs
             if (sortMode === "NAME_ASC") return a.name.localeCompare(b.name)
-            return b.rssi - a.rssi
+            var ra = a.rssi < 0 ? a.rssi : -999
+            var rb = b.rssi < 0 ? b.rssi : -999
+            return rb - ra
         })
         while (sortedDeviceModel.count > buffer.length)
             sortedDeviceModel.remove(sortedDeviceModel.count - 1)
@@ -272,9 +294,25 @@ Item {
                 updatedAt: model.updatedAt
                 manufacturer: model.manufacturer
                 advDataHex: model.advDataHex
+                rawAdvHex: model.rawAdvHex
+                advType: model.advType
+                addressType: model.addressType
+                txPower: model.txPower
+                isIBeacon: model.isIBeacon
+                packetCount: model.packetCount
                 servicesSummary: model.servicesSummary
                 connectable: model.connectable
+                favorite: !!scannerView.favoriteMap[model.address]
+                expanded: !!scannerView.expandedMap[model.address]
+                adRecords: {
+                    var rev = bleManager ? bleManager.detailsRevision : 0
+                    var det = (bleManager && bleManager.deviceDetailsMap) ? bleManager.deviceDetailsMap[model.address] : null
+                    return det ? (det.adRecords || []) : []
+                }
+                onToggleExpandClicked: scannerView.toggleExpanded(address)
+                onToggleFavoriteClicked: scannerView.toggleFavorite(address)
                 onCopyAddressClicked: if (bleManager) bleManager.copyText(address)
+                onCopyRawClicked: function(hexStr) { if (bleManager) bleManager.copyText(hexStr) }
                 onConnectClicked: scannerView.deviceConnectRequested({
                     name: deviceName, address: address, rssi: rssi,
                     manufacturer: manufacturer, connectable: connectable

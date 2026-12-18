@@ -39,10 +39,10 @@ AppleCard {
                     id: sourceTypeCombo
                     width: 152
                     enabled: !scope || !scope.connected
-                    model: ["UART / USB-CDC", "J-Link RTT / TCP", "UDP", "Motor FOC Sim"]
+                    model: ["UART / USB-CDC", "J-Link RTT / TCP", "UDP", "Local Feeder", "Motor FOC Sim"]
                     currentIndex: {
-                        var idx = scope ? model.indexOf(scope.sourceType) : 3
-                        return idx >= 0 ? idx : 3
+                        var idx = scope ? model.indexOf(scope.sourceType) : 4
+                        return idx >= 0 ? idx : 4
                     }
                     onActivated: if (scope) scope.sourceType = currentText
                 }
@@ -161,6 +161,38 @@ AppleCard {
                     }
                 }
 
+                // ── Local External Feeder Controls (Pipe + UDP) ─
+                Row {
+                    visible: scope && scope.sourceType === "Local Feeder"
+                    spacing: 6
+                    Label { anchors.verticalCenter: parent.verticalCenter; text: "Pipe"; font.pixelSize: 11; color: AppleTheme.textSecondary }
+                    AppleTextField {
+                        width: 132
+                        enabled: !scope.connected
+                        font.family: AppleTheme.fontMono
+                        text: scope ? scope.feederPipeName : "EmbStation.Scope"
+                        onEditingFinished: if (scope) scope.feederPipeName = text
+                    }
+                    Label { anchors.verticalCenter: parent.verticalCenter; text: "UDP"; font.pixelSize: 11; color: AppleTheme.textSecondary }
+                    AppleTextField {
+                        width: 66
+                        enabled: !scope.connected
+                        font.family: AppleTheme.fontMono
+                        text: scope ? String(scope.feederUdpPort) : "19520"
+                        validator: IntValidator { bottom: 1; top: 65535 }
+                        onEditingFinished: if (scope) scope.feederUdpPort = Number(text) || 19520
+                    }
+                    AppleButton {
+                        variant: "secondary"
+                        implicitHeight: 28
+                        font.pixelSize: 11
+                        text: "Copy Py Demo"
+                        ToolTip.visible: hovered
+                        ToolTip.text: "Copy command to push multi-stream EmbPlot data via sdk/embplot_py/embplot.py"
+                        onClicked: if (scope) scope.copyFeederSnippet()
+                    }
+                }
+
                 // ── Built-in Motor FOC Simulator Controls ─────
                 Row {
                     visible: scope && scope.sourceType === "Motor FOC Sim"
@@ -168,14 +200,14 @@ AppleCard {
                     AppleBadge {
                         anchors.verticalCenter: parent.verticalCenter
                         tone: "accent"
-                        text: "6-Ch Motor FOC · 250 Hz"
+                        text: "Analog 250 Hz + Logic/FSM"
                     }
                     AppleButton {
                         variant: "secondary"
                         implicitHeight: 28
-                        text: "3-Group Layout"
+                        text: "Smart Layout"
                         ToolTip.visible: hovered
-                        ToolTip.text: "Auto-group channels into Current / Speed / Bus & Temp"
+                        ToolTip.text: "Auto-group channels into Current / Speed / Bus & Temp / Logic"
                         onClicked: if (scope) scope.applySmartMotorGrouping()
                     }
                 }
@@ -185,8 +217,8 @@ AppleCard {
                     spacing: 4
                     AppleComboBox {
                         id: protoCombo
-                        width: 146
-                        model: ["CSV / Key:Val", "JustFloat", "EmbFrame (CRC16)"]
+                        width: 158
+                        model: scope ? scope.availableProtocols : ["EmbPlot (Standard)", "CSV / Key:Val", "JustFloat"]
                         currentIndex: {
                             var idx = scope ? model.indexOf(scope.protocolName) : 0
                             return idx >= 0 ? idx : 0
@@ -202,6 +234,15 @@ AppleCard {
                         ToolTip.visible: hovered
                         ToolTip.text: scope ? scope.protocolSpecHint : "Protocol specification"
                         onClicked: sourceBar.protocolHelpRequested()
+                    }
+                    AppleButton {
+                        variant: "tinted"
+                        implicitHeight: 30
+                        font.pixelSize: 11
+                        text: "+ Codec"
+                        ToolTip.visible: hovered
+                        ToolTip.text: "Load external JSON declarative protocol or pure C-ABI .dll codec"
+                        onClicked: if (scope) scope.pickAndLoadExternalCodec()
                     }
                 }
             }
@@ -240,6 +281,21 @@ AppleCard {
                 implicitHeight: 28
                 text: "Fit Axes"
                 onClicked: if (scope) scope.resetAllAxes()
+            }
+            AppleButton {
+                variant: "tinted"
+                implicitHeight: 28
+                text: "Auto Group"
+                ToolTip.visible: hovered
+                ToolTip.text: "Automatically cluster channels into plot groups by their numeric value range"
+                onClicked: if (scope) scope.autoGroupByValueRange()
+            }
+            AppleCheckBox {
+                text: "Auto"
+                checked: scope && scope.autoGroupMode
+                ToolTip.visible: hovered
+                ToolTip.text: "Auto-group mode: automatically group newly arrived channels by value magnitude"
+                onToggled: if (scope) scope.autoGroupMode = checked
             }
             AppleButton {
                 variant: "secondary"

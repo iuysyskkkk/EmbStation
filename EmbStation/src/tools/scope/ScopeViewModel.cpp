@@ -1,11 +1,16 @@
 #include "ScopeViewModel.h"
 
+#include "PluggableCodecs.h"
 #include "core/ProtocolUtils.h"
 
+#include <QCoreApplication>
+#include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonDocument>
 #include <QSerialPortInfo>
+#include <QSettings>
+#include <QStandardPaths>
 #include <QUrl>
 
 ScopeViewModel::ScopeViewModel(ExportService *exportService,
@@ -18,8 +23,11 @@ ScopeViewModel::ScopeViewModel(ExportService *exportService,
     , m_serialSource(this)
     , m_tcpSource(this)
     , m_udpSource(this)
+    , m_feederSource(this)
     , m_simSource(this)
 {
+    m_activeCodec = m_codecRegistry.findById(QStringLiteral("embplot"));
+
     auto wireSource = [this](ITelemetrySource *src) {
         connect(src, &ITelemetrySource::bytesReceived, this, [this, src](const QByteArray &data) {
             if (src == activeSource())
@@ -38,10 +46,12 @@ ScopeViewModel::ScopeViewModel(ExportService *exportService,
     wireSource(&m_serialSource);
     wireSource(&m_tcpSource);
     wireSource(&m_udpSource);
+    wireSource(&m_feederSource);
     wireSource(&m_simSource);
 
     connect(&m_store, &ScopeDataStore::structureChanged, this, &ScopeViewModel::structureViewChanged);
     connect(&m_store, &ScopeDataStore::commandsChanged, this, &ScopeViewModel::commandsViewChanged);
+    connect(&m_store, &ScopeDataStore::markersChanged, this, &ScopeViewModel::metricsChanged);
     connect(&m_store, &ScopeDataStore::axesChanged, this, [this]() {
         emit runtimeStateChanged();
         emit metricsChanged();
@@ -52,6 +62,7 @@ ScopeViewModel::ScopeViewModel(ExportService *exportService,
     m_metricsTimer.start();
 
     refreshSerialPorts();
+    scanExternalCodecs();
 }
 
 ScopeViewModel::~ScopeViewModel()
@@ -67,6 +78,8 @@ ITelemetrySource *ScopeViewModel::activeSource() const
         return const_cast<TcpTelemetrySource *>(&m_tcpSource);
     if (m_sourceType == QStringLiteral("UDP"))
         return const_cast<UdpTelemetrySource *>(&m_udpSource);
+    if (m_sourceType == QStringLiteral("Local Feeder"))
+        return const_cast<LocalFeederTelemetrySource *>(&m_feederSource);
     return const_cast<MotorSimTelemetrySource *>(&m_simSource);
 }
 
@@ -142,13 +155,42 @@ void ScopeViewModel::setUdpRemotePort(int port)
     emit sourceConfigChanged();
 }
 
+void ScopeViewModel::setFeederPipeName(const QString &name)
+{
+    const QString cleaned = name.trimmed();
+    if (cleaned.isEmpty() || m_feederPipeName == cleaned)
+        return;
+    m_feederPipeName = cleaned;
+    emit sourceConfigChanged();
+}
+
+void ScopeViewModel::setFeederUdpPort(int port)
+{
+    const int clamped = qBound(1, port, 65535);
+    if (m_feederUdpPort == clamped)
+        return;
+    m_feederUdpPort = clamped;
+    emit sourceConfigChanged();
+}
+
+QString ScopeViewModel::protocolName() const
+{
+    return m_activeCodec ? m_activeCodec->displayName() : QStringLiteral("EmbPlot (Standard)");
+}
+
+QString ScopeViewModel::protocolSpecHint() const
+{
+    return m_activeCodec ? m_activeCodec->specSummary() : QString();
+}
+
 void ScopeViewModel::setProtocolName(const QString &name)
 {
-    const auto proto = TelemetryProtocolParser::parseProtocolName(name);
-    if (m_parser.protocol() == proto)
+    auto next = m_codecRegistry.findByName(name);
+    if (!next || next == m_activeCodec)
         return;
-    m_parser.setProtocol(proto);
-    m_simSource.setProtocol(proto);
+    m_activeCodec = std::move(next);
+    m_activeCodec->reset();
+    m_simSource.setProtocolId(m_activeCodec->id());
     emit sourceConfigChanged();
 }
 
@@ -165,16 +207,44 @@ void ScopeViewModel::setFollowLive(bool follow)
     m_store.setFollowLive(follow);
 }
 
+void ScopeViewModel::setAutoGroupMode(bool enabled)
+{
+    if (m_autoGroupMode == enabled)
+        return;
+    m_autoGroupMode = enabled;
+    emit runtimeStateChanged();
+    if (m_autoGroupMode && m_store.totalSampleCount() > 0) {
+        autoGroupByValueRange();
+    } else if (m_autoGroupMode) {
+        m_autoGroupPending = true;
+    }
+}
+
 QString ScopeViewModel::endpointSummary() const
 {
     return activeSource()->endpointSummary();
+}
+
+quint64 ScopeViewModel::totalFrames() const
+{
+    return m_activeCodec ? m_activeCodec->decodedFrames() : 0;
+}
+
+quint64 ScopeViewModel::crcErrors() const
+{
+    return m_activeCodec ? m_activeCodec->crcErrors() : m_store.crcErrors();
+}
+
+quint64 ScopeViewModel::droppedFrames() const
+{
+    return m_activeCodec ? m_activeCodec->droppedFrames() : m_store.droppedFrames();
 }
 
 QString ScopeViewModel::xWindowText() const
 {
     const double win = m_store.xWindowSec();
     if (win < 1.0)
-        return QStringLiteral("%1 ms").arg(win * 1000.0, 0, 'f', 0);
+        return QStringLiteral("%1 ms").arg(win * 1000.0, 0, 'f', 1);
     return QStringLiteral("%1 s").arg(win, 0, 'f', 2);
 }
 
@@ -229,7 +299,9 @@ void ScopeViewModel::toggleConnection()
 void ScopeViewModel::connectSource()
 {
     disconnectSource();
-    m_parser.reset();
+    if (m_activeCodec)
+        m_activeCodec->reset();
+    m_lastMetricsFrames = 0;
     if (!m_clock.isValid())
         m_clock.start();
 
@@ -241,7 +313,9 @@ void ScopeViewModel::connectSource()
     params.insert(QStringLiteral("listenPort"), m_udpListenPort);
     params.insert(QStringLiteral("remoteHost"), m_udpRemoteHost);
     params.insert(QStringLiteral("remotePort"), m_udpRemotePort);
-    params.insert(QStringLiteral("protocol"), protocolName());
+    params.insert(QStringLiteral("feederPipeName"), m_feederPipeName);
+    params.insert(QStringLiteral("feederUdpPort"), m_feederUdpPort);
+    params.insert(QStringLiteral("protocol"), m_activeCodec ? m_activeCodec->id() : QStringLiteral("embplot"));
 
     QString err;
     if (!activeSource()->open(params, &err)) {
@@ -251,6 +325,8 @@ void ScopeViewModel::connectSource()
 
     if (m_sourceType == QStringLiteral("J-Link RTT / TCP"))
         setStatus(QStringLiteral("Connecting to %1:%2...").arg(m_tcpHost).arg(m_tcpPort), false);
+    else if (m_sourceType == QStringLiteral("Local Feeder"))
+        setStatus(QStringLiteral("Listening on \\\\.\\pipe\\%1 & UDP 127.0.0.1:%2").arg(m_feederPipeName).arg(m_feederUdpPort), false);
     else
         setStatus(QStringLiteral("Streaming from %1").arg(endpointSummary()), false);
 }
@@ -260,6 +336,7 @@ void ScopeViewModel::disconnectSource()
     m_serialSource.close();
     m_tcpSource.close();
     m_udpSource.close();
+    m_feederSource.close();
     m_simSource.close();
     if (m_connected) {
         m_connected = false;
@@ -267,16 +344,176 @@ void ScopeViewModel::disconnectSource()
     }
 }
 
+void ScopeViewModel::requestSchemaSync()
+{
+    if (!m_connected) {
+        setStatus(QStringLiteral("Connect a source before requesting Schema Sync"), true);
+        return;
+    }
+    const QByteArray frame = EmbPlotCodec::encodeSync(EmbPlotProto::SyncRequestSchema, 0xFF, 0, true);
+    QString err;
+    if (!activeSource()->sendBytes(frame, &err)) {
+        setStatus(err.isEmpty() ? QStringLiteral("Failed to send Schema Sync") : err, true);
+        return;
+    }
+    setStatus(QStringLiteral("Sent EmbPlot SYNC (RequestSchema)"), false);
+}
+
+void ScopeViewModel::copyFeederSnippet()
+{
+    if (!m_clipboard)
+        return;
+    const QString snippet = QStringLiteral("python sdk/embplot_py/embplot.py --demo --udp %1").arg(m_feederUdpPort);
+    m_clipboard->copyText(snippet);
+    setStatus(QStringLiteral("Copied demo feeder command: %1").arg(snippet), false);
+}
+
+QVariantList ScopeViewModel::externalCodecsList() const
+{
+    QVariantList out;
+    for (const auto &e : m_externalCodecs) {
+        out.append(QVariantMap{
+            { QStringLiteral("id"), e.id },
+            { QStringLiteral("name"), e.name },
+            { QStringLiteral("kind"), e.kind },
+            { QStringLiteral("path"), e.path }
+        });
+    }
+    return out;
+}
+
+void ScopeViewModel::scanExternalCodecs()
+{
+    auto scanDir = [this](const QString &dirPath) {
+        QDir d(dirPath);
+        if (!d.exists())
+            return;
+        const QFileInfoList files = d.entryInfoList(
+            QStringList{ QStringLiteral("*.json"), QStringLiteral("*.dll") }, QDir::Files);
+        for (const QFileInfo &fi : files)
+            loadExternalCodecFromPath(fi.absoluteFilePath());
+    };
+
+    scanDir(QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("plugins/codecs")));
+    const QString userBase = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
+    scanDir(QDir(userBase).filePath(QStringLiteral("plugins/codecs")));
+
+    QSettings s;
+    const QStringList saved = s.value(QStringLiteral("Scope/ExternalCodecs")).toStringList();
+    for (const QString &p : saved) {
+        if (QFileInfo::exists(p))
+            loadExternalCodecFromPath(p);
+    }
+}
+
+void ScopeViewModel::pickAndLoadExternalCodec()
+{
+    if (!m_exportService)
+        return;
+    const QString path = m_exportService->pickOpenFile(
+        QStringLiteral("Load Protocol Codec (.json template or C-ABI .dll)"),
+        QStringLiteral("BIN"));
+    if (!path.isEmpty())
+        loadExternalCodecFromPath(path);
+}
+
+bool ScopeViewModel::loadExternalCodecFromPath(const QString &filePath)
+{
+    const QFileInfo fi(filePath);
+    if (!fi.exists()) {
+        setStatus(QStringLiteral("Codec file not found: %1").arg(filePath), true);
+        return false;
+    }
+
+    const QString ext = fi.suffix().toLower();
+    std::shared_ptr<IProtocolCodec> codec;
+    QString kindLabel;
+    QString err;
+
+    if (ext == QStringLiteral("json")) {
+        codec = DeclarativeJsonCodec::loadFromFile(fi.absoluteFilePath(), &err);
+        kindLabel = QStringLiteral("JSON");
+    } else if (ext == QStringLiteral("dll")) {
+        codec = NativeDllCodec::loadFromFile(fi.absoluteFilePath(), &err);
+        kindLabel = QStringLiteral("C-ABI DLL");
+    } else {
+        setStatus(QStringLiteral("Unsupported codec format '.%1' (use .json or .dll)").arg(ext), true);
+        return false;
+    }
+
+    if (!codec) {
+        setStatus(err.isEmpty() ? QStringLiteral("Failed to load external codec") : err, true);
+        return false;
+    }
+
+    const QString cid = codec->id();
+    const QString cname = codec->displayName();
+    m_codecRegistry.registerCodec(codec);
+
+    bool updated = false;
+    for (auto &e : m_externalCodecs) {
+        if (e.id == cid) {
+            e.name = cname;
+            e.kind = kindLabel;
+            e.path = fi.absoluteFilePath();
+            updated = true;
+            break;
+        }
+    }
+    if (!updated)
+        m_externalCodecs.push_back({ cid, cname, kindLabel, fi.absoluteFilePath() });
+
+    QSettings s;
+    QStringList saved = s.value(QStringLiteral("Scope/ExternalCodecs")).toStringList();
+    if (!saved.contains(fi.absoluteFilePath())) {
+        saved << fi.absoluteFilePath();
+        s.setValue(QStringLiteral("Scope/ExternalCodecs"), saved);
+    }
+
+    emit protocolsChanged();
+    setStatus(QStringLiteral("Loaded %1 codec: %2").arg(kindLabel, cname), false);
+    return true;
+}
+
+bool ScopeViewModel::removeExternalCodec(const QString &codecId)
+{
+    if (m_activeCodec && m_activeCodec->id() == codecId) {
+        m_activeCodec = m_codecRegistry.findById(QStringLiteral("embplot"));
+        emit sourceConfigChanged();
+    }
+
+    QString removedPath;
+    for (int i = 0; i < m_externalCodecs.size(); ++i) {
+        if (m_externalCodecs.at(i).id == codecId) {
+            removedPath = m_externalCodecs.at(i).path;
+            m_externalCodecs.removeAt(i);
+            break;
+        }
+    }
+
+    const bool removed = m_codecRegistry.unregisterCodec(codecId);
+    if (!removedPath.isEmpty()) {
+        QSettings s;
+        QStringList saved = s.value(QStringLiteral("Scope/ExternalCodecs")).toStringList();
+        saved.removeAll(removedPath);
+        s.setValue(QStringLiteral("Scope/ExternalCodecs"), saved);
+    }
+
+    if (removed) {
+        emit protocolsChanged();
+        setStatus(QStringLiteral("Removed external codec: %1").arg(codecId), false);
+    }
+    return removed;
+}
+
 void ScopeViewModel::onRawBytesReceived(const QByteArray &data)
 {
-    if (m_paused)
+    if (m_paused || !m_activeCodec)
         return;
     if (!m_clock.isValid())
         m_clock.start();
     const double nowSec = static_cast<double>(m_clock.elapsed()) / 1000.0;
-    const auto samples = m_parser.feed(data, nowSec);
-    if (!samples.isEmpty())
-        m_store.appendSamples(samples);
+    m_activeCodec->feed(data, nowSec, m_store);
 }
 
 void ScopeViewModel::onSourceConnectedChanged(bool isConn)
@@ -303,21 +540,34 @@ void ScopeViewModel::onSourceError(const QString &err)
 
 void ScopeViewModel::onMetricsTimer()
 {
-    const quint64 nowFrames = m_parser.decodedFrames();
+    const quint64 nowFrames = totalFrames();
     const quint64 delta = (nowFrames >= m_lastMetricsFrames) ? (nowFrames - m_lastMetricsFrames) : 0;
     m_lastMetricsFrames = nowFrames;
     m_sampleRateHz = m_connected ? (static_cast<double>(delta) * 4.0) : 0.0; // 250ms timer -> *4 = Hz
 
     emit metricsChanged();
-    if (m_connected && !m_paused && !m_store.channels().isEmpty())
-        emit structureViewChanged(); // Refresh latest numeric readouts in sidebar at 4 Hz
+    // Emit liveValuesChanged instead of structureViewChanged so QML Repeaters are NEVER rebuilt during drag!
+    if (m_connected && !m_paused && !m_store.channels().isEmpty()) {
+        emit liveValuesChanged();
+        if (m_autoGroupMode) {
+            const int curCh = m_store.channels().size();
+            if (curCh != m_autoGroupChannelCount) {
+                m_autoGroupChannelCount = curCh;
+                m_autoGroupPending = true;
+            }
+            if (m_autoGroupPending && m_store.totalSampleCount() >= 25) {
+                m_autoGroupPending = false;
+                m_store.autoGroupByValueRange();
+            }
+        }
+    }
 }
 
 void ScopeViewModel::clearWaveforms()
 {
     m_store.clearData();
     m_clock.restart();
-    m_lastMetricsFrames = m_parser.decodedFrames();
+    m_lastMetricsFrames = totalFrames();
     setStatus(QStringLiteral("Waveforms cleared"), false);
     emit metricsChanged();
 }
@@ -333,9 +583,9 @@ void ScopeViewModel::zoomX(double factor)
     m_store.zoomXAt(mid, factor);
 }
 
-int ScopeViewModel::addGroup(const QString &name)
+int ScopeViewModel::addGroup(const QString &name, bool asLogic)
 {
-    return m_store.addGroup(name);
+    return m_store.addGroup(name, asLogic ? ScopeGroupKind::LogicTracks : ScopeGroupKind::AnalogPlot);
 }
 
 void ScopeViewModel::renameGroup(int groupId, const QString &name)
@@ -346,6 +596,11 @@ void ScopeViewModel::renameGroup(int groupId, const QString &name)
 void ScopeViewModel::removeGroup(int groupId)
 {
     m_store.removeGroup(groupId);
+}
+
+void ScopeViewModel::setGroupLogicMode(int groupId, bool isLogic)
+{
+    m_store.setGroupKind(groupId, isLogic ? ScopeGroupKind::LogicTracks : ScopeGroupKind::AnalogPlot);
 }
 
 void ScopeViewModel::setGroupAutoY(int groupId, bool autoY)
@@ -361,6 +616,23 @@ void ScopeViewModel::setGroupCollapsed(int groupId, bool collapsed)
 void ScopeViewModel::moveChannelToGroup(int channelIndex, int targetGroupId)
 {
     m_store.moveChannelToGroup(channelIndex, targetGroupId);
+    if (m_autoGroupMode) {
+        m_autoGroupMode = false;
+        emit runtimeStateChanged();
+    }
+}
+
+int ScopeViewModel::createGroupWithChannel(int channelIndex, const QString &name)
+{
+    const int gid = m_store.createGroupWithChannel(channelIndex, name);
+    if (gid > 0) {
+        if (m_autoGroupMode) {
+            m_autoGroupMode = false;
+            emit runtimeStateChanged();
+        }
+        setStatus(QStringLiteral("Created new group for channel"), false);
+    }
+    return gid;
 }
 
 void ScopeViewModel::setChannelVisible(int channelIndex, bool visible)
@@ -386,7 +658,28 @@ void ScopeViewModel::setChannelScaleOffset(int channelIndex, double scale, doubl
 void ScopeViewModel::applySmartMotorGrouping()
 {
     m_store.applySmartMotorGrouping();
-    setStatus(QStringLiteral("Applied 3-group motor layout (Current / Speed / Bus & Temp)"), false);
+    setStatus(QStringLiteral("Applied motor layout (Current / Speed / Bus & Temp / Logic)"), false);
+}
+
+void ScopeViewModel::autoGroupByValueRange()
+{
+    if (m_store.channels().isEmpty()) {
+        setStatus(QStringLiteral("No channels to group yet"), false);
+        return;
+    }
+    m_store.autoGroupByValueRange();
+    setStatus(QStringLiteral("Auto-grouped %1 channel(s) into %2 range-matched group(s)")
+                  .arg(m_store.channels().size())
+                  .arg(m_store.groups().size()), false);
+}
+
+QVariantMap ScopeViewModel::channelLatestTexts() const
+{
+    QVariantMap out;
+    const auto &chs = m_store.channels();
+    for (int i = 0; i < chs.size(); ++i)
+        out.insert(QString::number(chs.at(i).index), m_store.channelLatestFormatted(i));
+    return out;
 }
 
 QVariantList ScopeViewModel::groupsList() const
@@ -396,6 +689,7 @@ QVariantList ScopeViewModel::groupsList() const
         QVariantMap gm;
         gm.insert(QStringLiteral("id"), g.id);
         gm.insert(QStringLiteral("name"), g.name);
+        gm.insert(QStringLiteral("isLogic"), g.kind == ScopeGroupKind::LogicTracks);
         gm.insert(QStringLiteral("autoY"), g.autoY);
         gm.insert(QStringLiteral("yMin"), g.yMin);
         gm.insert(QStringLiteral("yMax"), g.yMax);
@@ -407,14 +701,18 @@ QVariantList ScopeViewModel::groupsList() const
                 continue;
             QVariantMap cm;
             cm.insert(QStringLiteral("index"), ch.index);
+            cm.insert(QStringLiteral("streamId"), static_cast<int>(ch.streamId));
+            cm.insert(QStringLiteral("kind"),
+                      ch.kind == ScopeChannelKind::Logic ? QStringLiteral("L")
+                      : (ch.kind == ScopeChannelKind::State ? QStringLiteral("S") : QStringLiteral("A")));
             cm.insert(QStringLiteral("name"), ch.name);
+            cm.insert(QStringLiteral("unit"), ch.unit);
             cm.insert(QStringLiteral("color"), ch.color.name(QColor::HexRgb));
             cm.insert(QStringLiteral("groupId"), ch.groupId);
             cm.insert(QStringLiteral("visible"), ch.visible);
             cm.insert(QStringLiteral("scale"), ch.scale);
             cm.insert(QStringLiteral("offset"), ch.offset);
-            const double scaled = ch.latestValue * ch.scale + ch.offset;
-            cm.insert(QStringLiteral("latestText"), QString::number(scaled, 'f', 2));
+            cm.insert(QStringLiteral("latestText"), m_store.channelLatestFormatted(ch.index));
             chList.append(cm);
         }
         gm.insert(QStringLiteral("channels"), chList);
@@ -429,14 +727,18 @@ QVariantList ScopeViewModel::channelsList() const
     for (const ScopeChannel &ch : m_store.channels()) {
         QVariantMap cm;
         cm.insert(QStringLiteral("index"), ch.index);
+        cm.insert(QStringLiteral("streamId"), static_cast<int>(ch.streamId));
+        cm.insert(QStringLiteral("kind"),
+                  ch.kind == ScopeChannelKind::Logic ? QStringLiteral("L")
+                  : (ch.kind == ScopeChannelKind::State ? QStringLiteral("S") : QStringLiteral("A")));
         cm.insert(QStringLiteral("name"), ch.name);
+        cm.insert(QStringLiteral("unit"), ch.unit);
         cm.insert(QStringLiteral("color"), ch.color.name(QColor::HexRgb));
         cm.insert(QStringLiteral("groupId"), ch.groupId);
         cm.insert(QStringLiteral("visible"), ch.visible);
         cm.insert(QStringLiteral("scale"), ch.scale);
         cm.insert(QStringLiteral("offset"), ch.offset);
-        const double scaled = ch.latestValue * ch.scale + ch.offset;
-        cm.insert(QStringLiteral("latestText"), QString::number(scaled, 'f', 2));
+        cm.insert(QStringLiteral("latestText"), m_store.channelLatestFormatted(ch.index));
         out.append(cm);
     }
     return out;
@@ -578,6 +880,8 @@ QVariantMap ScopeViewModel::currentTransportMeta() const
     m.insert(QStringLiteral("udpListenPort"), m_udpListenPort);
     m.insert(QStringLiteral("udpRemoteHost"), m_udpRemoteHost);
     m.insert(QStringLiteral("udpRemotePort"), m_udpRemotePort);
+    m.insert(QStringLiteral("feederPipeName"), m_feederPipeName);
+    m.insert(QStringLiteral("feederUdpPort"), m_feederUdpPort);
     return m;
 }
 
@@ -603,6 +907,10 @@ void ScopeViewModel::applyTransportMeta(const QVariantMap &meta)
         setUdpRemoteHost(meta.value(QStringLiteral("udpRemoteHost")).toString());
     if (meta.contains(QStringLiteral("udpRemotePort")))
         setUdpRemotePort(meta.value(QStringLiteral("udpRemotePort"), 9001).toInt());
+    if (meta.contains(QStringLiteral("feederPipeName")))
+        setFeederPipeName(meta.value(QStringLiteral("feederPipeName")).toString());
+    if (meta.contains(QStringLiteral("feederUdpPort")))
+        setFeederUdpPort(meta.value(QStringLiteral("feederUdpPort"), 19520).toInt());
 }
 
 void ScopeViewModel::exportProfile()
@@ -668,7 +976,7 @@ void ScopeViewModel::importProfileFromUrl(const QString &pathOrUrl)
 
 void ScopeViewModel::exportCsv()
 {
-    if (!m_exportService || m_store.sampleCount() == 0)
+    if (!m_exportService || m_store.totalSampleCount() == 0)
         return;
     const QString suggested = m_exportService->buildSuggestedFileName(QStringLiteral("waveform"), QString(), QStringLiteral("CSV"));
     const QString outPath = m_exportService->pickSaveFile(QStringLiteral("Export Waveform Data (CSV)"), suggested, QStringLiteral("CSV"));

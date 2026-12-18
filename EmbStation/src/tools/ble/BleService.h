@@ -1,6 +1,9 @@
 #ifndef BLESERVICE_H
 #define BLESERVICE_H
 
+#include "BleAdvParser.h"
+#include "WinRtBleAdvWatcher.h"
+
 #include <QBluetoothDeviceDiscoveryAgent>
 #include <QElapsedTimer>
 #include <QHash>
@@ -28,6 +31,22 @@ class BleService : public QObject
         QLowEnergyService *service = nullptr;
         QLowEnergyDescriptor descriptor;
         QString characteristicKey;
+    };
+
+    struct CachedAdvState {
+        QMap<QString, BleAdSection> mergedSections;
+        QString advType;
+        QString addressType;
+        bool hasScanResponse = false;
+        bool connectable = true;
+        bool hasConnectable = false;
+        bool hasTxPower = false;
+        int txPowerDbm = 0;
+        int packetCount = 0;
+        int lastIntervalMs = 0;
+        qint64 lastSeenMs = -1;
+        int lastRssi = 0;
+        QString lastKnownName;
     };
 
 public:
@@ -95,6 +114,12 @@ signals:
 
 private:
     QVariantMap toDeviceMap(const QBluetoothDeviceInfo &info, int advIntervalMs) const;
+    QVariantMap buildAdvDeviceMap(const QString &address,
+                                  const QString &fallbackName,
+                                  int rssi,
+                                  bool fallbackConnectable,
+                                  int advIntervalMs,
+                                  const QBluetoothDeviceInfo *qtInfo = nullptr) const;
     void ensureDiscoveryAgent();
     void clearServicesForAddress(const QString &address);
     void updateConnectState(const QString &address, const QString &state, const QString &message);
@@ -112,6 +137,7 @@ private:
 private slots:
     void onDeviceDiscovered(const QBluetoothDeviceInfo &info);
     void onDeviceUpdated(const QBluetoothDeviceInfo &info, QBluetoothDeviceInfo::Fields updatedFields);
+    void onWinRtAdvertisement(const WinRtBleAdvPacket &pkt);
     void onDiscoveryFinished();
     void onDiscoveryError(QBluetoothDeviceDiscoveryAgent::Error error);
     void onControllerConnected();
@@ -133,6 +159,7 @@ private slots:
 private:
     ExportService *m_exportService = nullptr;
     QBluetoothDeviceDiscoveryAgent *m_discoveryAgent = nullptr;
+    WinRtBleAdvWatcher m_winrtWatcher;
     QMap<QString, QLowEnergyController*> m_controllers;
     QMap<QString, QList<QLowEnergyService*>> m_services;
     QHash<QLowEnergyService*, QString> m_serviceToAddress;
@@ -140,6 +167,7 @@ private:
     QHash<QString, CharacteristicRef> m_characteristics;
     QHash<QString, DescriptorRef> m_descriptors;
     QMap<QString, QBluetoothDeviceInfo> m_discoveredDevices;
+    QHash<QString, CachedAdvState> m_advCache;
     QHash<QString, qint64> m_lastSeenElapsedMs;
     QElapsedTimer m_scanClock;
 
@@ -158,6 +186,8 @@ private:
 
     QTimer m_connectTimeoutTimer;
     QTimer m_reconnectTimer;
+    QTimer m_winrtScanTimeoutTimer;
+    QTimer m_winrtPulseTimer;
 };
 
 #endif // BLESERVICE_H

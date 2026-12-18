@@ -5,6 +5,7 @@
 #include <QQmlApplicationEngine>
 
 #include "ToolRegistry.h"
+#include "plugin/PluginManager.h"
 #include "core/ClipboardHelper.h"
 #include "core/ExportService.h"
 #include "core/WindowAppearanceHelper.h"
@@ -37,6 +38,7 @@ private:
     ProtocolCalcViewModel m_protocolCalcVm;
     FirmwareDiffViewModel m_fwDiffVm;
     CryptoCalcViewModel m_cryptoCalcVm;
+    PluginManager m_pluginManager;
 };
 
 #endif // APPBOOTSTRAP_H

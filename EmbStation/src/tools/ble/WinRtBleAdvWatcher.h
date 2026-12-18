@@ -1,0 +1,45 @@
+#ifndef WINRTBLEADVWATCHER_H
+#define WINRTBLEADVWATCHER_H
+
+#include "BleAdvParser.h"
+
+#include <QObject>
+#include <QString>
+#include <QVector>
+
+struct WinRtBleAdvPacket {
+    QString address;          // "AA:BB:CC:DD:EE:FF"
+    int rssi = -100;
+    QString advType;          // "ADV_IND", "SCAN_RSP", "ADV_NONCONN_IND", ...
+    QString addressType;      // "Public", "Random", "Unspecified"
+    bool connectable = true;
+    bool hasConnectableFlag = false;
+    bool hasTxPower = false;
+    int txPowerDbm = 0;
+    QVector<BleAdSection> sections;
+};
+
+Q_DECLARE_METATYPE(WinRtBleAdvPacket)
+
+// Native Windows WinRT BluetoothLEAdvertisementWatcher (Active Scan + Extended Adv + full raw DataSections).
+// Gracefully compiles as a no-op stub on non-MSVC/non-Windows platforms.
+class WinRtBleAdvWatcher : public QObject
+{
+    Q_OBJECT
+public:
+    explicit WinRtBleAdvWatcher(QObject *parent = nullptr);
+    ~WinRtBleAdvWatcher() override;
+
+    bool isSupported() const;
+    bool start(QString *errorOut = nullptr);
+    void stop();
+
+signals:
+    void advertisementReceived(const WinRtBleAdvPacket &packet);
+
+private:
+    struct Impl;
+    Impl *m_impl = nullptr;
+};
+
+#endif // WINRTBLEADVWATCHER_H

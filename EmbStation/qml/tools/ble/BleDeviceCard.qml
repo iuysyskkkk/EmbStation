@@ -6,7 +6,7 @@ import "qrc:/components"
 
 AppleCard {
     id: card
-    height: 82
+    implicitHeight: rootCol.implicitHeight + 20
 
     property string deviceName: ""
     property string address: ""
@@ -15,16 +15,33 @@ AppleCard {
     property string updatedAt: ""
     property string manufacturer: ""
     property string advDataHex: ""
+    property string rawAdvHex: ""
+    property string advType: "LE Adv"
+    property string addressType: "LE"
+    property string txPower: ""
     property string servicesSummary: ""
     property bool connectable: true
+    property bool isIBeacon: false
+    property int packetCount: 1
+    property var adRecords: []
+
+    property bool expanded: false
+    property bool showRawView: false
+    property bool favorite: false
 
     signal connectClicked()
     signal copyAddressClicked()
+    signal copyRawClicked(string hexText)
+    signal toggleExpandClicked()
+    signal toggleFavoriteClicked()
 
-    readonly property int signalBars: rssi >= -55 ? 4 : (rssi >= -70 ? 3 : (rssi >= -82 ? 2 : 1))
-    readonly property color rssiColor: rssi >= -60 ? AppleTheme.success : (rssi >= -78 ? AppleTheme.warning : AppleTheme.danger)
+    readonly property bool hasLiveRssi: rssi < 0
+    readonly property int signalBars: !hasLiveRssi ? 0 : (rssi >= -55 ? 4 : (rssi >= -70 ? 3 : (rssi >= -82 ? 2 : 1)))
+    readonly property color rssiColor: !hasLiveRssi ? AppleTheme.textTertiary : (rssi >= -60 ? AppleTheme.success : (rssi >= -78 ? AppleTheme.warning : AppleTheme.danger))
 
     color: cardHover.containsMouse ? (AppleTheme.dark ? "#242426" : "#FCFCFE") : AppleTheme.cardBg
+    border.color: expanded ? AppleTheme.accent : AppleTheme.hairline
+    border.width: expanded ? 1.5 : 1
 
     MouseArea {
         id: cardHover
@@ -33,129 +50,376 @@ AppleCard {
         acceptedButtons: Qt.NoButton
     }
 
-    RowLayout {
-        anchors.fill: parent
+    ColumnLayout {
+        id: rootCol
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.top: parent.top
+        anchors.margins: 10
         anchors.leftMargin: 14
         anchors.rightMargin: 14
-        spacing: 14
+        spacing: 10
 
-        // Signal Indicator Pod
-        Rectangle {
-            Layout.preferredWidth: 48
-            Layout.preferredHeight: 48
-            radius: 12
-            color: AppleTheme.surfaceSubtle
-            Layout.alignment: Qt.AlignVCenter
+        // ── Header Row (Click anywhere on info to expand like Android nRF Connect) ──
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: 12
 
-            ColumnLayout {
-                anchors.centerIn: parent
-                spacing: 4
-                Row {
-                    Layout.alignment: Qt.AlignHCenter
-                    spacing: 2.5
-                    Repeater {
-                        model: 4
-                        Rectangle {
-                            width: 4
-                            height: 5 + index * 3
-                            anchors.bottom: parent.bottom
-                            radius: 1.5
-                            color: index < card.signalBars ? card.rssiColor : AppleTheme.border
+            // Signal Indicator Pod + RSSI dBm
+            Rectangle {
+                Layout.preferredWidth: 50
+                Layout.preferredHeight: 50
+                radius: 12
+                color: AppleTheme.surfaceSubtle
+                Layout.alignment: Qt.AlignVCenter
+
+                ColumnLayout {
+                    anchors.centerIn: parent
+                    spacing: 3
+                    Row {
+                        Layout.alignment: Qt.AlignHCenter
+                        spacing: 2.5
+                        Repeater {
+                            model: 4
+                            Rectangle {
+                                width: 4
+                                height: 5 + index * 3
+                                anchors.bottom: parent.bottom
+                                radius: 1.5
+                                color: index < card.signalBars ? card.rssiColor : AppleTheme.border
+                            }
+                        }
+                    }
+                    Label {
+                        Layout.alignment: Qt.AlignHCenter
+                        text: card.hasLiveRssi ? (card.rssi + "") : "--"
+                        font.family: AppleTheme.fontMono
+                        font.pixelSize: 10
+                        font.bold: true
+                        color: card.rssiColor
+                    }
+                }
+            }
+
+            // Clickable Info Area (Expands/Collapses Advertising Details)
+            Item {
+                Layout.fillWidth: true
+                implicitHeight: infoCol.implicitHeight
+
+                MouseArea {
+                    anchors.fill: parent
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: card.toggleExpandClicked()
+                }
+
+                ColumnLayout {
+                    id: infoCol
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    spacing: 3
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 6
+
+                        Label {
+                            text: deviceName === "" ? "N/A" : deviceName
+                            font.family: AppleTheme.fontDisplay
+                            font.pixelSize: 14
+                            font.weight: Font.DemiBold
+                            color: AppleTheme.textPrimary
+                            elide: Text.ElideRight
+                        }
+
+                        AppleBadge {
+                            visible: manufacturer !== ""
+                            tone: "accent"
+                            text: manufacturer
+                            implicitHeight: 19
+                        }
+
+                        AppleBadge {
+                            visible: isIBeacon
+                            tone: "warning"
+                            text: "iBeacon"
+                            implicitHeight: 19
+                        }
+
+                        Item { Layout.fillWidth: true }
+
+                        Label {
+                            text: expanded ? "Hide Adv ▴" : "Adv Details ▾"
+                            font.pixelSize: 10
+                            font.weight: Font.Medium
+                            color: expanded ? AppleTheme.accent : AppleTheme.textTertiary
+                        }
+                    }
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 8
+
+                        Label {
+                            text: address
+                            font.family: AppleTheme.fontMono
+                            font.pixelSize: 11
+                            color: AppleTheme.textSecondary
+                        }
+                        Label {
+                            text: addressType
+                            font.pixelSize: 10
+                            color: AppleTheme.textTertiary
+                        }
+                        Label {
+                            text: connectable ? "Connectable" : "Non-connectable"
+                            font.pixelSize: 10
+                            font.weight: Font.Medium
+                            color: connectable ? AppleTheme.success : AppleTheme.textTertiary
+                        }
+                        Label {
+                            text: advType
+                            font.family: AppleTheme.fontMono
+                            font.pixelSize: 10
+                            color: AppleTheme.textTertiary
+                        }
+                        Item { Layout.fillWidth: true }
+                        Label {
+                            text: (lastSeenMs > 0 ? ("↔ " + lastSeenMs + " ms") : (updatedAt !== "" ? updatedAt : "New"))
+                                  + "  ·  " + packetCount + " pkt"
+                            font.family: AppleTheme.fontMono
+                            font.pixelSize: 10
+                            color: AppleTheme.textTertiary
+                        }
+                    }
+
+                    // Collapsed 1-line Advertising Summary (always visible when any Adv data exists)
+                    Label {
+                        visible: !expanded && (servicesSummary !== "" || advDataHex !== "" || rawAdvHex !== "")
+                        Layout.fillWidth: true
+                        font.family: AppleTheme.fontMono
+                        font.pixelSize: 10
+                        color: AppleTheme.textSecondary
+                        elide: Text.ElideRight
+                        text: {
+                            var parts = []
+                            if (servicesSummary !== "") parts.push("Services: " + servicesSummary)
+                            if (advDataHex !== "") parts.push(advDataHex)
+                            else if (rawAdvHex !== "") parts.push("RAW: " + rawAdvHex)
+                            return parts.join("  ·  ")
                         }
                     }
                 }
-                Label {
-                    Layout.alignment: Qt.AlignHCenter
-                    text: card.rssi + ""
-                    font.family: AppleTheme.fontMono
-                    font.pixelSize: 10
-                    font.bold: true
-                    color: card.rssiColor
-                }
+            }
+
+            // Favorite Star + Connect Button
+            AppleButton {
+                variant: "ghost"
+                pill: false
+                implicitWidth: 30
+                implicitHeight: 30
+                text: favorite ? "★" : "☆"
+                ToolTip.visible: hovered
+                ToolTip.text: favorite ? "Unpin device" : "Pin device to top"
+                onClicked: card.toggleFavoriteClicked()
+            }
+
+            AppleButton {
+                variant: "primary"
+                text: "Connect"
+                enabled: connectable
+                Layout.alignment: Qt.AlignVCenter
+                onClicked: card.connectClicked()
             }
         }
 
-        // Info Column
-        ColumnLayout {
+        // ── Expanded nRF Connect–Style Advertising Data Inspector ────
+        Rectangle {
+            visible: card.expanded
             Layout.fillWidth: true
-            spacing: 2
-            Layout.alignment: Qt.AlignVCenter
+            implicitHeight: advCol.implicitHeight + 18
+            radius: AppleTheme.radiusMd
+            color: AppleTheme.surfaceSubtle
+            border.color: AppleTheme.hairline
+            border.width: 1
 
-            RowLayout {
-                Layout.fillWidth: true
+            ColumnLayout {
+                id: advCol
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.top: parent.top
+                anchors.margins: 10
                 spacing: 8
-                Label {
-                    text: deviceName === "" ? "N/A" : deviceName
-                    font.family: AppleTheme.fontDisplay
-                    font.pixelSize: 14
-                    font.weight: Font.DemiBold
-                    color: AppleTheme.textPrimary
-                    elide: Text.ElideRight
+
+                // Metadata Chips + Action Bar
+                RowLayout {
                     Layout.fillWidth: true
-                }
-                AppleBadge {
-                    visible: manufacturer !== ""
-                    tone: "accent"
-                    text: manufacturer
-                    implicitHeight: 20
-                }
-            }
+                    spacing: 8
 
-            RowLayout {
-                Layout.fillWidth: true
-                spacing: 8
-                Label {
-                    text: address
-                    font.family: AppleTheme.fontMono
-                    font.pixelSize: 11
-                    color: AppleTheme.textSecondary
-                }
-                AppleButton {
-                    visible: cardHover.containsMouse
-                    variant: "ghost"
-                    implicitHeight: 20
-                    font.pixelSize: 10
-                    text: "Copy MAC"
-                    onClicked: card.copyAddressClicked()
-                }
-                Item { Layout.fillWidth: true }
-            }
+                    Label {
+                        text: "Advertising Data (" + (card.adRecords ? card.adRecords.length : 0) + " AD records)"
+                              + (card.txPower !== "" ? ("  ·  Tx Power: " + card.txPower) : "")
+                        font.family: AppleTheme.fontSans
+                        font.pixelSize: 11
+                        font.weight: Font.DemiBold
+                        color: AppleTheme.textPrimary
+                        Layout.fillWidth: true
+                    }
 
-            RowLayout {
-                Layout.fillWidth: true
-                spacing: 10
-                Label {
-                    text: connectable ? "Connectable" : "Broadcast only"
-                    font.pixelSize: 11
-                    color: connectable ? AppleTheme.success : AppleTheme.textTertiary
+                    AppleButton {
+                        variant: "secondary"
+                        implicitHeight: 24
+                        font.pixelSize: 10
+                        active: card.showRawView
+                        text: "RAW"
+                        ToolTip.visible: hovered
+                        ToolTip.text: "Toggle raw BLE advertising bytes table (Len / Type / Value)"
+                        onClicked: card.showRawView = !card.showRawView
+                    }
+
+                    AppleButton {
+                        variant: "secondary"
+                        implicitHeight: 24
+                        font.pixelSize: 10
+                        text: "Copy RAW"
+                        enabled: card.rawAdvHex !== ""
+                        onClicked: card.copyRawClicked(card.rawAdvHex)
+                    }
+
+                    AppleButton {
+                        variant: "ghost"
+                        implicitHeight: 24
+                        font.pixelSize: 10
+                        text: "Copy MAC"
+                        onClicked: card.copyAddressClicked()
+                    }
                 }
-                Label {
-                    visible: servicesSummary !== "" || advDataHex !== ""
-                    text: servicesSummary !== ""
-                          ? ("Svc: " + servicesSummary + (advDataHex !== "" ? ("  ·  Data: " + advDataHex) : ""))
-                          : ("Data: " + advDataHex)
-                    font.family: AppleTheme.fontMono
-                    font.pixelSize: 10
-                    color: AppleTheme.textSecondary
-                    elide: Text.ElideRight
+
+                // Parsed AD Records Table (Android nRF Connect style: Type | Decoded Value)
+                ColumnLayout {
+                    visible: !card.showRawView
                     Layout.fillWidth: true
+                    spacing: 4
+
+                    Repeater {
+                        model: card.adRecords || []
+                        delegate: Rectangle {
+                            readonly property var rec: modelData
+                            readonly property bool isVendorData: rec && (rec.type === 255 || rec.typeHex === "0xFF")
+                            readonly property bool isScanRsp: rec && !!rec.fromScanResponse
+                            Layout.fillWidth: true
+                            implicitHeight: recRow.implicitHeight + 8
+                            radius: AppleTheme.radiusSm
+                            color: isVendorData ? (AppleTheme.dark ? "#1D2838" : "#F2F7FF") : AppleTheme.cardBg
+                            border.color: isVendorData ? Qt.rgba(AppleTheme.accent.r, AppleTheme.accent.g, AppleTheme.accent.b, 0.45) : AppleTheme.hairline
+                            border.width: 1
+
+                            RowLayout {
+                                id: recRow
+                                anchors.left: parent.left
+                                anchors.right: parent.right
+                                anchors.verticalCenter: parent.verticalCenter
+                                anchors.margins: 6
+                                spacing: 8
+
+                                Label {
+                                    Layout.preferredWidth: 210
+                                    font.family: AppleTheme.fontSans
+                                    font.pixelSize: 11
+                                    font.weight: isVendorData ? Font.DemiBold : Font.Medium
+                                    color: AppleTheme.accent
+                                    elide: Text.ElideRight
+                                    text: (rec.typeHex || "") + "  " + (rec.typeName || "")
+                                }
+
+                                AppleBadge {
+                                    visible: isScanRsp
+                                    tone: "success"
+                                    text: "SCAN_RSP"
+                                    implicitHeight: 18
+                                }
+
+                                Label {
+                                    Layout.fillWidth: true
+                                    font.family: AppleTheme.fontMono
+                                    font.pixelSize: 11
+                                    color: AppleTheme.textPrimary
+                                    wrapMode: Text.WrapAnywhere
+                                    text: rec.valueText || ""
+                                }
+                            }
+                        }
+                    }
+
+                    Label {
+                        visible: !card.adRecords || card.adRecords.length === 0
+                        font.pixelSize: 11
+                        color: AppleTheme.textTertiary
+                        text: "No advertising AD sections received yet (device may be broadcasting minimal/empty payload)."
+                    }
                 }
-                Item { visible: servicesSummary === "" && advDataHex === ""; Layout.fillWidth: true }
-                Label {
-                    text: lastSeenMs > 0 ? ("Δ " + lastSeenMs + " ms") : (updatedAt !== "" ? updatedAt : "New")
-                    font.family: AppleTheme.fontMono
-                    font.pixelSize: 10
-                    color: AppleTheme.textTertiary
+
+                // RAW Advertising Bytes View (Len | Type | Value + Full Hex Stream)
+                ColumnLayout {
+                    visible: card.showRawView
+                    Layout.fillWidth: true
+                    spacing: 6
+
+                    Rectangle {
+                        Layout.fillWidth: true
+                        implicitHeight: rawHexLbl.implicitHeight + 12
+                        radius: AppleTheme.radiusSm
+                        color: AppleTheme.cardBg
+                        border.color: AppleTheme.hairline
+                        border.width: 1
+
+                        Label {
+                            id: rawHexLbl
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            anchors.verticalCenter: parent.verticalCenter
+                            anchors.margins: 6
+                            font.family: AppleTheme.fontMono
+                            font.pixelSize: 11
+                            color: AppleTheme.textPrimary
+                            wrapMode: Text.WrapAnywhere
+                            text: card.rawAdvHex !== "" ? ("0x" + card.rawAdvHex.replace(/\s+/g, "")) : "(No raw bytes)"
+                        }
+                    }
+
+                    // Structured Len | Type | Value table
+                    Repeater {
+                        model: card.adRecords || []
+                        delegate: RowLayout {
+                            readonly property var r: modelData
+                            Layout.fillWidth: true
+                            spacing: 8
+                            Label {
+                                Layout.preferredWidth: 46
+                                font.family: AppleTheme.fontMono
+                                font.pixelSize: 10
+                                color: AppleTheme.textTertiary
+                                text: "Len:" + (r.lenByte || 0)
+                            }
+                            Label {
+                                Layout.preferredWidth: 42
+                                font.family: AppleTheme.fontMono
+                                font.pixelSize: 10
+                                font.bold: true
+                                color: AppleTheme.accent
+                                text: r.typeHex || ""
+                            }
+                            Label {
+                                Layout.fillWidth: true
+                                font.family: AppleTheme.fontMono
+                                font.pixelSize: 10
+                                color: AppleTheme.textSecondary
+                                wrapMode: Text.WrapAnywhere
+                                text: r.rawHex || "(empty)"
+                            }
+                        }
+                    }
                 }
             }
-        }
-
-        AppleButton {
-            variant: "primary"
-            text: "Connect"
-            enabled: connectable
-            Layout.alignment: Qt.AlignVCenter
-            onClicked: card.connectClicked()
         }
     }
 }

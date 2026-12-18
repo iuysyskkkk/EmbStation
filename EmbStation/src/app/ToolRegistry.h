@@ -2,6 +2,7 @@
 #define TOOLREGISTRY_H
 
 #include <QAbstractListModel>
+#include <QVariantList>
 #include <QVariantMap>
 #include <QVector>
 
@@ -11,6 +12,7 @@ class ToolRegistry : public QAbstractListModel
 {
     Q_OBJECT
     Q_PROPERTY(int count READ count NOTIFY countChanged)
+    Q_PROPERTY(int totalCount READ totalCount NOTIFY allToolsChanged)
 
 public:
     enum Roles {
@@ -21,7 +23,13 @@ public:
         IconGlyphRole,
         QmlSourceRole,
         StatusTextRole,
-        ActiveRole
+        ActiveRole,
+        BuiltinRole,
+        EnabledRole,
+        LoadedRole,
+        VersionRole,
+        AuthorRole,
+        BackendTypeRole
     };
 
     explicit ToolRegistry(QObject *parent = nullptr);
@@ -30,23 +38,38 @@ public:
     QVariant data(const QModelIndex &index, int role = Qt::DisplayRole) const override;
     QHash<int, QByteArray> roleNames() const override;
 
-    int count() const { return m_tools.size(); }
+    int count() const { return m_visibleIndices.size(); }
+    int totalCount() const { return m_allTools.size(); }
 
     void registerTool(const ToolDescriptor &descriptor);
+    bool unregisterTool(const QString &id);
     void updateToolStatus(const QString &id, const QString &statusText, bool active);
+    void setToolEnabled(const QString &id, bool enabled);
+    void setToolLoaded(const QString &id, bool loaded);
+    bool moveTool(const QString &id, int delta); // -1 up, +1 down in allTools order
+
+    const ToolDescriptor *findDescriptor(const QString &id) const;
+    const QVector<ToolDescriptor> &descriptors() const { return m_allTools; }
 
     Q_INVOKABLE int indexOf(const QString &id) const;
     Q_INVOKABLE QString idAt(int index) const;
     Q_INVOKABLE QVariantMap toolInfo(const QString &id) const;
     Q_INVOKABLE QVariantMap toolInfoAt(int index) const;
+    Q_INVOKABLE QVariantList allTools() const;
 
 signals:
     void countChanged();
+    void allToolsChanged();
     void toolStatusUpdated(const QString &id);
+    void toolRemoved(const QString &id);
 
 private:
+    int allIndexOf(const QString &id) const;
+    void rebuildVisibleList();
     static QVariantMap toVariantMap(const ToolDescriptor &t);
-    QVector<ToolDescriptor> m_tools;
+
+    QVector<ToolDescriptor> m_allTools;
+    QVector<int> m_visibleIndices;
 };
 
 #endif // TOOLREGISTRY_H

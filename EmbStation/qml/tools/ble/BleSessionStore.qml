@@ -33,6 +33,8 @@ Item {
     property string lastStatusMessage: ""
     property bool lastStatusError: false
     property var allDevices: []
+    property var deviceDetailsMap: ({})
+    property int detailsRevision: 0
 
     ListModel { id: filteredDeviceModel }
     ListModel { id: gattTreeModel }
@@ -136,9 +138,11 @@ Item {
     function startScan() {
         if (isScanning || !useBackend) return
         allDevices = []
+        deviceDetailsMap = ({})
+        detailsRevision = 0
         filteredDeviceModel.clear()
         pendingDeviceRefresh = false
-        setNotice("Scanning nearby Bluetooth LE devices...", false)
+        setNotice("Scanning nearby Bluetooth LE devices (Active WinRT AD Sniffer)...", false)
         bleapp.startScan()
     }
 
@@ -169,7 +173,11 @@ Item {
     }
 
     function passesFilter(device) {
-        if (device.rssi < filterCriteria.rssiMin || device.rssi > filterCriteria.rssiMax) return false
+        if (device.rssi < 0) {
+            if (device.rssi < filterCriteria.rssiMin || device.rssi > filterCriteria.rssiMax) return false
+        } else if (filterCriteria.rssiMin > -100) {
+            return false
+        }
         var kw = filterCriteria.nameFilter.trim().toLowerCase()
         var textOk = kw === ""
                      || device.name.toLowerCase().indexOf(kw) !== -1
@@ -180,6 +188,7 @@ Item {
         var dataKw = compactHexStr(filterCriteria.dataFilter)
         var dataOk = dataKw === ""
                      || compactHexStr(device.advDataHex).indexOf(dataKw) !== -1
+                     || compactHexStr(device.rawAdvHex).indexOf(dataKw) !== -1
                      || compactHexStr(device.servicesSummary).indexOf(dataKw) !== -1
         return textOk && macOk && dataOk && (!filterCriteria.connectableOnly || device.connectable)
     }
@@ -207,13 +216,17 @@ Item {
                 bonded: dev.bonded ? "BONDED" : "NOT BONDED",
                 rssi: dev.rssi, lastSeenMs: dev.lastSeenMs,
                 updatedAt: dev.updatedAt || "", manufacturer: dev.manufacturer || "",
-                advDataHex: dev.advDataHex || "",
+                advDataHex: dev.advDataHex || "", rawAdvHex: dev.rawAdvHex || "",
+                advType: dev.advType || "LE Adv", addressType: dev.addressType || "LE",
+                txPower: dev.txPower || "", flagsText: dev.flagsText || "",
+                isIBeacon: !!dev.isIBeacon, packetCount: dev.packetCount || 1,
                 serviceCount: dev.serviceCount || 0, servicesSummary: dev.servicesSummary || "",
                 connectable: dev.connectable
             }
             if (existingIdx[dev.address] !== undefined) filteredDeviceModel.set(existingIdx[dev.address], rowObj)
             else filteredDeviceModel.append(rowObj)
         }
+        detailsRevision += 1
     }
 
     function upsertDevice(deviceObj) {
@@ -223,16 +236,34 @@ Item {
             rssi: typeof deviceObj.rssi === "number" ? deviceObj.rssi : -100,
             lastSeenMs: typeof deviceObj.lastSeenMs === "number" ? deviceObj.lastSeenMs : 0,
             updatedAt: deviceObj.updatedAt || "", manufacturer: deviceObj.manufacturer || "",
-            advDataHex: deviceObj.advDataHex || "",
+            advDataHex: deviceObj.advDataHex || "", rawAdvHex: deviceObj.rawAdvHex || "",
+            advType: deviceObj.advType || "LE Adv", addressType: deviceObj.addressType || "LE",
+            txPower: deviceObj.txPower || "", flagsText: deviceObj.flagsText || "",
+            isIBeacon: !!deviceObj.isIBeacon, packetCount: deviceObj.packetCount || 1,
             serviceCount: deviceObj.serviceCount || 0, servicesSummary: deviceObj.servicesSummary || "",
             connectable: deviceObj.connectable === undefined ? true : !!deviceObj.connectable
         }
         if (next.address === "") return
+
+        var incomingRecords = deviceObj.adRecords || []
+        if (incomingRecords.length > 0 || !deviceDetailsMap[next.address]) {
+            deviceDetailsMap[next.address] = {
+                rawAdvHex: next.rawAdvHex,
+                adRecords: incomingRecords
+            }
+        } else if (next.rawAdvHex === "" && deviceDetailsMap[next.address]) {
+            next.rawAdvHex = deviceDetailsMap[next.address].rawAdvHex || ""
+        }
+
         for (var i = 0; i < allDevices.length; ++i) {
             if (allDevices[i].address === next.address) {
+                if (next.rssi >= 0 && allDevices[i].rssi < 0) next.rssi = allDevices[i].rssi
+                if (next.packetCount === 0 && allDevices[i].packetCount > 0) next.packetCount = allDevices[i].packetCount
                 if (next.name === "N/A" && allDevices[i].name !== "N/A") next.name = allDevices[i].name
                 if (next.manufacturer === "" && allDevices[i].manufacturer !== "") next.manufacturer = allDevices[i].manufacturer
                 if (next.advDataHex === "" && allDevices[i].advDataHex !== "") next.advDataHex = allDevices[i].advDataHex
+                if (next.rawAdvHex === "" && allDevices[i].rawAdvHex !== "") next.rawAdvHex = allDevices[i].rawAdvHex
+                if (next.txPower === "" && allDevices[i].txPower !== "") next.txPower = allDevices[i].txPower
                 if (next.servicesSummary === "" && allDevices[i].servicesSummary !== "") {
                     next.servicesSummary = allDevices[i].servicesSummary
                     next.serviceCount = allDevices[i].serviceCount

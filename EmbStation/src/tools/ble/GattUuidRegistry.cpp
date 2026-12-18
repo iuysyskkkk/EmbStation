@@ -257,7 +257,7 @@ QString companyName(quint16 companyId)
 {
     if (companies().contains(companyId))
         return companies().value(companyId);
-    return QStringLiteral("0x%1").arg(companyId, 4, 16, QLatin1Char('0')).toUpper();
+    return QStringLiteral("0x") + QStringLiteral("%1").arg(companyId, 4, 16, QLatin1Char('0')).toUpper();
 }
 
 } // namespace GattUuidRegistry

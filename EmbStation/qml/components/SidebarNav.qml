@@ -17,6 +17,7 @@ Rectangle {
     signal settingsRequested()
     signal aboutRequested()
     signal toggleThemeRequested()
+    signal managePluginsRequested()
 
     implicitWidth: collapsed ? 68 : 228
     color: AppleTheme.sidebarBg
@@ -240,6 +241,17 @@ Rectangle {
         // ── Bottom Utility Controls ──────────────────────────
         Rectangle { Layout.fillWidth: true; height: 1; color: AppleTheme.hairline }
 
+        AppleButton {
+            visible: !sidebar.collapsed
+            Layout.fillWidth: true
+            variant: "tinted"
+            pill: false
+            text: "+ Tools & Plugins"
+            ToolTip.visible: hovered
+            ToolTip.text: "Add external plugins, manage tool visibility, or load custom Wave Scope codecs"
+            onClicked: sidebar.managePluginsRequested()
+        }
+
         RowLayout {
             Layout.fillWidth: true
             spacing: 6
@@ -278,6 +290,15 @@ Rectangle {
             visible: sidebar.collapsed
             Layout.alignment: Qt.AlignHCenter
             spacing: 6
+            AppleButton {
+                variant: "tinted"
+                pill: false
+                implicitWidth: 34
+                text: "+"
+                ToolTip.visible: hovered
+                ToolTip.text: "Tools & Plugins Manager"
+                onClicked: sidebar.managePluginsRequested()
+            }
             AppleButton {
                 variant: "ghost"
                 pill: false

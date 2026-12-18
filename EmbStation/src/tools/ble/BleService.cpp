@@ -114,13 +114,31 @@ QString discoveryMethodsToText(QBluetoothDeviceDiscoveryAgent::DiscoveryMethods 
     if (methods & QBluetoothDeviceDiscoveryAgent::LowEnergyMethod) out << QStringLiteral("LE");
     return out.isEmpty() ? QStringLiteral("None") : out.join(QStringLiteral("|"));
 }
+
+// Keep AD sections ordered by AD type while preserving multiple 0xFF (per Company ID) and 0x16/0x20/0x21 (per Service UUID)
+QString adSectionMergeKey(const BleAdSection &sec)
+{
+    const QString typePrefix = QStringLiteral("%1").arg(sec.type, 2, 16, QLatin1Char('0'));
+    if (sec.type == 0xFFu && sec.data.size() >= 2)
+        return typePrefix + QLatin1Char(':') + QString::fromLatin1(sec.data.left(2).toHex());
+    if (sec.type == 0x16u && sec.data.size() >= 2)
+        return typePrefix + QLatin1Char(':') + QString::fromLatin1(sec.data.left(2).toHex());
+    if (sec.type == 0x20u && sec.data.size() >= 4)
+        return typePrefix + QLatin1Char(':') + QString::fromLatin1(sec.data.left(4).toHex());
+    if (sec.type == 0x21u && sec.data.size() >= 16)
+        return typePrefix + QLatin1Char(':') + QString::fromLatin1(sec.data.left(16).toHex());
+    return typePrefix;
+}
 } // namespace
 
 BleService::BleService(ExportService *exportService, QObject *parent)
     : QObject(parent)
     , m_exportService(exportService)
+    , m_winrtWatcher(this)
 {
     ensureDiscoveryAgent();
+    connect(&m_winrtWatcher, &WinRtBleAdvWatcher::advertisementReceived,
+            this, &BleService::onWinRtAdvertisement);
 
     m_connectTimeoutTimer.setSingleShot(true);
     m_connectTimeoutTimer.setInterval(m_connectTimeoutMs);
@@ -129,12 +147,43 @@ BleService::BleService(ExportService *exportService, QObject *parent)
     m_reconnectTimer.setSingleShot(true);
     m_reconnectTimer.setInterval(m_reconnectIntervalMs);
     connect(&m_reconnectTimer, &QTimer::timeout, this, &BleService::onReconnectTimer);
+
+    m_winrtScanTimeoutTimer.setSingleShot(true);
+    m_winrtScanTimeoutTimer.setInterval(30000);
+    connect(&m_winrtScanTimeoutTimer, &QTimer::timeout, this, [this]() {
+        if (!m_scanning)
+            return;
+        m_winrtPulseTimer.stop();
+        m_winrtWatcher.stop();
+        m_scanning = false;
+        emit ioEvent(QStringLiteral("Event"), QStringLiteral("BLE"), QStringLiteral("ScanFinished"), QStringLiteral("OK"),
+                     QStringLiteral("discovered=%1 (WinRT Active Scan 30s)").arg(m_advCache.size()));
+        emit scanStateChanged(false);
+    });
+
+    // Periodic 40ms Stop/Start pulse every 2.5s flushes Windows BLE HCI Filter_Duplicates &
+    // SCAN_REQ backoff table in dense RF environments (~2x higher SCAN_RSP capture rate)
+    m_winrtPulseTimer.setSingleShot(false);
+    m_winrtPulseTimer.setInterval(2500);
+    connect(&m_winrtPulseTimer, &QTimer::timeout, this, [this]() {
+        if (!m_scanning || !m_winrtWatcher.isSupported())
+            return;
+        m_winrtWatcher.stop();
+        QTimer::singleShot(40, this, [this]() {
+            if (!m_scanning)
+                return;
+            m_winrtWatcher.start();
+        });
+    });
 }
 
 BleService::~BleService()
 {
     m_connectTimeoutTimer.stop();
     m_reconnectTimer.stop();
+    m_winrtPulseTimer.stop();
+    m_winrtScanTimeoutTimer.stop();
+    m_winrtWatcher.stop();
     if (m_discoveryAgent && m_discoveryAgent->isActive())
         m_discoveryAgent->stop();
 }
@@ -146,16 +195,38 @@ QString BleService::nowTimestamp()
 
 void BleService::startScan()
 {
+    if (m_discoveryAgent && m_discoveryAgent->isActive())
+        m_discoveryAgent->stop();
+    m_winrtPulseTimer.stop();
+    m_winrtScanTimeoutTimer.stop();
+    m_winrtWatcher.stop();
+
+    m_discoveredDevices.clear();
+    m_advCache.clear();
+    m_lastSeenElapsedMs.clear();
+    m_scanClock.restart();
+
+    // On Windows MSVC, run ONLY the native WinRT Active BLE Advertisement Watcher.
+    // Running QBluetoothDeviceDiscoveryAgent in parallel starves HCI SCAN_REQ/SCAN_RSP cycles
+    // (~10x fewer SCAN_RSP packets) and injects stale RSSI=0 Windows paired-device cache entries.
+    if (m_winrtWatcher.isSupported()) {
+        QString winrtErr;
+        if (m_winrtWatcher.start(&winrtErr)) {
+            m_scanning = true;
+            m_winrtScanTimeoutTimer.start(30000);
+            m_winrtPulseTimer.start();
+            emit ioEvent(QStringLiteral("Event"), QStringLiteral("BLE"), QStringLiteral("WinRTAdvWatcher"),
+                         QStringLiteral("OK"), QStringLiteral("Active WinRT scan started (ADV + pulsed SCAN_RSP, 30s timeout)"));
+            emit scanStateChanged(true);
+            return;
+        }
+        emit ioEvent(QStringLiteral("Event"), QStringLiteral("BLE"), QStringLiteral("WinRTAdvWatcher"),
+                     QStringLiteral("INFO"), QStringLiteral("Fallback to Qt discovery (%1)").arg(winrtErr));
+    }
+
     ensureDiscoveryAgent();
     if (!m_discoveryAgent)
         return;
-
-    if (m_discoveryAgent->isActive())
-        m_discoveryAgent->stop();
-
-    m_discoveredDevices.clear();
-    m_lastSeenElapsedMs.clear();
-    m_scanClock.restart();
 
     const auto methods = m_discoveryAgent->supportedDiscoveryMethods();
     if (methods == QBluetoothDeviceDiscoveryAgent::NoMethod) {
@@ -187,6 +258,9 @@ void BleService::startScan()
 
 void BleService::stopScan()
 {
+    m_winrtPulseTimer.stop();
+    m_winrtScanTimeoutTimer.stop();
+    m_winrtWatcher.stop();
     if (m_discoveryAgent && m_discoveryAgent->isActive())
         m_discoveryAgent->stop();
     if (m_scanning) {
@@ -197,8 +271,13 @@ void BleService::stopScan()
 
 void BleService::connectToDevice(const QString &address)
 {
+    m_winrtPulseTimer.stop();
+    m_winrtScanTimeoutTimer.stop();
+    m_winrtWatcher.stop();
     if (m_discoveryAgent && m_discoveryAgent->isActive()) {
         m_discoveryAgent->stop();
+    }
+    if (m_scanning) {
         m_scanning = false;
         emit scanStateChanged(false);
     }
@@ -223,12 +302,22 @@ void BleService::connectToDevice(const QString &address)
         }
     }
 
-    if (matchKey.isEmpty()) {
-        emit errorOccurred(QStringLiteral("Device not found in scan cache: %1").arg(address));
-        return;
+    QBluetoothDeviceInfo info;
+    if (!matchKey.isEmpty()) {
+        info = m_discoveredDevices.value(matchKey);
+    } else {
+        // Fallback for devices captured by WinRtBleAdvWatcher before Qt discovery reported them
+        const QBluetoothAddress btAddr(address);
+        if (btAddr.isNull()) {
+            emit errorOccurred(QStringLiteral("Device not found in scan cache: %1").arg(address));
+            return;
+        }
+        const auto cached = m_advCache.value(address.toUpper());
+        info = QBluetoothDeviceInfo(btAddr,
+                                    cached.lastKnownName.isEmpty() ? address : cached.lastKnownName,
+                                    0);
+        info.setCoreConfigurations(QBluetoothDeviceInfo::LowEnergyCoreConfiguration);
     }
-
-    const QBluetoothDeviceInfo info = m_discoveredDevices.value(matchKey);
     const QString canonicalAddress = deviceDisplayAddress(info);
 
     if (m_controllers.contains(canonicalAddress)) {
@@ -658,47 +747,171 @@ QString BleService::controllerErrorToText(QLowEnergyController::Error error)
     }
 }
 
+QVariantMap BleService::buildAdvDeviceMap(const QString &address,
+                                          const QString &fallbackName,
+                                          int rssi,
+                                          bool fallbackConnectable,
+                                          int advIntervalMs,
+                                          const QBluetoothDeviceInfo *qtInfo) const
+{
+    const QString normAddr = address.toUpper();
+    const auto cacheIt = m_advCache.constFind(normAddr);
+    const bool hasLiveWinRt = (cacheIt != m_advCache.constEnd() && cacheIt->packetCount > 0);
+
+    // Never let QBluetoothDeviceDiscoveryAgent's cached rssi==0 clobber a real WinRT RSSI (< 0 dBm)
+    int effectiveRssi = rssi;
+    if (effectiveRssi == 0 && hasLiveWinRt && cacheIt->lastRssi < 0)
+        effectiveRssi = cacheIt->lastRssi;
+
+    QMap<QString, BleAdSection> combinedMap;
+    if (hasLiveWinRt) {
+        combinedMap = cacheIt->mergedSections;
+        if (qtInfo) {
+            // Fill in any Manufacturer / Service Data from Qt if not yet received via WinRT
+            const auto qtSecs = BleAdvParser::sectionsFromDeviceInfo(*qtInfo);
+            for (const BleAdSection &qs : qtSecs) {
+                if (qs.type == 0xFFu || qs.type == 0x16u) {
+                    const QString k = adSectionMergeKey(qs);
+                    if (!combinedMap.contains(k))
+                        combinedMap.insert(k, qs);
+                }
+            }
+        }
+    } else if (qtInfo) {
+        const auto qtSecs = BleAdvParser::sectionsFromDeviceInfo(*qtInfo);
+        for (const BleAdSection &qs : qtSecs)
+            combinedMap.insert(adSectionMergeKey(qs), qs);
+    }
+
+    QVector<BleAdSection> sections;
+    sections.reserve(combinedMap.size());
+    for (auto sit = combinedMap.cbegin(); sit != combinedMap.cend(); ++sit)
+        sections.push_back(sit.value());
+
+    const BleParsedAdvPacket parsed = BleAdvParser::parseSections(sections);
+
+    QString resolvedName = !parsed.localName.isEmpty() ? parsed.localName : fallbackName;
+    if ((resolvedName.isEmpty() || resolvedName == QStringLiteral("N/A")) && hasLiveWinRt && !cacheIt->lastKnownName.isEmpty())
+        resolvedName = cacheIt->lastKnownName;
+    if (resolvedName.isEmpty())
+        resolvedName = QStringLiteral("N/A");
+
+    const bool isConnectable = (hasLiveWinRt && cacheIt->hasConnectable)
+                                   ? cacheIt->connectable
+                                   : fallbackConnectable;
+    const int effectiveInterval = (hasLiveWinRt && cacheIt->lastIntervalMs > 0)
+                                      ? cacheIt->lastIntervalMs
+                                      : advIntervalMs;
+
+    QString txPowerText = parsed.txPowerText;
+    if (txPowerText.isEmpty() && hasLiveWinRt && cacheIt->hasTxPower)
+        txPowerText = QStringLiteral("%1 dBm").arg(cacheIt->txPowerDbm);
+
+    const bool isWindowsCachedOnly = (!hasLiveWinRt && effectiveRssi == 0);
+
+    QString advType;
+    if (hasLiveWinRt && !cacheIt->advType.isEmpty()) {
+        advType = cacheIt->advType;
+        if (cacheIt->hasScanResponse && advType != QStringLiteral("SCAN_RSP"))
+            advType += QStringLiteral(" + SCAN_RSP");
+    } else if (isWindowsCachedOnly) {
+        advType = QStringLiteral("Cached (Windows)");
+    } else {
+        advType = QStringLiteral("LE Adv");
+    }
+
+    const QString addressType = (hasLiveWinRt && !cacheIt->addressType.isEmpty())
+                                    ? cacheIt->addressType
+                                    : (isWindowsCachedOnly ? QStringLiteral("Paired/Cached") : QStringLiteral("LE"));
+
+    QVariantMap device;
+    device.insert(QStringLiteral("name"), resolvedName);
+    device.insert(QStringLiteral("address"), address);
+    device.insert(QStringLiteral("rssi"), effectiveRssi);
+    device.insert(QStringLiteral("bonded"), isWindowsCachedOnly);
+    device.insert(QStringLiteral("connectable"), isConnectable);
+    device.insert(QStringLiteral("lastSeenMs"), effectiveInterval);
+    device.insert(QStringLiteral("updatedAt"), nowTimestamp());
+    device.insert(QStringLiteral("manufacturer"), parsed.manufacturerSummary);
+    device.insert(QStringLiteral("advDataHex"), parsed.advDataPreview);
+    device.insert(QStringLiteral("rawAdvHex"), parsed.rawPacketHex);
+    device.insert(QStringLiteral("adRecords"), parsed.adRecords);
+    device.insert(QStringLiteral("serviceCount"), parsed.serviceCount);
+    device.insert(QStringLiteral("servicesSummary"), parsed.servicesSummary);
+    device.insert(QStringLiteral("advType"), advType);
+    device.insert(QStringLiteral("addressType"), addressType);
+    device.insert(QStringLiteral("txPower"), txPowerText);
+    device.insert(QStringLiteral("flagsText"), parsed.flagsText);
+    device.insert(QStringLiteral("isIBeacon"), parsed.isIBeacon);
+    device.insert(QStringLiteral("packetCount"),
+                  hasLiveWinRt ? cacheIt->packetCount : (isWindowsCachedOnly ? 0 : 1));
+    return device;
+}
+
 QVariantMap BleService::toDeviceMap(const QBluetoothDeviceInfo &info, int advIntervalMs) const
 {
-    QVariantMap device;
-    device.insert(QStringLiteral("name"), deviceDisplayName(info));
-    device.insert(QStringLiteral("address"), deviceDisplayAddress(info));
-    device.insert(QStringLiteral("rssi"), info.rssi());
-    device.insert(QStringLiteral("bonded"), false);
-    device.insert(QStringLiteral("connectable"), maybeLeDevice(info));
-    device.insert(QStringLiteral("lastSeenMs"), advIntervalMs);
-    device.insert(QStringLiteral("updatedAt"), nowTimestamp());
+    return buildAdvDeviceMap(deviceDisplayAddress(info),
+                             deviceDisplayName(info),
+                             info.rssi(),
+                             maybeLeDevice(info),
+                             advIntervalMs,
+                             &info);
+}
 
-    QStringList manuList;
-    QStringList advHexParts;
-    const auto manuData = info.manufacturerData();
-    for (auto it = manuData.cbegin(); it != manuData.cend(); ++it) {
-        const quint16 cid = it.key();
-        const QString cname = GattUuidRegistry::companyName(cid);
-        if (!manuList.contains(cname))
-            manuList << cname;
-        if (!it.value().isEmpty()) {
-            advHexParts << (QStringLiteral("%1:").arg(cid, 4, 16, QLatin1Char('0')).toUpper()
-                            + ProtocolUtils::formatHex(it.value()));
+void BleService::onWinRtAdvertisement(const WinRtBleAdvPacket &pkt)
+{
+    if (!m_scanning || pkt.address.isEmpty())
+        return;
+
+    const QString normAddr = pkt.address.toUpper();
+    const qint64 nowMs = m_scanClock.isValid() ? m_scanClock.elapsed() : 0;
+
+    CachedAdvState &st = m_advCache[normAddr];
+    if (st.lastSeenMs >= 0) {
+        const int delta = static_cast<int>(qMax<qint64>(0, nowMs - st.lastSeenMs));
+        if (delta > 0)
+            st.lastIntervalMs = delta;
+    }
+    st.lastSeenMs = nowMs;
+    st.lastRssi = pkt.rssi;
+    ++st.packetCount;
+
+    if (pkt.advType == QStringLiteral("SCAN_RSP")) {
+        st.hasScanResponse = true;
+        if (st.advType.isEmpty())
+            st.advType = pkt.advType;
+    } else if (!pkt.advType.isEmpty()) {
+        st.advType = pkt.advType;
+    }
+
+    if (!pkt.addressType.isEmpty())
+        st.addressType = pkt.addressType;
+    if (pkt.hasConnectableFlag) {
+        st.connectable = pkt.connectable;
+        st.hasConnectable = true;
+    }
+    if (pkt.hasTxPower) {
+        st.hasTxPower = true;
+        st.txPowerDbm = pkt.txPowerDbm;
+    }
+
+    const bool isScanRsp = (pkt.advType == QStringLiteral("SCAN_RSP"));
+    for (BleAdSection sec : pkt.sections) {
+        sec.fromScanResponse = isScanRsp;
+        st.mergedSections.insert(adSectionMergeKey(sec), sec);
+        if (sec.type == 0x09u || (sec.type == 0x08u && st.lastKnownName.isEmpty())) {
+            const QString nm = QString::fromUtf8(sec.data).trimmed();
+            if (!nm.isEmpty())
+                st.lastKnownName = nm;
         }
     }
-    const auto svcData = info.serviceData();
-    for (auto it = svcData.cbegin(); it != svcData.cend(); ++it) {
-        if (!it.value().isEmpty()) {
-            advHexParts << (GattUuidRegistry::formatUuidShort(it.key())
-                            + QLatin1Char(':') + ProtocolUtils::formatHex(it.value()));
-        }
-    }
-    device.insert(QStringLiteral("manufacturer"), manuList.join(QStringLiteral(", ")));
-    device.insert(QStringLiteral("advDataHex"), advHexParts.join(QStringLiteral(" | ")));
 
-    QStringList svcList;
-    const auto advServices = info.serviceUuids();
-    for (const auto &su : advServices)
-        svcList << GattUuidRegistry::formatUuidShort(su);
-    device.insert(QStringLiteral("serviceCount"), advServices.size());
-    device.insert(QStringLiteral("servicesSummary"), svcList.join(QStringLiteral(", ")));
-    return device;
+    emit deviceDiscovered(QVariant(buildAdvDeviceMap(pkt.address,
+                                                     st.lastKnownName,
+                                                     pkt.rssi,
+                                                     st.hasConnectable ? st.connectable : true,
+                                                     st.lastIntervalMs,
+                                                     nullptr)));
 }
 
 void BleService::ensureDiscoveryAgent()
@@ -749,9 +962,10 @@ void BleService::onDeviceUpdated(const QBluetoothDeviceInfo &info, QBluetoothDev
 
 void BleService::onDiscoveryFinished()
 {
+    m_winrtWatcher.stop();
     m_scanning = false;
     emit ioEvent(QStringLiteral("Event"), QStringLiteral("BLE"), QStringLiteral("ScanFinished"), QStringLiteral("OK"),
-                 QStringLiteral("discovered=%1").arg(m_discoveredDevices.size()));
+                 QStringLiteral("discovered=%1").arg(qMax(m_discoveredDevices.size(), m_advCache.size())));
     emit scanStateChanged(false);
 }
 

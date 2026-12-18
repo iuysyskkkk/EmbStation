@@ -5,11 +5,14 @@
 #include <algorithm>
 #include <cmath>
 
+namespace {
+constexpr int kMaxMarkers = 2000;
+}
+
 ScopeDataStore::ScopeDataStore(QObject *parent)
     : QObject(parent)
 {
-    m_timestamps.fill(0.0, m_capacity);
-    addGroup(QStringLiteral("Group 1"));
+    addGroup(QStringLiteral("Group 1"), ScopeGroupKind::AnalogPlot);
     loadDefaultMotorCommands();
 }
 
@@ -31,68 +34,154 @@ QColor ScopeDataStore::defaultColorForChannel(int index)
     return QColor(QString::fromLatin1(kPalette[qMax(0, index) % n]));
 }
 
-inline int ScopeDataStore::physicalIndex(int logicalIndex) const
+inline int ScopeDataStore::physicalIndex(const ScopeStreamBuffer &sb, int logicalIndex) const
 {
-    const int start = (m_head - m_count + m_capacity) % m_capacity;
-    return (start + logicalIndex) % m_capacity;
+    const int start = (sb.head - sb.count + sb.capacity) % sb.capacity;
+    return (start + logicalIndex) % sb.capacity;
 }
 
-double ScopeDataStore::timestampAt(int logicalIndex) const
+uint8_t ScopeDataStore::primaryStreamId() const
 {
-    if (logicalIndex < 0 || logicalIndex >= m_count)
-        return 0.0;
-    return m_timestamps.at(physicalIndex(logicalIndex));
+    if (m_streams.contains(0))
+        return 0;
+    if (!m_streams.isEmpty())
+        return m_streams.constBegin().key();
+    return 0;
 }
 
-double ScopeDataStore::valueAt(int channelIndex, int logicalIndex) const
+const ScopeStreamBuffer *ScopeDataStore::stream(uint8_t streamId) const
 {
-    if (channelIndex < 0 || channelIndex >= m_channels.size() || logicalIndex < 0 || logicalIndex >= m_count)
-        return 0.0;
-    const ScopeChannel &ch = m_channels.at(channelIndex);
-    return ch.buffer.at(physicalIndex(logicalIndex)) * ch.scale + ch.offset;
+    const auto it = m_streams.constFind(streamId);
+    return (it == m_streams.constEnd()) ? nullptr : &it.value();
 }
 
-int ScopeDataStore::findIndexForTimestamp(double t) const
+ScopeStreamBuffer &ScopeDataStore::ensureStream(uint8_t streamId)
 {
-    if (m_count == 0)
-        return -1;
-    int lo = 0;
-    int hi = m_count - 1;
-    while (lo < hi) {
-        const int mid = lo + (hi - lo) / 2;
-        if (timestampAt(mid) < t)
-            lo = mid + 1;
-        else
-            hi = mid;
+    auto it = m_streams.find(streamId);
+    if (it != m_streams.end())
+        return it.value();
+
+    ScopeStreamBuffer sb;
+    sb.streamId = streamId;
+    sb.name = QStringLiteral("Stream %1").arg(streamId);
+    sb.capacity = m_defaultCapacity;
+    sb.timestamps.fill(0.0, sb.capacity);
+    return m_streams.insert(streamId, std::move(sb)).value();
+}
+
+int ScopeDataStore::resolveOrCreateGroup(const QString &groupName, ScopeGroupKind preferredKind)
+{
+    const QString trimmed = groupName.trimmed();
+    if (trimmed.isEmpty()) {
+        if (m_groups.isEmpty())
+            return addGroup(QStringLiteral("Group 1"), preferredKind);
+        return m_groups.first().id;
     }
-    return lo;
+
+    const int existingId = findGroupByName(trimmed);
+    if (existingId >= 0)
+        return existingId;
+
+    // Reuse untouched empty default "Group 1" so schema-driven setup stays clean
+    if (m_groups.size() == 1 && m_channels.isEmpty() && m_groups.first().name == QStringLiteral("Group 1")) {
+        m_groups[0].name = trimmed;
+        m_groups[0].kind = preferredKind;
+        emit structureChanged();
+        return m_groups[0].id;
+    }
+
+    return addGroup(trimmed, preferredKind);
 }
 
-void ScopeDataStore::ensureChannelCount(int count, const QStringList &names)
+void ScopeDataStore::configureStream(const ScopeStreamSchema &schema)
 {
-    const int capped = qBound(0, count, 32);
-    bool changed = false;
-    const int defaultGroupId = m_groups.isEmpty() ? addGroup(QStringLiteral("Group 1")) : m_groups.first().id;
+    ScopeStreamBuffer &sb = ensureStream(schema.streamId);
+    sb.name = schema.streamName.trimmed().isEmpty()
+                  ? QStringLiteral("Stream %1").arg(schema.streamId)
+                  : schema.streamName.trimmed();
+    sb.isEventMode = schema.isEventMode;
+    sb.sampleRateHz = schema.sampleRateHz;
 
-    while (m_channels.size() < capped) {
-        const int idx = m_channels.size();
+    const int targetChCount = qBound(0, schema.channels.size(), 64);
+    for (int localIdx = 0; localIdx < targetChCount; ++localIdx) {
+        const ScopeChannelSpec &spec = schema.channels.at(localIdx);
+        const ScopeGroupKind prefKind = (spec.kind == ScopeChannelKind::Analog)
+                                            ? ScopeGroupKind::AnalogPlot
+                                            : ScopeGroupKind::LogicTracks;
+        const int targetGroupId = resolveOrCreateGroup(spec.groupName, prefKind);
+
+        int globalIdx = -1;
+        if (localIdx < sb.channelIndices.size()) {
+            globalIdx = sb.channelIndices.at(localIdx);
+        } else {
+            ScopeChannel ch;
+            ch.index = m_channels.size();
+            ch.streamId = schema.streamId;
+            ch.localIndex = localIdx;
+            ch.color = spec.color.isValid() ? spec.color : defaultColorForChannel(ch.index);
+            ch.buffer.fill(0.0, sb.capacity);
+            globalIdx = ch.index;
+            m_channels.push_back(std::move(ch));
+            sb.channelIndices.push_back(globalIdx);
+        }
+
+        ScopeChannel &ch = m_channels[globalIdx];
+        ch.kind = spec.kind;
+        ch.name = spec.name.trimmed().isEmpty()
+                      ? QStringLiteral("S%1_CH%2").arg(schema.streamId).arg(localIdx)
+                      : spec.name.trimmed();
+        ch.unit = spec.unit.trimmed();
+        if (spec.color.isValid())
+            ch.color = spec.color;
+        ch.groupId = targetGroupId;
+        ch.scale = (std::abs(spec.scale) > 1e-12 && std::isfinite(spec.scale)) ? spec.scale : 1.0;
+        ch.offset = std::isfinite(spec.offset) ? spec.offset : 0.0;
+        ch.stateMap = spec.stateMap;
+    }
+
+    emit structureChanged();
+    emit axesChanged();
+}
+
+void ScopeDataStore::ensureStreamChannels(uint8_t streamId, int count, const QStringList &names)
+{
+    const int capped = qBound(0, count, 64);
+    ScopeStreamBuffer &sb = ensureStream(streamId);
+    bool changed = false;
+
+    const int defaultGroupId = m_groups.isEmpty()
+                                   ? addGroup(QStringLiteral("Group 1"), ScopeGroupKind::AnalogPlot)
+                                   : m_groups.first().id;
+
+    while (sb.channelIndices.size() < capped) {
+        const int localIdx = sb.channelIndices.size();
+        const int globalIdx = m_channels.size();
         ScopeChannel ch;
-        ch.index = idx;
-        ch.name = (idx < names.size() && !names.at(idx).isEmpty())
-                      ? names.at(idx)
-                      : QStringLiteral("CH%1").arg(idx);
-        ch.color = defaultColorForChannel(idx);
+        ch.index = globalIdx;
+        ch.streamId = streamId;
+        ch.localIndex = localIdx;
+        ch.kind = ScopeChannelKind::Analog;
+        ch.name = (localIdx < names.size() && !names.at(localIdx).isEmpty())
+                      ? names.at(localIdx)
+                      : (streamId == 0 ? QStringLiteral("CH%1").arg(localIdx)
+                                       : QStringLiteral("S%1_CH%2").arg(streamId).arg(localIdx));
+        ch.color = defaultColorForChannel(globalIdx);
         ch.groupId = defaultGroupId;
-        ch.buffer.fill(0.0, m_capacity);
+        ch.buffer.fill(0.0, sb.capacity);
         m_channels.push_back(std::move(ch));
+        sb.channelIndices.push_back(globalIdx);
         changed = true;
     }
 
-    // Auto-name default "CHx" channels if protocol starts providing named labels
-    for (int i = 0; i < qMin(names.size(), m_channels.size()); ++i) {
+    // Auto-name default "CHx" channels if protocol provides inline names
+    for (int i = 0; i < qMin(names.size(), sb.channelIndices.size()); ++i) {
         const QString &incoming = names.at(i);
-        if (!incoming.isEmpty() && m_channels[i].name == QStringLiteral("CH%1").arg(i)) {
-            m_channels[i].name = incoming;
+        if (incoming.isEmpty())
+            continue;
+        ScopeChannel &ch = m_channels[sb.channelIndices.at(i)];
+        if (ch.name == QStringLiteral("CH%1").arg(i)
+            || ch.name == QStringLiteral("S%1_CH%2").arg(streamId).arg(i)) {
+            ch.name = incoming;
             changed = true;
         }
     }
@@ -101,52 +190,273 @@ void ScopeDataStore::ensureChannelCount(int count, const QStringList &names)
         emit structureChanged();
 }
 
-void ScopeDataStore::appendSamples(const QVector<TelemetrySample> &samples)
+void ScopeDataStore::pushBatch(ScopeSampleBatch &&batch)
 {
-    if (samples.isEmpty())
+    if (batch.frameCount == 0 || batch.channelCount == 0)
         return;
 
-    for (const TelemetrySample &s : samples) {
-        if (s.values.isEmpty())
-            continue;
-        ensureChannelCount(s.values.size(), s.channelNames);
+    ensureStreamChannels(batch.streamId, batch.channelCount, batch.channelNames);
+    ScopeStreamBuffer &sb = ensureStream(batch.streamId);
+    const int chInStream = sb.channelIndices.size();
+    const int nFrames = static_cast<int>(batch.frameCount);
+    const int nBatchCh = static_cast<int>(batch.channelCount);
 
-        m_timestamps[m_head] = s.timestampSec;
-        for (int c = 0; c < m_channels.size(); ++c) {
-            const double raw = (c < s.values.size()) ? s.values.at(c) : m_channels[c].latestValue;
-            m_channels[c].buffer[m_head] = raw;
-            m_channels[c].latestValue = raw;
+    for (int f = 0; f < nFrames; ++f) {
+        const double ts = (f < batch.timestampsSec.size()) ? batch.timestampsSec.at(f) : m_latestTimeSec;
+        sb.timestamps[sb.head] = ts;
+
+        const int rowBase = f * nBatchCh;
+        for (int c = 0; c < chInStream; ++c) {
+            ScopeChannel &ch = m_channels[sb.channelIndices.at(c)];
+            const double raw = (c < nBatchCh && (rowBase + c) < batch.values.size())
+                                   ? batch.values.at(rowBase + c)
+                                   : ch.latestValue;
+            ch.buffer[sb.head] = raw;
+            ch.latestValue = raw;
         }
-        m_head = (m_head + 1) % m_capacity;
-        if (m_count < m_capacity)
-            ++m_count;
+
+        sb.head = (sb.head + 1) % sb.capacity;
+        if (sb.count < sb.capacity)
+            ++sb.count;
+
+        if (!m_hasLatestTime || ts > m_latestTimeSec) {
+            m_hasLatestTime = true;
+            m_latestTimeSec = ts;
+        }
     }
 
-    if (m_followLive && m_count > 0) {
-        const double latestT = timestampAt(m_count - 1);
+    if (m_followLive && m_hasLatestTime) {
         const double win = qMax(0.02, m_xMax - m_xMin);
-        m_xMax = latestT;
-        m_xMin = latestT - win;
+        m_xMax = m_latestTimeSec;
+        m_xMin = m_latestTimeSec - win;
     }
 
     emit dataUpdated();
 }
 
+void ScopeDataStore::pushMarker(const ScopeEventMarker &marker)
+{
+    if (m_markers.size() >= kMaxMarkers)
+        m_markers.removeFirst();
+    m_markers.push_back(marker);
+    if (!m_hasLatestTime || marker.timestampSec > m_latestTimeSec) {
+        m_hasLatestTime = true;
+        m_latestTimeSec = marker.timestampSec;
+    }
+    emit markersChanged();
+    emit dataUpdated();
+}
+
+void ScopeDataStore::reportDrop(uint8_t streamId, uint32_t droppedFrames)
+{
+    Q_UNUSED(streamId)
+    m_droppedFrames += droppedFrames;
+}
+
+void ScopeDataStore::reportCrcError(uint32_t count)
+{
+    m_crcErrors += count;
+}
+
+void ScopeDataStore::appendSamples(const QVector<TelemetrySample> &samples)
+{
+    if (samples.isEmpty())
+        return;
+
+    int maxCh = 0;
+    QStringList names;
+    for (const TelemetrySample &s : samples) {
+        maxCh = qMax(maxCh, s.values.size());
+        if (names.isEmpty() && !s.channelNames.isEmpty())
+            names = s.channelNames;
+    }
+    if (maxCh <= 0)
+        return;
+
+    ScopeSampleBatch batch;
+    batch.streamId = 0;
+    batch.frameCount = static_cast<uint32_t>(samples.size());
+    batch.channelCount = static_cast<uint16_t>(maxCh);
+    batch.channelNames = names;
+    batch.timestampsSec.reserve(samples.size());
+    batch.values.reserve(samples.size() * maxCh);
+
+    for (const TelemetrySample &s : samples) {
+        batch.timestampsSec.push_back(s.timestampSec);
+        for (int c = 0; c < maxCh; ++c)
+            batch.values.push_back((c < s.values.size()) ? s.values.at(c) : 0.0);
+    }
+
+    pushBatch(std::move(batch));
+}
+
 void ScopeDataStore::clearData()
 {
-    m_head = 0;
-    m_count = 0;
-    m_timestamps.fill(0.0, m_capacity);
+    for (auto it = m_streams.begin(); it != m_streams.end(); ++it) {
+        it->head = 0;
+        it->count = 0;
+        it->timestamps.fill(0.0, it->capacity);
+    }
     for (ScopeChannel &ch : m_channels) {
-        ch.buffer.fill(0.0, m_capacity);
+        ch.buffer.fill(0.0, ch.buffer.size());
         ch.latestValue = 0.0;
     }
+    m_markers.clear();
+    m_hasLatestTime = false;
+    m_latestTimeSec = 0.0;
+    m_droppedFrames = 0;
+    m_crcErrors = 0;
+
     const double win = qMax(0.5, m_xMax - m_xMin);
     m_xMin = 0.0;
     m_xMax = win;
     m_followLive = true;
+
+    emit markersChanged();
     emit dataUpdated();
     emit axesChanged();
+}
+
+void ScopeDataStore::resetAll()
+{
+    m_streams.clear();
+    m_channels.clear();
+    m_markers.clear();
+    m_groups.clear();
+    m_nextGroupId = 1;
+    m_hasLatestTime = false;
+    m_latestTimeSec = 0.0;
+    m_droppedFrames = 0;
+    m_crcErrors = 0;
+    addGroup(QStringLiteral("Group 1"), ScopeGroupKind::AnalogPlot);
+    m_xMin = 0.0;
+    m_xMax = 10.0;
+    m_followLive = true;
+    emit markersChanged();
+    emit structureChanged();
+    emit axesChanged();
+    emit dataUpdated();
+}
+
+int ScopeDataStore::totalSampleCount() const
+{
+    int sum = 0;
+    for (auto it = m_streams.constBegin(); it != m_streams.constEnd(); ++it)
+        sum += it->count;
+    return sum;
+}
+
+int ScopeDataStore::streamSampleCount(uint8_t streamId) const
+{
+    const auto it = m_streams.constFind(streamId);
+    return (it == m_streams.constEnd()) ? 0 : it->count;
+}
+
+double ScopeDataStore::streamTimestampAt(uint8_t streamId, int logicalIndex) const
+{
+    const auto it = m_streams.constFind(streamId);
+    if (it == m_streams.constEnd() || logicalIndex < 0 || logicalIndex >= it->count)
+        return 0.0;
+    return it->timestamps.at(physicalIndex(*it, logicalIndex));
+}
+
+int ScopeDataStore::streamFindIndexForTimestamp(uint8_t streamId, double t) const
+{
+    const auto it = m_streams.constFind(streamId);
+    if (it == m_streams.constEnd() || it->count == 0)
+        return -1;
+    int lo = 0;
+    int hi = it->count - 1;
+    while (lo < hi) {
+        const int mid = lo + (hi - lo) / 2;
+        if (it->timestamps.at(physicalIndex(*it, mid)) < t)
+            lo = mid + 1;
+        else
+            hi = mid;
+    }
+    return lo;
+}
+
+int ScopeDataStore::streamFindHoldIndexForTimestamp(uint8_t streamId, double t) const
+{
+    const auto it = m_streams.constFind(streamId);
+    if (it == m_streams.constEnd() || it->count == 0)
+        return -1;
+    if (it->timestamps.at(physicalIndex(*it, 0)) > t)
+        return -1;
+    int lo = 0;
+    int hi = it->count - 1;
+    while (lo < hi) {
+        const int mid = lo + (hi - lo + 1) / 2;
+        if (it->timestamps.at(physicalIndex(*it, mid)) <= t)
+            lo = mid;
+        else
+            hi = mid - 1;
+    }
+    return lo;
+}
+
+double ScopeDataStore::channelValueAt(int channelIndex, int logicalIndex) const
+{
+    if (channelIndex < 0 || channelIndex >= m_channels.size())
+        return 0.0;
+    const ScopeChannel &ch = m_channels.at(channelIndex);
+    const auto it = m_streams.constFind(ch.streamId);
+    if (it == m_streams.constEnd() || logicalIndex < 0 || logicalIndex >= it->count)
+        return 0.0;
+    const double raw = ch.buffer.at(physicalIndex(*it, logicalIndex));
+    if (ch.kind == ScopeChannelKind::Analog)
+        return raw * ch.scale + ch.offset;
+    return raw;
+}
+
+double ScopeDataStore::channelTimestampAt(int channelIndex, int logicalIndex) const
+{
+    if (channelIndex < 0 || channelIndex >= m_channels.size())
+        return 0.0;
+    return streamTimestampAt(m_channels.at(channelIndex).streamId, logicalIndex);
+}
+
+QString ScopeDataStore::formatChannelValue(int channelIndex, double val) const
+{
+    if (channelIndex < 0 || channelIndex >= m_channels.size())
+        return QString();
+    const ScopeChannel &ch = m_channels.at(channelIndex);
+    if (ch.kind == ScopeChannelKind::Logic)
+        return (val >= 0.5) ? QStringLiteral("HIGH") : QStringLiteral("LOW");
+    if (ch.kind == ScopeChannelKind::State) {
+        const int key = static_cast<int>(std::llround(val));
+        const auto it = ch.stateMap.constFind(key);
+        if (it != ch.stateMap.constEnd())
+            return it.value();
+        return QString::number(key);
+    }
+    const QString num = QString::number(val, 'f', 2);
+    return ch.unit.isEmpty() ? num : QStringLiteral("%1 %2").arg(num, ch.unit);
+}
+
+QString ScopeDataStore::channelLatestFormatted(int channelIndex) const
+{
+    if (channelIndex < 0 || channelIndex >= m_channels.size())
+        return QString();
+    const ScopeChannel &ch = m_channels.at(channelIndex);
+    const double val = (ch.kind == ScopeChannelKind::Analog) ? (ch.latestValue * ch.scale + ch.offset) : ch.latestValue;
+    return formatChannelValue(channelIndex, val);
+}
+
+int ScopeDataStore::sampleCount() const
+{
+    return streamSampleCount(primaryStreamId());
+}
+
+double ScopeDataStore::timestampAt(int logicalIndex) const
+{
+    return streamTimestampAt(primaryStreamId(), logicalIndex);
+}
+
+int ScopeDataStore::findIndexForTimestamp(double t) const
+{
+    return streamFindIndexForTimestamp(primaryStreamId(), t);
 }
 
 int ScopeDataStore::groupIndexById(int groupId) const
@@ -158,11 +468,24 @@ int ScopeDataStore::groupIndexById(int groupId) const
     return -1;
 }
 
-int ScopeDataStore::addGroup(const QString &name)
+int ScopeDataStore::findGroupByName(const QString &name) const
+{
+    for (const ScopeGroup &g : m_groups) {
+        if (g.name.compare(name, Qt::CaseInsensitive) == 0)
+            return g.id;
+    }
+    return -1;
+}
+
+int ScopeDataStore::addGroup(const QString &name, ScopeGroupKind kind)
 {
     ScopeGroup g;
     g.id = m_nextGroupId++;
-    g.name = name.trimmed().isEmpty() ? QStringLiteral("Group %1").arg(g.id) : name.trimmed();
+    g.kind = kind;
+    g.name = name.trimmed().isEmpty()
+                 ? (kind == ScopeGroupKind::LogicTracks ? QStringLiteral("Logic %1").arg(g.id)
+                                                        : QStringLiteral("Group %1").arg(g.id))
+                 : name.trimmed();
     m_groups.push_back(std::move(g));
     emit structureChanged();
     return m_groups.last().id;
@@ -182,7 +505,7 @@ bool ScopeDataStore::renameGroup(int groupId, const QString &name)
 bool ScopeDataStore::removeGroup(int groupId)
 {
     if (m_groups.size() <= 1)
-        return false; // Always keep at least one plot group
+        return false;
     const int idx = groupIndexById(groupId);
     if (idx < 0)
         return false;
@@ -195,6 +518,16 @@ bool ScopeDataStore::removeGroup(int groupId)
     }
     emit structureChanged();
     return true;
+}
+
+void ScopeDataStore::setGroupKind(int groupId, ScopeGroupKind kind)
+{
+    const int idx = groupIndexById(groupId);
+    if (idx < 0 || m_groups[idx].kind == kind)
+        return;
+    m_groups[idx].kind = kind;
+    emit structureChanged();
+    emit dataUpdated();
 }
 
 void ScopeDataStore::setGroupAutoY(int groupId, bool autoY)
@@ -238,7 +571,6 @@ void ScopeDataStore::moveChannelToGroup(int channelIndex, int targetGroupId)
     if (m_channels[channelIndex].groupId == targetGroupId)
         return;
     m_channels[channelIndex].groupId = targetGroupId;
-    // Re-enable autoY on target group if it was untouched so user immediately sees the newly dropped curve
     const int gIdx = groupIndexById(targetGroupId);
     if (gIdx >= 0 && m_groups[gIdx].autoY)
         emit axesChanged();
@@ -337,18 +669,17 @@ void ScopeDataStore::setFollowLive(bool follow)
     if (m_followLive == follow)
         return;
     m_followLive = follow;
-    if (m_followLive && m_count > 0) {
-        const double latestT = timestampAt(m_count - 1);
+    if (m_followLive && m_hasLatestTime) {
         const double win = qMax(0.02, m_xMax - m_xMin);
-        m_xMax = latestT;
-        m_xMin = latestT - win;
+        m_xMax = m_latestTimeSec;
+        m_xMin = m_latestTimeSec - win;
     }
     emit axesChanged();
 }
 
 void ScopeDataStore::setXRange(double xMin, double xMax)
 {
-    if (!std::isfinite(xMin) || !std::isfinite(xMax) || xMax - xMin < 0.01)
+    if (!std::isfinite(xMin) || !std::isfinite(xMax) || xMax - xMin < 0.0001)
         return;
     m_xMin = xMin;
     m_xMax = xMax;
@@ -357,13 +688,11 @@ void ScopeDataStore::setXRange(double xMin, double xMax)
 
 void ScopeDataStore::zoomXAt(double anchorX, double factor)
 {
-    const double curSpan = qMax(0.01, m_xMax - m_xMin);
-    const double newSpan = qBound(0.02, curSpan * factor, 3600.0);
-    if (m_followLive && m_count > 0) {
-        // Keep right edge pinned to live data while zooming X window
-        const double latestT = timestampAt(m_count - 1);
-        m_xMax = latestT;
-        m_xMin = latestT - newSpan;
+    const double curSpan = qMax(0.0005, m_xMax - m_xMin);
+    const double newSpan = qBound(0.001, curSpan * factor, 3600.0);
+    if (m_followLive && m_hasLatestTime) {
+        m_xMax = m_latestTimeSec;
+        m_xMin = m_latestTimeSec - newSpan;
     } else {
         const double ratio = qBound(0.0, (anchorX - m_xMin) / curSpan, 1.0);
         m_xMin = anchorX - ratio * newSpan;
@@ -386,10 +715,9 @@ void ScopeDataStore::resetAllAxes()
 {
     m_followLive = true;
     const double win = 10.0;
-    if (m_count > 0) {
-        const double latestT = timestampAt(m_count - 1);
-        m_xMax = latestT;
-        m_xMin = latestT - win;
+    if (m_hasLatestTime) {
+        m_xMax = m_latestTimeSec;
+        m_xMin = m_latestTimeSec - win;
     } else {
         m_xMin = 0.0;
         m_xMax = win;
@@ -411,18 +739,187 @@ void ScopeDataStore::setCrosshair(bool active, double xSec)
 
 void ScopeDataStore::applySmartMotorGrouping()
 {
-    // Convenient one-click grouping for 6-channel Motor FOC demo (Current / Speed / Bus&Temp)
     m_groups.clear();
     m_nextGroupId = 1;
-    const int gCur = addGroup(QStringLiteral("Current (A)"));
-    const int gSpd = addGroup(QStringLiteral("Speed (RPM)"));
-    const int gAux = addGroup(QStringLiteral("Bus (V) & Temp (°C)"));
+    const int gCur = addGroup(QStringLiteral("Current (A)"), ScopeGroupKind::AnalogPlot);
+    const int gSpd = addGroup(QStringLiteral("Speed (RPM)"), ScopeGroupKind::AnalogPlot);
+    const int gAux = addGroup(QStringLiteral("Bus (V) & Temp (°C)"), ScopeGroupKind::AnalogPlot);
+    int gLogic = -1;
 
     for (int i = 0; i < m_channels.size(); ++i) {
-        if (i == 0 || i == 1) m_channels[i].groupId = gCur;
-        else if (i == 2 || i == 3) m_channels[i].groupId = gSpd;
-        else m_channels[i].groupId = gAux;
+        if (m_channels[i].kind != ScopeChannelKind::Analog) {
+            if (gLogic < 0)
+                gLogic = addGroup(QStringLiteral("Logic & FSM"), ScopeGroupKind::LogicTracks);
+            m_channels[i].groupId = gLogic;
+        } else if (m_channels[i].localIndex == 0 || m_channels[i].localIndex == 1) {
+            m_channels[i].groupId = gCur;
+        } else if (m_channels[i].localIndex == 2 || m_channels[i].localIndex == 3) {
+            m_channels[i].groupId = gSpd;
+        } else {
+            m_channels[i].groupId = gAux;
+        }
     }
+    emit structureChanged();
+    emit axesChanged();
+}
+
+int ScopeDataStore::createGroupWithChannel(int channelIndex, const QString &name)
+{
+    if (channelIndex < 0 || channelIndex >= m_channels.size())
+        return -1;
+    const ScopeChannel &ch = m_channels.at(channelIndex);
+    const ScopeGroupKind kind = (ch.kind == ScopeChannelKind::Analog)
+                                    ? ScopeGroupKind::AnalogPlot
+                                    : ScopeGroupKind::LogicTracks;
+    const QString groupName = name.trimmed().isEmpty() ? ch.name : name.trimmed();
+    const int gid = addGroup(groupName, kind);
+    m_channels[channelIndex].groupId = gid;
+    emit structureChanged();
+    emit axesChanged();
+    return gid;
+}
+
+void ScopeDataStore::autoGroupByValueRange()
+{
+    if (m_channels.isEmpty())
+        return;
+
+    struct AnalogStat {
+        int chIndex = 0;
+        double minVal = 0.0;
+        double maxVal = 0.0;
+        double scaleMetric = 1.0; // max(|min|, |max|, span)
+        double logMag = 0.0;
+    };
+
+    QVector<AnalogStat> analogs;
+    QVector<int> logics;
+
+    for (int c = 0; c < m_channels.size(); ++c) {
+        const ScopeChannel &ch = m_channels.at(c);
+        if (ch.kind != ScopeChannelKind::Analog) {
+            logics.push_back(c);
+            continue;
+        }
+
+        const int sCount = streamSampleCount(ch.streamId);
+        double lo = 0.0;
+        double hi = 0.0;
+        bool hasAny = false;
+        if (sCount > 0) {
+            // Prefer visible X window samples; fallback to all samples in stream
+            int iStart = qMax(0, streamFindIndexForTimestamp(ch.streamId, m_xMin));
+            int iEnd = qMin(sCount - 1, streamFindIndexForTimestamp(ch.streamId, m_xMax));
+            if (iEnd < iStart) {
+                iStart = 0;
+                iEnd = sCount - 1;
+            }
+            const int stride = qMax(1, (iEnd - iStart + 1) / 1000);
+            for (int i = iStart; i <= iEnd; i += stride) {
+                const double v = channelValueAt(c, i);
+                if (!std::isfinite(v))
+                    continue;
+                if (!hasAny) {
+                    lo = hi = v;
+                    hasAny = true;
+                } else {
+                    lo = qMin(lo, v);
+                    hi = qMax(hi, v);
+                }
+            }
+        }
+        if (!hasAny) {
+            lo = hi = ch.latestValue * ch.scale + ch.offset;
+        }
+
+        const double span = hi - lo;
+        const double peak = qMax(std::abs(lo), std::abs(hi));
+        const double metric = qMax(1e-3, qMax(peak, span));
+        analogs.push_back({ c, lo, hi, metric, std::log10(metric) });
+    }
+
+    // Sort analog channels by magnitude (log10) and cluster channels within ~0.85 decades (~7x ratio)
+    std::sort(analogs.begin(), analogs.end(), [](const AnalogStat &a, const AnalogStat &b) {
+        return a.logMag < b.logMag;
+    });
+
+    struct Cluster {
+        QVector<AnalogStat> members;
+        double anchorLogMag = 0.0;
+        double lo = 0.0;
+        double hi = 0.0;
+    };
+    QVector<Cluster> clusters;
+    constexpr double kMaxLogGap = 0.85; // ~7x magnitude ratio keeps compatible ranges stacked together
+
+    for (const AnalogStat &st : analogs) {
+        if (clusters.isEmpty() || (st.logMag - clusters.last().anchorLogMag) > kMaxLogGap) {
+            Cluster cl;
+            cl.anchorLogMag = st.logMag;
+            cl.lo = st.minVal;
+            cl.hi = st.maxVal;
+            cl.members.push_back(st);
+            clusters.push_back(std::move(cl));
+        } else {
+            Cluster &cl = clusters.last();
+            cl.members.push_back(st);
+            cl.lo = qMin(cl.lo, st.minVal);
+            cl.hi = qMax(cl.hi, st.maxVal);
+            // Smooth cluster anchor slightly toward mean
+            double sumLog = 0.0;
+            for (const auto &m : cl.members)
+                sumLog += m.logMag;
+            cl.anchorLogMag = sumLog / static_cast<double>(cl.members.size());
+        }
+    }
+
+    m_groups.clear();
+    m_nextGroupId = 1;
+
+    auto fmtShort = [](double v) -> QString {
+        const double a = std::abs(v);
+        if (a >= 100.0) return QString::number(v, 'f', 0);
+        if (a >= 10.0) return QString::number(v, 'f', 1);
+        return QString::number(v, 'f', 2);
+    };
+
+    for (const Cluster &cl : clusters) {
+        QStringList names;
+        QString commonUnit;
+        bool unitConsistent = true;
+        for (const auto &m : cl.members) {
+            const ScopeChannel &ch = m_channels.at(m.chIndex);
+            if (names.size() < 2)
+                names << ch.name;
+            if (!ch.unit.isEmpty()) {
+                if (commonUnit.isEmpty())
+                    commonUnit = ch.unit;
+                else if (commonUnit != ch.unit)
+                    unitConsistent = false;
+            }
+        }
+        QString gName = names.join(QStringLiteral(" / "));
+        if (cl.members.size() > 2)
+            gName += QStringLiteral(" +%1").arg(cl.members.size() - 2);
+        if (unitConsistent && !commonUnit.isEmpty())
+            gName += QStringLiteral(" (%1)").arg(commonUnit);
+        else
+            gName += QStringLiteral(" [%1..%2]").arg(fmtShort(cl.lo), fmtShort(cl.hi));
+
+        const int gid = addGroup(gName, ScopeGroupKind::AnalogPlot);
+        for (const auto &m : cl.members)
+            m_channels[m.chIndex].groupId = gid;
+    }
+
+    if (!logics.isEmpty()) {
+        const int gLogic = addGroup(QStringLiteral("Logic & State"), ScopeGroupKind::LogicTracks);
+        for (int idx : logics)
+            m_channels[idx].groupId = gLogic;
+    }
+
+    if (m_groups.isEmpty())
+        addGroup(QStringLiteral("Group 1"), ScopeGroupKind::AnalogPlot);
+
     emit structureChanged();
     emit axesChanged();
 }
@@ -430,7 +927,7 @@ void ScopeDataStore::applySmartMotorGrouping()
 QJsonObject ScopeDataStore::toProfileJson(const QVariantMap &transportMeta) const
 {
     QJsonObject root;
-    root.insert(QStringLiteral("schema"), QStringLiteral("embstation.wavescope.v1"));
+    root.insert(QStringLiteral("schema"), QStringLiteral("embstation.wavescope.v4"));
     root.insert(QStringLiteral("xWindowSec"), xWindowSec());
     root.insert(QStringLiteral("transport"), QJsonObject::fromVariantMap(transportMeta));
 
@@ -439,6 +936,7 @@ QJsonObject ScopeDataStore::toProfileJson(const QVariantMap &transportMeta) cons
         QJsonObject go;
         go.insert(QStringLiteral("id"), g.id);
         go.insert(QStringLiteral("name"), g.name);
+        go.insert(QStringLiteral("kind"), g.kind == ScopeGroupKind::LogicTracks ? QStringLiteral("logic") : QStringLiteral("analog"));
         go.insert(QStringLiteral("autoY"), g.autoY);
         go.insert(QStringLiteral("yMin"), g.yMin);
         go.insert(QStringLiteral("yMax"), g.yMax);
@@ -451,7 +949,13 @@ QJsonObject ScopeDataStore::toProfileJson(const QVariantMap &transportMeta) cons
     for (const ScopeChannel &ch : m_channels) {
         QJsonObject co;
         co.insert(QStringLiteral("index"), ch.index);
+        co.insert(QStringLiteral("streamId"), static_cast<int>(ch.streamId));
+        co.insert(QStringLiteral("localIndex"), ch.localIndex);
+        co.insert(QStringLiteral("kind"),
+                  ch.kind == ScopeChannelKind::Logic ? QStringLiteral("logic")
+                  : (ch.kind == ScopeChannelKind::State ? QStringLiteral("state") : QStringLiteral("analog")));
         co.insert(QStringLiteral("name"), ch.name);
+        co.insert(QStringLiteral("unit"), ch.unit);
         co.insert(QStringLiteral("color"), ch.color.name(QColor::HexRgb));
         co.insert(QStringLiteral("groupId"), ch.groupId);
         co.insert(QStringLiteral("visible"), ch.visible);
@@ -491,11 +995,9 @@ bool ScopeDataStore::loadProfileJson(const QJsonObject &root, QVariantMap *outTr
         *outTransportMeta = root.value(QStringLiteral("transport")).toObject().toVariantMap();
 
     const double winSec = root.value(QStringLiteral("xWindowSec")).toDouble(10.0);
-    if (winSec >= 0.02 && winSec <= 3600.0) {
+    if (winSec >= 0.001 && winSec <= 3600.0)
         m_xMin = m_xMax - winSec;
-    }
 
-    // Load groups
     const QJsonArray groupsArr = root.value(QStringLiteral("groups")).toArray();
     if (!groupsArr.isEmpty()) {
         m_groups.clear();
@@ -506,6 +1008,9 @@ bool ScopeDataStore::loadProfileJson(const QJsonObject &root, QVariantMap *outTr
             g.id = qMax(1, go.value(QStringLiteral("id")).toInt(maxId + 1));
             maxId = qMax(maxId, g.id);
             g.name = go.value(QStringLiteral("name")).toString(QStringLiteral("Group %1").arg(g.id));
+            g.kind = (go.value(QStringLiteral("kind")).toString() == QStringLiteral("logic"))
+                         ? ScopeGroupKind::LogicTracks
+                         : ScopeGroupKind::AnalogPlot;
             g.autoY = go.value(QStringLiteral("autoY")).toBool(true);
             g.yMin = go.value(QStringLiteral("yMin")).toDouble(-10.0);
             g.yMax = go.value(QStringLiteral("yMax")).toDouble(10.0);
@@ -515,16 +1020,23 @@ bool ScopeDataStore::loadProfileJson(const QJsonObject &root, QVariantMap *outTr
         m_nextGroupId = maxId + 1;
     }
     if (m_groups.isEmpty())
-        addGroup(QStringLiteral("Group 1"));
+        addGroup(QStringLiteral("Group 1"), ScopeGroupKind::AnalogPlot);
 
-    // Load channel metadata (preserve existing buffers if counts match, or pre-create slots)
     const QJsonArray chArr = root.value(QStringLiteral("channels")).toArray();
     if (!chArr.isEmpty()) {
-        int maxIdx = -1;
-        for (const QJsonValue &cv : chArr)
-            maxIdx = qMax(maxIdx, cv.toObject().value(QStringLiteral("index")).toInt(-1));
-        if (maxIdx >= 0)
-            ensureChannelCount(maxIdx + 1, {});
+        // Ensure per-stream channel slots exist
+        QHash<uint8_t, int> streamMaxLocal;
+        for (const QJsonValue &cv : chArr) {
+            const QJsonObject co = cv.toObject();
+            const uint8_t sid = static_cast<uint8_t>(qBound(0, co.value(QStringLiteral("streamId")).toInt(0), 255));
+            const int fallbackIdx = co.value(QStringLiteral("index")).toInt(0);
+            const int localIdx = co.value(QStringLiteral("localIndex")).toInt(fallbackIdx);
+            streamMaxLocal[sid] = qMax(streamMaxLocal.value(sid, -1), localIdx);
+        }
+        for (auto it = streamMaxLocal.constBegin(); it != streamMaxLocal.constEnd(); ++it) {
+            if (it.value() >= 0)
+                ensureStreamChannels(it.key(), it.value() + 1, {});
+        }
 
         const int fallbackGroupId = m_groups.first().id;
         for (const QJsonValue &cv : chArr) {
@@ -534,6 +1046,8 @@ bool ScopeDataStore::loadProfileJson(const QJsonObject &root, QVariantMap *outTr
                 continue;
             ScopeChannel &ch = m_channels[idx];
             ch.name = co.value(QStringLiteral("name")).toString(ch.name);
+            ch.unit = co.value(QStringLiteral("unit")).toString(ch.unit);
+            ch.kind = EmbPlotProto::parseChannelKindString(co.value(QStringLiteral("kind")).toString(QStringLiteral("analog")));
             const QColor c(co.value(QStringLiteral("color")).toString());
             if (c.isValid()) ch.color = c;
             const int gid = co.value(QStringLiteral("groupId")).toInt(fallbackGroupId);
@@ -544,7 +1058,6 @@ bool ScopeDataStore::loadProfileJson(const QJsonObject &root, QVariantMap *outTr
         }
     }
 
-    // Load commands
     if (root.contains(QStringLiteral("commands"))) {
         m_commands.clear();
         const QJsonArray cmdArr = root.value(QStringLiteral("commands")).toArray();
@@ -580,11 +1093,21 @@ QByteArray ScopeDataStore::buildCsvExport() const
         header << ch.name;
     lines << header.join(QLatin1Char(','));
 
-    for (int i = 0; i < m_count; ++i) {
+    // Export along primary stream timeline; secondary/event streams are zero-order held at each timestamp
+    const uint8_t pSid = primaryStreamId();
+    const int pCount = streamSampleCount(pSid);
+    for (int i = 0; i < pCount; ++i) {
+        const double t = streamTimestampAt(pSid, i);
         QStringList row;
-        row << QString::number(timestampAt(i), 'f', 6);
-        for (int c = 0; c < m_channels.size(); ++c)
-            row << QString::number(valueAt(c, i), 'g', 7);
+        row << QString::number(t, 'f', 6);
+        for (int c = 0; c < m_channels.size(); ++c) {
+            const ScopeChannel &ch = m_channels.at(c);
+            int idx = (ch.streamId == pSid) ? i : streamFindHoldIndexForTimestamp(ch.streamId, t);
+            if (idx >= 0)
+                row << QString::number(channelValueAt(c, idx), 'g', 7);
+            else
+                row << QString();
+        }
         lines << row.join(QLatin1Char(','));
     }
     return lines.join(QLatin1Char('\n')).toUtf8();

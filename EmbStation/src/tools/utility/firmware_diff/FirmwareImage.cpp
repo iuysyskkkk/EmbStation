@@ -90,7 +90,7 @@ bool FirmwareImage::parseHexAddress(const QString &text, quint32 *outAddress)
 
 QString FirmwareImage::formatAddress(quint32 address)
 {
-    return QStringLiteral("0x%1").arg(address, 8, 16, QLatin1Char('0')).toUpper();
+    return QStringLiteral("0x") + QStringLiteral("%1").arg(address, 8, 16, QLatin1Char('0')).toUpper();
 }
 
 FirmwareImage::Format FirmwareImage::parseFormatName(const QString &name)

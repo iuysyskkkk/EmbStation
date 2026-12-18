@@ -39,6 +39,14 @@ Page {
         }
     }
 
+    Connections {
+        target: fwDiff ? fwDiff.diffModel : null
+        function onDisplayFormatChanged() {
+            if (selectedRow >= 0 && fwDiff && fwDiff.diffModel && selectedRow < fwDiff.diffModel.count)
+                selectedDetail = fwDiff.inspectRow(selectedRow)
+        }
+    }
+
     ColumnLayout {
         anchors.fill: parent
         anchors.margins: 16
@@ -297,6 +305,31 @@ Page {
                         }
                     }
 
+                    AppleSegmentedControl {
+                        id: widthSeg
+                        model: ["1B", "2B", "4B"]
+                        currentIndex: {
+                            var gs = (fwDiff && fwDiff.diffModel) ? fwDiff.diffModel.groupSize : 1
+                            return gs === 4 ? 2 : (gs === 2 ? 1 : 0)
+                        }
+                        onCurrentIndexChanged: {
+                            if (!fwDiff || !fwDiff.diffModel) return
+                            fwDiff.diffModel.groupSize = (currentIndex === 2 ? 4 : (currentIndex === 1 ? 2 : 1))
+                        }
+                    }
+
+                    AppleSegmentedControl {
+                        id: endianSeg
+                        model: ["LE", "BE"]
+                        currentIndex: (fwDiff && fwDiff.diffModel && !fwDiff.diffModel.littleEndian) ? 1 : 0
+                        ToolTip.visible: hovered
+                        ToolTip.text: "Byte order for 2B / 4B display & word inspector (LE = ARM/x86, BE = Big-Endian)"
+                        onCurrentIndexChanged: {
+                            if (fwDiff && fwDiff.diffModel)
+                                fwDiff.diffModel.littleEndian = (currentIndex === 0)
+                        }
+                    }
+
                     Row {
                         spacing: 6
                         AppleButton {
@@ -482,39 +515,39 @@ Page {
                                 Label {
                                     width: 348
                                     anchors.verticalCenter: parent.verticalCenter
-                                    text: "File A   00 01 02 03 04 05 06 07  08 09 0A 0B 0C 0D 0E 0F"
+                                    text: (fwDiff && fwDiff.diffModel) ? fwDiff.diffModel.hexColumnHeader : "00 01 02 03 04 05 06 07  08 09 0A 0B 0C 0D 0E 0F"
                                     font.family: AppleTheme.fontMono
-                                    font.pixelSize: 10
+                                    font.pixelSize: 11
                                     font.bold: true
                                     color: AppleTheme.accent
                                 }
                                 Label {
                                     width: 120
                                     anchors.verticalCenter: parent.verticalCenter
-                                    text: "ASCII A"
+                                    text: "File A · ASCII"
                                     font.family: AppleTheme.fontMono
                                     font.pixelSize: 10
                                     font.bold: true
-                                    color: AppleTheme.textTertiary
+                                    color: AppleTheme.accent
                                 }
                                 Rectangle { width: 1; height: 14; anchors.verticalCenter: parent.verticalCenter; color: AppleTheme.hairline }
                                 Label {
                                     width: 348
                                     anchors.verticalCenter: parent.verticalCenter
-                                    text: "File B   00 01 02 03 04 05 06 07  08 09 0A 0B 0C 0D 0E 0F"
+                                    text: (fwDiff && fwDiff.diffModel) ? fwDiff.diffModel.hexColumnHeader : "00 01 02 03 04 05 06 07  08 09 0A 0B 0C 0D 0E 0F"
                                     font.family: AppleTheme.fontMono
-                                    font.pixelSize: 10
+                                    font.pixelSize: 11
                                     font.bold: true
                                     color: AppleTheme.success
                                 }
                                 Label {
                                     width: 120
                                     anchors.verticalCenter: parent.verticalCenter
-                                    text: "ASCII B"
+                                    text: "File B · ASCII"
                                     font.family: AppleTheme.fontMono
                                     font.pixelSize: 10
                                     font.bold: true
-                                    color: AppleTheme.textTertiary
+                                    color: AppleTheme.success
                                 }
                             }
                         }
@@ -690,7 +723,8 @@ Page {
                             font.family: AppleTheme.fontMono
                             font.pixelSize: 11
                             color: AppleTheme.textSecondary
-                            text: "u32[0]: " + (selectedDetail.leftWord0 || "—") + " → " + (selectedDetail.rightWord0 || "—")
+                            text: "u32[0] (" + (selectedDetail.endianLabel || "LE") + "): "
+                                  + (selectedDetail.leftWord0 || "—") + " → " + (selectedDetail.rightWord0 || "—")
                         }
 
                         Label {

@@ -282,6 +282,39 @@ void TestWorkbench::testFirmwareParsersAndCrossFormatDiff()
     QCOMPARE(diffStats.rightOnlyBytes, quint64(4));
     QCOMPARE(diffStats.sameBytes, quint64(15));
     QCOMPARE(model.findRowForAddress(0x08000010u), 1);
+
+    // Test 1B / 2B / 4B display width + Little-Endian / Big-Endian formatting
+    // Row 0 bytes [0..3]: left = 00 01 02 03, right = 00 01 FF 03
+    QCOMPARE(model.groupSize(), 1);
+    QCOMPARE(model.littleEndian(), true);
+    QVERIFY(model.rowDetail(0).value(QStringLiteral("diffList")).toString().contains(QStringLiteral("0x08000002: 02 → FF")));
+    QCOMPARE(model.rowDetail(0).value(QStringLiteral("leftWord0")).toString(), QStringLiteral("0x03020100"));
+    QCOMPARE(model.rowDetail(0).value(QStringLiteral("rightWord0")).toString(), QStringLiteral("0x03FF0100"));
+
+    // 2B LE
+    model.setGroupSize(2);
+    QVERIFY(model.rowDetail(0).value(QStringLiteral("diffList")).toString().contains(QStringLiteral("0x08000002: 0302 → 03FF")));
+    QVERIFY(model.hexColumnHeader().contains(QStringLiteral("+02")));
+
+    // 2B BE
+    model.setLittleEndian(false);
+    QVERIFY(model.rowDetail(0).value(QStringLiteral("diffList")).toString().contains(QStringLiteral("0x08000002: 0203 → FF03")));
+    QCOMPARE(model.rowDetail(0).value(QStringLiteral("leftWord0")).toString(), QStringLiteral("0x00010203"));
+    QCOMPARE(model.rowDetail(0).value(QStringLiteral("rightWord0")).toString(), QStringLiteral("0x0001FF03"));
+
+    // 4B LE
+    model.setGroupSize(4);
+    model.setLittleEndian(true);
+    QVERIFY(model.rowDetail(0).value(QStringLiteral("diffList")).toString().contains(QStringLiteral("0x08000000: 03020100 → 03FF0100")));
+    QVERIFY(model.hexColumnHeader().contains(QStringLiteral("+04")));
+
+    // 4B BE + text report verification
+    model.setLittleEndian(false);
+    QVERIFY(model.rowDetail(0).value(QStringLiteral("diffList")).toString().contains(QStringLiteral("0x08000000: 00010203 → 0001FF03")));
+    const QString report4Be = QString::fromUtf8(model.buildTextReport(QStringLiteral("A"), QStringLiteral("B"), diffStats));
+    QVERIFY(report4Be.contains(QStringLiteral("4B BE")));
+    QVERIFY(report4Be.contains(QStringLiteral("00010203")));
+    QVERIFY(report4Be.contains(QStringLiteral("0001FF03")));
 }
 
 void TestWorkbench::testCryptoAesSm4CmacHash()

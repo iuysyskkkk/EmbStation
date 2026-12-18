@@ -24,6 +24,9 @@ class FirmwareDiffModel : public QAbstractListModel
     Q_PROPERTY(int count READ rowCount NOTIFY countChanged)
     Q_PROPERTY(bool diffOnly READ diffOnly WRITE setDiffOnly NOTIFY diffOnlyChanged)
     Q_PROPERTY(bool darkTheme READ darkTheme WRITE setDarkTheme NOTIFY darkThemeChanged)
+    Q_PROPERTY(int groupSize READ groupSize WRITE setGroupSize NOTIFY displayFormatChanged)
+    Q_PROPERTY(bool littleEndian READ littleEndian WRITE setLittleEndian NOTIFY displayFormatChanged)
+    Q_PROPERTY(QString hexColumnHeader READ hexColumnHeader NOTIFY displayFormatChanged)
 
 public:
     enum Roles {
@@ -53,6 +56,14 @@ public:
     bool darkTheme() const { return m_darkTheme; }
     void setDarkTheme(bool dark);
 
+    int groupSize() const { return m_groupSize; }
+    void setGroupSize(int bytes); // 1, 2, or 4
+
+    bool littleEndian() const { return m_littleEndian; }
+    void setLittleEndian(bool le);
+
+    QString hexColumnHeader() const;
+
     // Navigation helpers (return visible row index, or -1 if none)
     int nextDiffRow(int currentVisibleRow) const;
     int prevDiffRow(int currentVisibleRow) const;
@@ -70,6 +81,7 @@ signals:
     void countChanged();
     void diffOnlyChanged();
     void darkThemeChanged();
+    void displayFormatChanged();
 
 private:
     enum RowKind : quint8 {
@@ -100,6 +112,8 @@ private:
     QVector<int> m_visibleIndices;
     bool m_diffOnly = false;
     bool m_darkTheme = false;
+    int m_groupSize = 1;       // 1, 2, or 4 bytes per displayed word
+    bool m_littleEndian = true; // true = Little-Endian, false = Big-Endian
 };
 
 #endif // FIRMWAREDIFFMODEL_H

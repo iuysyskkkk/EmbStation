@@ -1,101 +1,123 @@
 # EmbStation — Embedded Workstation
 
-An extensible, Apple-styled Windows desktop engineering workbench built with Qt 6.9 & QML. Ships with **Bluetooth LE GATT Debugger**, **High-Throughput Serial Console (921600+ baud)**, **Wave Scope (Multi-Source Real-Time Plotter)**, **Protocol Lab**, **MCU Firmware Diff (BIN / HEX / S19)**, and **Crypto Lab (AES / SM4 / CMAC / XXTEA / Hash / HMAC)** — architected around a dynamic `ToolRegistry` so new tools plug in without touching the workbench shell.
+> [English](README.md) | [简体中文](README.zh-CN.md)
 
-## Architecture & Directory Structure
+**EmbStation** is an all-in-one, Apple-styled Windows desktop engineering workbench for embedded, MCU, and IoT developers. It brings together a **Bluetooth LE Debugger (nRF Connect style)**, **High-Throughput Serial Console**, **Real-Time Multi-Stream Wave Scope**, **MCU Firmware Diff (BIN / HEX / S19)**, **Protocol Lab**, and **Crypto Lab** inside one fast native app — with pluggable waveform protocol codecs and an extensible sidebar plugin framework.
 
+---
+
+## Ready to Use (Zero-Install Single EXE)
+
+No Qt installation or build setup required to try it:
+
+- Download and run: [releases/static/EmbStation.exe](releases/static/EmbStation.exe) (~36 MB standalone static executable, zero Qt/MSVC DLL dependencies on Windows 10/11)
+- Checksum: [releases/static/SHA256SUMS.txt](releases/static/SHA256SUMS.txt)
+
+---
+
+## What It Does (User Features)
+
+### 1. Bluetooth LE Debugger (nRF Connect Style)
+- **Complete Advertising & Scan Response Capture**: Uses a native WinRT Active `BluetoothLEAdvertisementWatcher` with a periodic 2.5 s HCI refresh pulse on Windows to reliably capture and merge `ADV_IND` + `SCAN_RSP` packets even in dense 100+ device RF environments.
+- **Expandable AD Inspector**: Click any device card to inspect every Bluetooth SIG AD structure (`0x01` Flags, Local Name, 16/32/128-bit Service UUIDs, Tx Power, Service Data, and **`0xFF` Manufacturer Specific Data** with ASCII hints & Apple iBeacon decoding), complete with `SCAN_RSP` badges, `RAW` byte table view, and one-click `Copy RAW` / `Copy MAC`.
+- **Smart Filtering & Pinning**: Filter by name/MAC/vendor, raw HEX payload, RSSI threshold, or connectable-only; star devices to pin them to the top.
+- **Full GATT Client**: Service/Characteristic/Descriptor discovery with standard + vendor UUID names (SIG, Nordic NUS/DFU, BluFi), Read/Write/WriteNoResp, confirmed CCCD Notify/Indicate, live ATT MTU, auto-reconnect, and async CSV/JSON export.
+
+### 2. High-Throughput Serial Console (921600+ Baud)
+- Dedicated off-UI-thread `SerialWorker` with virtualized ring-buffered log view so high-speed streams stay smooth.
+- HEX/ASCII display & transmit, DTR/RTS controls, configurable RX frame-idle timeout for binary protocols, automatic checksum/CRC append (`CRC16-Modbus`, `CRC16-CCITT`, `Sum8`, `XOR8`), grouped Quick Send (`quick-send.json`), live file capture, and async TXT/CSV/JSON export.
+
+### 3. Wave Scope (Real-Time Multi-Stream Plotter)
+- **Multiple Data Sources**: UART / USB-CDC, J-Link RTT / OpenOCD (TCP), UDP, Local Feeder (Windows Named Pipe / UDP), plus a built-in **Motor FOC Multi-Stream Simulator**.
+- **Analog + Logic/State + Markers**: 60 FPS native C++ Min-Max decimated plotting combining analog waveforms, logic/state tracks, and event markers on one synchronized timeline.
+- **Effortless Grouping & Interaction**:
+  - Drag channels smoothly across groups — or drop onto the bottom drop zone to auto-create a new plot group even from a single group;
+  - One-click **`Auto Group`** (plus `Auto` toggle) clusters channels automatically by numeric value range (e.g. current, voltage, RPM separated onto independent Y-axes);
+  - `Ctrl+Wheel` X-zoom, `Shift+Wheel` Y-zoom, synchronized crosshair, parameter-slider TX commands, CSV export, and `.json` workspace profiles.
+
+### 4. MCU Firmware Diff (BIN / HEX / S19)
+- **Cross-Format Address-Level Diff**: Drag and drop any two files to compare **BIN (custom base address)**, **Intel HEX**, and **Motorola S19/S28/S37** aligned at real flash addresses.
+- **1B / 2B / 4B Width & LE / BE Endianness**: Switch word width (**1B / 2B / 4B**) and byte order (**Little-Endian / Big-Endian**) live in the toolbar while preserving pinpoint per-byte diff highlighting inside each 16/32-bit word.
+- Diffs-only filter, prev/next diff block navigation, jump-to-address, bottom row inspector, and TXT/CSV report export.
+
+### 5. Protocol Lab
+- Instant HEX/ASCII conversion, simultaneous `CRC16-Modbus` / `CRC16-CCITT` / `CRC32` / `Sum8` / `XOR8` computation, and LE/BE integer/float inspector.
+
+### 6. Crypto Lab
+- Pure C++17 zero-dependency offline engine: **AES-128/192/256** (ECB/CBC/CTR), **AES-CMAC**, **SM4 (GB/T 32907)**, **XXTEA**, **MD5 / SHA / SHA3 / BLAKE2b + HMAC** (text, HEX, or drag-and-drop file byte-range hashing), and Base64/Base64URL/HEX/UTF-8 codecs.
+
+### 7. Workbench Ergonomics
+- **Generic Split View (`Ctrl+\` or right-click any sidebar item)**: Run any two tools side-by-side.
+- **Light & Dark Mode (`Ctrl+D`)**: Layered macOS / Apple.com palette.
+- **Modular Sidebar (`+ Tools & Plugins`)**: Enable/disable built-in tools, reorder, hibernate inactive pages to free memory, or load external plugins.
+
+---
+
+## Developer & Extension Guide
+
+### 1. Pluggable Waveform Codecs & Firmware SDKs
+Wave Scope decouples plotting from protocol decoding and supports three ways to feed custom data:
+1. **Built-in `EmbPlot` Binary Protocol** (multi-stream analog/logic/state + markers + CRC16), plus `CSV / Key:Val` and `JustFloat (VOFA+)`:
+   - Header-only C99 MCU SDK: [sdk/embplot_c/embplot.h](sdk/embplot_c/embplot.h)
+   - Python local feeder SDK: [sdk/embplot_py/embplot.py](sdk/embplot_py/embplot.py)
+2. **Declarative JSON Codec (zero compile)**: Define custom binary frame headers/fields/scaling in JSON — see [sdk/examples/custom-codec-json/demo_frame_codec.json](sdk/examples/custom-codec-json/demo_frame_codec.json).
+3. **Pure C-ABI Native DLL Codec (hot-loadable even in static EXE)**: Implement [sdk/plugin_c/embstation_codec_api.h](sdk/plugin_c/embstation_codec_api.h) with zero Qt dependency — see [sdk/examples/sample-native-codec/sample_codec.c](sdk/examples/sample-native-codec/sample_codec.c).
+
+### 2. Sidebar Tool Plugin Framework
+Extend the sidebar with external `manifest.json` + QML UI + optional pure C-ABI native backends ([sdk/plugin_c/embstation_plugin_api.h](sdk/plugin_c/embstation_plugin_api.h)), with access to host clipboard, async export, and cross-tool Wave Scope injection.
+- Minimal QML tool example: [sdk/examples/sample-qml-tool/](sdk/examples/sample-qml-tool/)
+
+### 3. Architecture Docs & Repository Layout
 - Core Workbench V3 Architecture: [docs/architecture-review-v3.md](docs/architecture-review-v3.md)
-- Wave Scope V4 & EmbPlot Protocol Spec (Multi-Stream / Logic Channels / Pluggable Codecs): [docs/embplot-protocol-and-scope-v4.md](docs/embplot-protocol-and-scope-v4.md)
-- Sidebar Plugin Framework V4 Spec (Hybrid QML + Pure C-ABI Plugins for Static EXE): [docs/sidebar-plugin-architecture-v4.md](docs/sidebar-plugin-architecture-v4.md)
+- Wave Scope V4 & EmbPlot Protocol Spec: [docs/embplot-protocol-and-scope-v4.md](docs/embplot-protocol-and-scope-v4.md)
+- Sidebar Plugin Framework V4 Spec: [docs/sidebar-plugin-architecture-v4.md](docs/sidebar-plugin-architecture-v4.md)
 
 ```text
 EmbStation/
 ├── EmbStation/
 │   ├── EmbStation.pro
 │   ├── src/
-│   │   ├── app/                # main.cpp, AppBootstrap, ToolRegistry, ToolDescriptor
+│   │   ├── app/                # main.cpp, AppBootstrap, ToolRegistry, plugin/PluginManager
 │   │   ├── core/               # ProtocolUtils, ExportService, ClipboardHelper, WindowAppearanceHelper
 │   │   └── tools/
-│   │       ├── ble/            # BleService, BleViewModel, GattUuidRegistry
+│   │       ├── ble/            # BleService, WinRtBleAdvWatcher, BleAdvParser, GattUuidRegistry
 │   │       ├── serial/         # SerialWorker, SerialLogModel, SerialViewModel
-│   │       ├── scope/          # TelemetryProtocol, TelemetrySource, ScopeDataStore, WavePlotItem, ScopeViewModel
-│   │       └── utility/
-│   │           ├── protocol/       # ProtocolCalcViewModel
-│   │           ├── firmware_diff/  # FirmwareImage, FirmwareDiffModel, FirmwareDiffViewModel
-│   │           └── crypto/         # CryptoEngine, CryptoCalcViewModel
-│   ├── qml/
-│   │   ├── main.qml            # Extensible Apple-styled Workbench Shell + generic Split View
-│   │   ├── theme/              # AppleTheme.qml (Light & Dark Apple.com design tokens)
-│   │   ├── components/         # AppleButton, AppleCard, AppleSwitch, AppleSegmentedControl, SidebarNav...
-│   │   └── tools/
-│   │       ├── ble/
-│   │       ├── serial/
-│   │       ├── scope/          # ScopeToolPage, ScopeSourceBar, ScopeChannelSidebar, ScopeCommandDrawer
-│   │       └── utility/
-│   │           ├── protocol/       # ProtocolCalcPage.qml
-│   │           ├── firmware_diff/  # FirmwareDiffPage.qml
-│   │           └── crypto/         # CryptoCalcPage.qml
+│   │       ├── scope/          # ScopeTypes, ScopeDataStore, WavePlotItem, PluggableCodecs, TelemetrySource
+│   │       └── utility/        # protocol/, firmware_diff/, crypto/
+│   ├── qml/                    # Apple-styled Workbench Shell, components, and tool pages
 │   └── resources/              # qml.qrc & app icons
-├── scripts/                    # common-env.ps1, build.ps1, package-win64.ps1, build-qt-static.ps1, build-app-static.ps1, prepare-release.ps1
-├── releases/                   # Prebuilt single-file static executables tracked in Git
-│   └── static/                 # EmbStation.exe + SHA256SUMS.txt (zero DLL dependencies)
-├── docs/
-└── tests/unit/                 # Qt Test automated suite (12 cases)
+├── sdk/                        # C99 firmware SDK, Python SDK, C-ABI headers & examples
+├── scripts/                    # Auto-detecting build, test, portable package & static Qt build scripts
+├── releases/static/            # Prebuilt single-file static EmbStation.exe + SHA256SUMS.txt
+├── docs/                       # Architecture & protocol specifications
+└── tests/unit/                 # Qt Test automated suite (19 test cases)
 ```
 
-## Key Features
+### 4. Build, Test & Static Packaging
 
-- **Extensible Multi-Tool Workbench**: Data-driven collapsible macOS sidebar (`ToolRegistry`), live status indicators per tool, tool keep-alive caching, and **generic Split View (`Ctrl+\` or right-click any sidebar tool)** to run any two tools side-by-side.
-- **Apple.com / macOS Aesthetic**: Clean `#FFFFFF` / `#F5F5F7` layered Light Mode & `#000000` / `#1C1C1E` Dark Mode (`Ctrl+D`), Apple Blue `#0071E3` pill primary CTAs, `AppleSwitch`, `AppleSegmentedControl`, and calm typography.
-- **Bluetooth LE**: Live scanner with RSSI bars, vendor ID resolution, real advertisement intervals, connection timeout & auto-reconnect, live ATT MTU, standard + vendor GATT UUID registry (Nordic NUS/DFU, BluFi, SIG), confirmed CCCD subscriptions, full Characteristic & Descriptor Read/Write, and async CSV/JSON export.
-- **Serial Port**: Dedicated off-UI-thread `SerialWorker`, fixed Win32 CDC/USB-UART handling, DTR/RTS toggles, configurable RX frame-idle flush for binary protocols, virtualized ring-buffered `SerialLogModel`, CRC/Checksum auto-append (`CRC16-Modbus`, `CRC16-CCITT`, `Sum8`, `XOR8`), live file capture, grouped Quick Send (`quick-send.json`), and async TXT/CSV/JSON export.
-- **Wave Scope**: Transport-agnostic real-time plotter supporting **UART / USB-CDC**, **J-Link RTT / OpenOCD (TCP)**, **UDP**, and a built-in **Motor FOC Simulator**; decodes **CSV / Key:Val**, **JustFloat (VOFA+)**, and **EmbFrame (AA55 + CRC16)**; native C++ 60 FPS Min-Max decimated plotting with `Ctrl+Wheel` X-zoom, `Shift+Wheel` Y-zoom, synchronized crosshair, drag-and-drop channel grouping, custom parameter-slider commands, CSV export, and `.json` profile import/export.
-- **Protocol Lab**: Instant HEX/ASCII conversion, simultaneous CRC16-Modbus/CCITT/CRC32/Sum8/XOR8 calculation, and Little/Big-Endian `UInt16`/`Int32`/`Float32` inspector.
-- **MCU Firmware Diff**: Address-level Beyond Compare–style comparator supporting BIN (custom base address), Intel HEX, and Motorola S19/S28/S37 cross-format diffing, drag-and-drop loading, diff navigation, and TXT/CSV report export.
-- **Crypto Lab**: Pure-C++17 zero-dependency AES-128/192/256 (ECB/CBC/CTR), AES-CMAC (RFC 4493), SM4 (GB/T 32907), XXTEA, MD5/SHA/SHA3/BLAKE2b + HMAC (text/HEX or drag-and-drop file hashing), and Base64/Base64URL/HEX/UTF-8 encoding.
+> **Windows BLE Note**: Use **Qt 6.9+ MSVC 64-bit** for native Windows WinRT BLE Active Scanning and GATT support. (MinGW supports Serial, Wave Scope, Firmware Diff, Protocol Lab, and Crypto Lab, with a stub Bluetooth backend.)
 
-## Build & Test
-
-> **Windows BLE Note**: Use **Qt 6.x MSVC 64-bit** (Qt 6.9+ recommended) for native Windows WinRT Bluetooth LE support. (Qt's MinGW kit uses a dummy Bluetooth backend, though Serial & Protocol Lab work on both.)
-
-### Quick Start (Auto-Detect Qt 6 & Visual Studio)
-All scripts in `scripts/` automatically detect installed Qt 6 (`C:\Qt`, `D:\Qt`, `C:\Qt6`, `QTDIR`, `PATH`) and Visual Studio (via `vswhere.exe`, supporting VS 2019 / 2022 / 2026+ and Build Tools), and prefer `jom` for parallel MSVC builds when available:
+All PowerShell scripts under `scripts/` auto-detect Qt 6, Visual Studio (2019 / 2022 / 2026+ via `vswhere.exe`), and `jom`:
 
 ```powershell
 # Build Release (auto-selects MSVC if available, otherwise MinGW)
 .\scripts\build.ps1
 
-# Build + run unit tests
+# Build + run all 19 unit tests
 .\scripts\build.ps1 -Test
 
-# Run unit tests only, or build with MinGW / Debug / Launch app
+# Run unit tests only / MinGW Debug / Launch app
 .\scripts\build.ps1 -TestOnly
 .\scripts\build.ps1 -Kit mingw -Config debug
 .\scripts\build.ps1 -Run
 
-# Create portable standalone folder (+ optional .zip archive) under dist/portable/
-.\scripts\package-win64.ps1
+# Create portable folder (+ optional .zip archive) under dist/portable/
 .\scripts\package-win64.ps1 -Zip
 
-# Static single-file EXE (zero Qt/MSVC DLL dependencies -> outputs to releases/static/)
-.\scripts\build-qt-static.ps1             # One-time per machine: auto-downloads 5 Qt 6 submodules (~88 MB) & builds static Qt
+# Static single-file EXE (zero Qt/MSVC DLL dependencies -> releases/static/)
+.\scripts\build-qt-static.ps1             # One-time per machine: downloads & builds static Qt 6
 .\scripts\build-app-static.ps1            # Builds & verifies releases/static/EmbStation.exe + SHA256SUMS.txt
-# Or build & run tests with static kit directly:
-.\scripts\build.ps1 -Kit static -Test
+.\scripts\build.ps1 -Kit static -Test     # Build & run all 19 unit tests with static Qt
 ```
 
-If a machine uses non-standard install locations or multiple Qt versions, override via parameters (`-QtVersion 6.9.0`, `-QtBin`, `-QtMsvcBin`, `-VsVarsBat`, `-MirrorUrl`) or environment variables (`EMBSTATION_QT_ROOT`, `EMBSTATION_QT_MSVC_BIN`, `EMBSTATION_QT_MINGW_BIN`, `EMBSTATION_QT_STATIC_BIN`, `EMBSTATION_VSVARS_BAT`).
-
-### Manual Build Commands (Reference)
-```powershell
-# MSVC 64-bit (from Visual Studio x64 Developer Command Prompt)
-mkdir build-msvc && cd build-msvc
-<Qt6Dir>\msvc2022_64\bin\qmake.exe ..\EmbStation\EmbStation.pro
-nmake release
-
-# MinGW 64-bit
-$env:PATH = "<Qt6Dir>\mingw_64\bin;<QtRoot>\Tools\mingw1310_64\bin;" + $env:PATH
-mkdir build-mingw; cd build-mingw
-qmake ..\EmbStation\EmbStation.pro -spec win32-g++
-mingw32-make -f Makefile.Release -j4
-```
+Override non-standard install paths via script parameters (`-QtVersion`, `-QtBin`, `-VsVarsBat`, `-MirrorUrl`) or environment variables (`EMBSTATION_QT_ROOT`, `EMBSTATION_QT_MSVC_BIN`, `EMBSTATION_QT_MINGW_BIN`, `EMBSTATION_QT_STATIC_BIN`, `EMBSTATION_VSVARS_BAT`).

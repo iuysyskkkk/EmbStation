@@ -25,12 +25,30 @@ inline QString byteHex(quint8 b)
     return QString(buf, 2);
 }
 
-inline quint32 readU32LE(const quint8 *p)
+inline quint32 readU32(const quint8 *p, bool littleEndian)
 {
-    return static_cast<quint32>(p[0])
-         | (static_cast<quint32>(p[1]) << 8)
-         | (static_cast<quint32>(p[2]) << 16)
-         | (static_cast<quint32>(p[3]) << 24);
+    if (littleEndian) {
+        return static_cast<quint32>(p[0])
+             | (static_cast<quint32>(p[1]) << 8)
+             | (static_cast<quint32>(p[2]) << 16)
+             | (static_cast<quint32>(p[3]) << 24);
+    }
+    return (static_cast<quint32>(p[0]) << 24)
+         | (static_cast<quint32>(p[1]) << 16)
+         | (static_cast<quint32>(p[2]) << 8)
+         | static_cast<quint32>(p[3]);
+}
+
+inline QString formatWordPlain(const quint8 *bytes, quint16 mask, int base, int groupSize, bool littleEndian)
+{
+    QString s;
+    s.reserve(groupSize * 2);
+    for (int k = 0; k < groupSize; ++k) {
+        const int idx = littleEndian ? (base + groupSize - 1 - k) : (base + k);
+        const quint16 bit = static_cast<quint16>(1u << idx);
+        s.append((mask & bit) ? byteHex(bytes[idx]) : QStringLiteral("--"));
+    }
+    return s;
 }
 } // namespace
 
@@ -250,6 +268,40 @@ void FirmwareDiffModel::setDarkTheme(bool dark)
     }
 }
 
+void FirmwareDiffModel::setGroupSize(int bytes)
+{
+    const int normalized = (bytes == 4) ? 4 : ((bytes == 2) ? 2 : 1);
+    if (m_groupSize == normalized)
+        return;
+    m_groupSize = normalized;
+    emit displayFormatChanged();
+    if (!m_visibleIndices.isEmpty()) {
+        emit dataChanged(index(0), index(m_visibleIndices.size() - 1),
+                         { LeftHexHtmlRole, RightHexHtmlRole });
+    }
+}
+
+void FirmwareDiffModel::setLittleEndian(bool le)
+{
+    if (m_littleEndian == le)
+        return;
+    m_littleEndian = le;
+    emit displayFormatChanged();
+    if (!m_visibleIndices.isEmpty()) {
+        emit dataChanged(index(0), index(m_visibleIndices.size() - 1),
+                         { LeftHexHtmlRole, RightHexHtmlRole });
+    }
+}
+
+QString FirmwareDiffModel::hexColumnHeader() const
+{
+    if (m_groupSize == 4)
+        return QStringLiteral("+00       +04        +08       +0C");
+    if (m_groupSize == 2)
+        return QStringLiteral("+00  +02  +04  +06   +08  +0A  +0C  +0E");
+    return QStringLiteral("00 01 02 03 04 05 06 07  08 09 0A 0B 0C 0D 0E 0F");
+}
+
 int FirmwareDiffModel::nextDiffRow(int currentVisibleRow) const
 {
     const int n = m_visibleIndices.size();
@@ -349,29 +401,31 @@ QVariantMap FirmwareDiffModel::rowDetail(int visibleRow) const
     out.insert(QStringLiteral("diffCount"), static_cast<int>(r.diffCount));
 
     QStringList diffs;
-    for (int i = 0; i < 16; ++i) {
-        const quint16 bit = static_cast<quint16>(1u << i);
-        if ((r.diffMask & bit) == 0)
+    for (int base = 0; base < 16; base += m_groupSize) {
+        quint16 groupBits = 0;
+        for (int k = 0; k < m_groupSize; ++k)
+            groupBits |= static_cast<quint16>(1u << (base + k));
+        if ((r.diffMask & groupBits) == 0)
             continue;
-        const bool lp = (r.leftMask & bit) != 0;
-        const bool rp = (r.rightMask & bit) != 0;
-        const QString a = FirmwareImage::formatAddress(r.address + static_cast<quint32>(i));
-        const QString ls = lp ? byteHex(r.leftBytes[i]) : QStringLiteral("--");
-        const QString rs = rp ? byteHex(r.rightBytes[i]) : QStringLiteral("--");
+        const QString a = FirmwareImage::formatAddress(r.address + static_cast<quint32>(base));
+        const QString ls = formatWordPlain(r.leftBytes, r.leftMask, base, m_groupSize, m_littleEndian);
+        const QString rs = formatWordPlain(r.rightBytes, r.rightMask, base, m_groupSize, m_littleEndian);
         diffs << QStringLiteral("%1: %2 → %3").arg(a, ls, rs);
     }
     out.insert(QStringLiteral("diffList"), diffs.isEmpty() ? QStringLiteral("Identical 16-byte row") : diffs.join(QStringLiteral("   ")));
 
-    // First 32-bit word preview (useful for ARM Cortex-M vector table / instructions)
+    // First 32-bit word preview (respects selected LE / BE byte order)
     if ((r.leftMask & 0x000Fu) == 0x000Fu)
-        out.insert(QStringLiteral("leftWord0"), QStringLiteral("0x%1").arg(readU32LE(r.leftBytes), 8, 16, QLatin1Char('0')).toUpper());
+        out.insert(QStringLiteral("leftWord0"), QStringLiteral("0x") + QStringLiteral("%1").arg(readU32(r.leftBytes, m_littleEndian), 8, 16, QLatin1Char('0')).toUpper());
     else
         out.insert(QStringLiteral("leftWord0"), QStringLiteral("—"));
 
     if ((r.rightMask & 0x000Fu) == 0x000Fu)
-        out.insert(QStringLiteral("rightWord0"), QStringLiteral("0x%1").arg(readU32LE(r.rightBytes), 8, 16, QLatin1Char('0')).toUpper());
+        out.insert(QStringLiteral("rightWord0"), QStringLiteral("0x") + QStringLiteral("%1").arg(readU32(r.rightBytes, m_littleEndian), 8, 16, QLatin1Char('0')).toUpper());
     else
         out.insert(QStringLiteral("rightWord0"), QStringLiteral("—"));
+
+    out.insert(QStringLiteral("endianLabel"), m_littleEndian ? QStringLiteral("LE") : QStringLiteral("BE"));
 
     return out;
 }
@@ -393,30 +447,40 @@ QString FirmwareDiffModel::formatHexHtml(const DiffRow &row, bool isLeft) const
 
     QString out;
     out.reserve(512);
-    for (int i = 0; i < 16; ++i) {
-        if (i == 8)
-            out.append(QStringLiteral("&#160;&#160;"));
-        else if (i > 0)
-            out.append(QStringLiteral("&#160;"));
+    for (int base = 0; base < 16; base += m_groupSize) {
+        if (base == 8) {
+            out.append(m_groupSize == 4 ? QStringLiteral("&#160;&#160;&#160;")
+                                        : QStringLiteral("&#160;&#160;"));
+        } else if (base > 0) {
+            out.append(m_groupSize == 4 ? QStringLiteral("&#160;&#160;")
+                                        : QStringLiteral("&#160;"));
+        }
 
-        const quint16 bit = static_cast<quint16>(1u << i);
-        const bool ownPresent = (ownMask & bit) != 0;
-        const bool otherPresent = (otherMask & bit) != 0;
-        const bool isDiff = (row.diffMask & bit) != 0;
+        // Render bytes inside each 1B / 2B / 4B word in LE (MSB first) or BE (address order)
+        // while keeping pinpoint per-byte diff highlighting!
+        for (int k = 0; k < m_groupSize; ++k) {
+            const int i = (m_groupSize > 1 && m_littleEndian)
+                              ? (base + m_groupSize - 1 - k)
+                              : (base + k);
+            const quint16 bit = static_cast<quint16>(1u << i);
+            const bool ownPresent = (ownMask & bit) != 0;
+            const bool otherPresent = (otherMask & bit) != 0;
+            const bool isDiff = (row.diffMask & bit) != 0;
 
-        if (!ownPresent) {
-            out.append(QStringLiteral("<span style=\"color:%1;\">--</span>").arg(QLatin1String(missingFg)));
-        } else if (!isDiff) {
-            out.append(QStringLiteral("<span style=\"color:%1;\">%2</span>").arg(QLatin1String(normalFg), byteHex(bytes[i])));
-        } else if (ownPresent && otherPresent) {
-            out.append(QStringLiteral("<span style=\"color:%1;background-color:%2;font-weight:700;\">%3</span>")
-                           .arg(QLatin1String(modFg), QLatin1String(modBg), byteHex(bytes[i])));
-        } else if (isLeft) {
-            out.append(QStringLiteral("<span style=\"color:%1;background-color:%2;font-weight:700;\">%3</span>")
-                           .arg(QLatin1String(leftOnlyFg), QLatin1String(leftOnlyBg), byteHex(bytes[i])));
-        } else {
-            out.append(QStringLiteral("<span style=\"color:%1;background-color:%2;font-weight:700;\">%3</span>")
-                           .arg(QLatin1String(rightOnlyFg), QLatin1String(rightOnlyBg), byteHex(bytes[i])));
+            if (!ownPresent) {
+                out.append(QStringLiteral("<span style=\"color:%1;\">--</span>").arg(QLatin1String(missingFg)));
+            } else if (!isDiff) {
+                out.append(QStringLiteral("<span style=\"color:%1;\">%2</span>").arg(QLatin1String(normalFg), byteHex(bytes[i])));
+            } else if (ownPresent && otherPresent) {
+                out.append(QStringLiteral("<span style=\"color:%1;background-color:%2;font-weight:700;\">%3</span>")
+                               .arg(QLatin1String(modFg), QLatin1String(modBg), byteHex(bytes[i])));
+            } else if (isLeft) {
+                out.append(QStringLiteral("<span style=\"color:%1;background-color:%2;font-weight:700;\">%3</span>")
+                               .arg(QLatin1String(leftOnlyFg), QLatin1String(leftOnlyBg), byteHex(bytes[i])));
+            } else {
+                out.append(QStringLiteral("<span style=\"color:%1;background-color:%2;font-weight:700;\">%3</span>")
+                               .arg(QLatin1String(rightOnlyFg), QLatin1String(rightOnlyBg), byteHex(bytes[i])));
+            }
         }
     }
     return out;
@@ -476,8 +540,10 @@ QByteArray FirmwareDiffModel::buildTextReport(const QString &leftLabel,
                  .arg(stats.leftOnlyBytes)
                  .arg(stats.rightOnlyBytes)
                  .arg(stats.diffBlocks);
+    const QString fmtTag = QStringLiteral("%1B %2").arg(m_groupSize).arg(m_littleEndian ? QStringLiteral("LE") : QStringLiteral("BE"));
+    lines << QStringLiteral("Display Format: %1").arg(fmtTag);
     lines << QStringLiteral("--------------------------------------------------------------------------------------------------------");
-    lines << QStringLiteral("Address    | Kind       | File A (16 bytes)                               | File B (16 bytes)");
+    lines << QStringLiteral("Address    | Kind       | File A (%1)                                     | File B (%1)").arg(fmtTag);
     lines << QStringLiteral("--------------------------------------------------------------------------------------------------------");
 
     for (const DiffRow &r : m_rows) {
@@ -485,15 +551,14 @@ QByteArray FirmwareDiffModel::buildTextReport(const QString &leftLabel,
             continue;
         QStringList lh;
         QStringList rh;
-        for (int i = 0; i < 16; ++i) {
-            const quint16 bit = static_cast<quint16>(1u << i);
-            lh << ((r.leftMask & bit) ? byteHex(r.leftBytes[i]) : QStringLiteral("--"));
-            rh << ((r.rightMask & bit) ? byteHex(r.rightBytes[i]) : QStringLiteral("--"));
+        for (int base = 0; base < 16; base += m_groupSize) {
+            lh << formatWordPlain(r.leftBytes, r.leftMask, base, m_groupSize, m_littleEndian);
+            rh << formatWordPlain(r.rightBytes, r.rightMask, base, m_groupSize, m_littleEndian);
         }
         lines << QStringLiteral("0x%1 | %2 | %3 | %4")
                      .arg(r.address, 8, 16, QLatin1Char('0')).toUpper()
                      .arg(kindToString(r.kind).leftJustified(10, QLatin1Char(' ')))
-                     .arg(lh.join(QLatin1Char(' ')))
+                     .arg(lh.join(QLatin1Char(' ')).leftJustified(47, QLatin1Char(' ')))
                      .arg(rh.join(QLatin1Char(' ')));
     }
     return lines.join(QLatin1Char('\n')).toUtf8();

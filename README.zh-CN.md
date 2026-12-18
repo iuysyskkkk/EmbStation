@@ -135,3 +135,4 @@ EmbStation/
 ```
 
 如果本机存在多个 Qt 版本或自定义安装路径，可通过脚本参数（`-QtVersion`、`-QtBin`、`-VsVarsBat`、`-MirrorUrl`）或环境变量（`EMBSTATION_QT_ROOT`、`EMBSTATION_QT_MSVC_BIN`、`EMBSTATION_QT_STATIC_BIN`、`EMBSTATION_VSVARS_BAT`）覆盖。
+

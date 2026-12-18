@@ -1,9 +1,11 @@
 #include "ScopeDataStore.h"
 
 #include <QJsonArray>
+#include <QJsonDocument>
 #include <QStringList>
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 
 namespace {
 constexpr int kMaxMarkers = 2000;
@@ -304,6 +306,7 @@ void ScopeDataStore::clearData()
     m_markers.clear();
     m_hasLatestTime = false;
     m_latestTimeSec = 0.0;
+    m_playbackLimitActive = false;
     m_droppedFrames = 0;
     m_crcErrors = 0;
 
@@ -326,6 +329,7 @@ void ScopeDataStore::resetAll()
     m_nextGroupId = 1;
     m_hasLatestTime = false;
     m_latestTimeSec = 0.0;
+    m_playbackLimitActive = false;
     m_droppedFrames = 0;
     m_crcErrors = 0;
     addGroup(QStringLiteral("Group 1"), ScopeGroupKind::AnalogPlot);
@@ -737,6 +741,42 @@ void ScopeDataStore::setCrosshair(bool active, double xSec)
     emit crosshairChanged();
 }
 
+void ScopeDataStore::setPlaybackLimit(bool active, double limitSec)
+{
+    if (m_playbackLimitActive == active && (!active || qFuzzyCompare(m_playbackLimitSec, limitSec)))
+        return;
+    m_playbackLimitActive = active;
+    m_playbackLimitSec = limitSec;
+    emit dataUpdated();
+}
+
+double ScopeDataStore::earliestTimeSec() const
+{
+    bool found = false;
+    double lo = 0.0;
+    for (auto it = m_streams.cbegin(); it != m_streams.cend(); ++it) {
+        if (it->count <= 0)
+            continue;
+        const double t0 = streamTimestampAt(it.key(), 0);
+        if (!found || t0 < lo) {
+            lo = t0;
+            found = true;
+        }
+    }
+    return found ? lo : 0.0;
+}
+
+QString ScopeDataStore::channelFormattedAtTime(int channelIndex, double tSec) const
+{
+    if (channelIndex < 0 || channelIndex >= m_channels.size())
+        return QStringLiteral("—");
+    const ScopeChannel &ch = m_channels.at(channelIndex);
+    const int idx = streamFindHoldIndexForTimestamp(ch.streamId, tSec);
+    if (idx < 0)
+        return QStringLiteral("—");
+    return formatChannelValue(channelIndex, channelValueAt(channelIndex, idx));
+}
+
 void ScopeDataStore::applySmartMotorGrouping()
 {
     m_groups.clear();
@@ -1111,4 +1151,386 @@ QByteArray ScopeDataStore::buildCsvExport() const
         lines << row.join(QLatin1Char(','));
     }
     return lines.join(QLatin1Char('\n')).toUtf8();
+}
+
+QByteArray ScopeDataStore::buildCaptureArchive() const
+{
+    // Format: "EMBCAP01" (8B) + uint32_le metaJsonLen + metaJson (UTF-8) + raw double LE arrays per stream
+    QJsonObject meta;
+    meta.insert(QStringLiteral("version"), 1);
+
+    QJsonArray groupsArr;
+    for (const ScopeGroup &g : m_groups) {
+        QJsonObject go;
+        go.insert(QStringLiteral("id"), g.id);
+        go.insert(QStringLiteral("name"), g.name);
+        go.insert(QStringLiteral("kind"), g.kind == ScopeGroupKind::LogicTracks ? QStringLiteral("logic") : QStringLiteral("analog"));
+        go.insert(QStringLiteral("autoY"), g.autoY);
+        go.insert(QStringLiteral("yMin"), g.yMin);
+        go.insert(QStringLiteral("yMax"), g.yMax);
+        go.insert(QStringLiteral("collapsed"), g.collapsed);
+        groupsArr.append(go);
+    }
+    meta.insert(QStringLiteral("groups"), groupsArr);
+
+    QJsonArray chArr;
+    for (const ScopeChannel &ch : m_channels) {
+        QJsonObject co;
+        co.insert(QStringLiteral("index"), ch.index);
+        co.insert(QStringLiteral("streamId"), static_cast<int>(ch.streamId));
+        co.insert(QStringLiteral("localIndex"), ch.localIndex);
+        co.insert(QStringLiteral("kind"),
+                  ch.kind == ScopeChannelKind::Logic ? QStringLiteral("logic")
+                  : (ch.kind == ScopeChannelKind::State ? QStringLiteral("state")
+                                                        : QStringLiteral("analog")));
+        co.insert(QStringLiteral("name"), ch.name);
+        co.insert(QStringLiteral("unit"), ch.unit);
+        co.insert(QStringLiteral("color"), ch.color.name(QColor::HexRgb));
+        co.insert(QStringLiteral("groupId"), ch.groupId);
+        co.insert(QStringLiteral("visible"), ch.visible);
+        co.insert(QStringLiteral("scale"), ch.scale);
+        co.insert(QStringLiteral("offset"), ch.offset);
+        if (!ch.stateMap.isEmpty()) {
+            QJsonObject sm;
+            for (auto it = ch.stateMap.cbegin(); it != ch.stateMap.cend(); ++it)
+                sm.insert(QString::number(it.key()), it.value());
+            co.insert(QStringLiteral("stateMap"), sm);
+        }
+        chArr.append(co);
+    }
+    meta.insert(QStringLiteral("channels"), chArr);
+
+    QJsonArray markersArr;
+    for (const ScopeEventMarker &mk : m_markers) {
+        QJsonObject mo;
+        mo.insert(QStringLiteral("t"), mk.timestampSec);
+        mo.insert(QStringLiteral("level"), static_cast<int>(mk.level));
+        mo.insert(QStringLiteral("label"), mk.label);
+        markersArr.append(mo);
+    }
+    meta.insert(QStringLiteral("markers"), markersArr);
+
+    QList<uint8_t> sids = m_streams.keys();
+    std::sort(sids.begin(), sids.end());
+
+    QJsonArray streamsArr;
+    for (uint8_t sid : sids) {
+        const ScopeStreamBuffer &sb = m_streams.value(sid);
+        QJsonObject so;
+        so.insert(QStringLiteral("streamId"), static_cast<int>(sid));
+        so.insert(QStringLiteral("name"), sb.name);
+        so.insert(QStringLiteral("isEventMode"), sb.isEventMode);
+        so.insert(QStringLiteral("sampleRateHz"), sb.sampleRateHz);
+        so.insert(QStringLiteral("sampleCount"), sb.count);
+        QJsonArray cIdxArr;
+        for (int ci : sb.channelIndices)
+            cIdxArr.append(ci);
+        so.insert(QStringLiteral("channelIndices"), cIdxArr);
+        streamsArr.append(so);
+    }
+    meta.insert(QStringLiteral("streams"), streamsArr);
+
+    const QByteArray metaBytes = QJsonDocument(meta).toJson(QJsonDocument::Compact);
+    const quint32 metaLen = static_cast<quint32>(metaBytes.size());
+
+    QByteArray out;
+    out.reserve(12 + metaBytes.size() + totalSampleCount() * 16);
+    out.append("EMBCAP01", 8);
+    char lenBuf[4] = {
+        static_cast<char>(metaLen & 0xFFu),
+        static_cast<char>((metaLen >> 8) & 0xFFu),
+        static_cast<char>((metaLen >> 16) & 0xFFu),
+        static_cast<char>((metaLen >> 24) & 0xFFu)
+    };
+    out.append(lenBuf, 4);
+    out.append(metaBytes);
+
+    for (uint8_t sid : sids) {
+        const ScopeStreamBuffer &sb = m_streams.value(sid);
+        const int n = sb.count;
+        if (n <= 0)
+            continue;
+        QVector<double> linearTs(n);
+        for (int i = 0; i < n; ++i)
+            linearTs[i] = sb.timestamps.at(physicalIndex(sb, i));
+        out.append(reinterpret_cast<const char *>(linearTs.constData()), n * static_cast<int>(sizeof(double)));
+
+        for (int ci : sb.channelIndices) {
+            QVector<double> linearVals(n, 0.0);
+            if (ci >= 0 && ci < m_channels.size()) {
+                const QVector<double> &buf = m_channels.at(ci).buffer;
+                for (int i = 0; i < n; ++i) {
+                    const int phys = physicalIndex(sb, i);
+                    linearVals[i] = (phys < buf.size()) ? buf.at(phys) : 0.0;
+                }
+            }
+            out.append(reinterpret_cast<const char *>(linearVals.constData()), n * static_cast<int>(sizeof(double)));
+        }
+    }
+
+    return out;
+}
+
+bool ScopeDataStore::loadCaptureArchive(const QByteArray &rawBytes, QString *errorOut)
+{
+    if (rawBytes.size() < 12 || !rawBytes.startsWith("EMBCAP01")) {
+        if (errorOut) *errorOut = QStringLiteral("Invalid .embcap header (expected EMBCAP01)");
+        return false;
+    }
+
+    const auto *p = reinterpret_cast<const quint8 *>(rawBytes.constData());
+    const quint32 metaLen = static_cast<quint32>(p[8])
+                          | (static_cast<quint32>(p[9]) << 8)
+                          | (static_cast<quint32>(p[10]) << 16)
+                          | (static_cast<quint32>(p[11]) << 24);
+    if (static_cast<qint64>(12) + static_cast<qint64>(metaLen) > rawBytes.size()) {
+        if (errorOut) *errorOut = QStringLiteral("Truncated .embcap metadata block");
+        return false;
+    }
+
+    QJsonParseError perr{};
+    const QJsonDocument doc = QJsonDocument::fromJson(rawBytes.mid(12, static_cast<int>(metaLen)), &perr);
+    if (perr.error != QJsonParseError::NoError || !doc.isObject()) {
+        if (errorOut) *errorOut = QStringLiteral("Corrupted .embcap metadata JSON: %1").arg(perr.errorString());
+        return false;
+    }
+
+    const QJsonObject meta = doc.object();
+    const QJsonArray groupsArr = meta.value(QStringLiteral("groups")).toArray();
+    const QJsonArray chArr = meta.value(QStringLiteral("channels")).toArray();
+    const QJsonArray streamsArr = meta.value(QStringLiteral("streams")).toArray();
+    const QJsonArray markersArr = meta.value(QStringLiteral("markers")).toArray();
+
+    // Reset state cleanly before restoring
+    m_streams.clear();
+    m_groups.clear();
+    m_channels.clear();
+    m_markers.clear();
+    m_nextGroupId = 1;
+    m_hasLatestTime = false;
+    m_latestTimeSec = 0.0;
+    m_playbackLimitActive = false;
+    m_droppedFrames = 0;
+    m_crcErrors = 0;
+    m_playbackLimitActive = false;
+    m_crosshairActive = false;
+
+    for (const QJsonValue &gv : groupsArr) {
+        const QJsonObject go = gv.toObject();
+        ScopeGroup g;
+        g.id = go.value(QStringLiteral("id")).toInt(m_nextGroupId);
+        g.name = go.value(QStringLiteral("name")).toString(QStringLiteral("Group %1").arg(g.id));
+        g.kind = (go.value(QStringLiteral("kind")).toString() == QStringLiteral("logic"))
+                     ? ScopeGroupKind::LogicTracks : ScopeGroupKind::AnalogPlot;
+        g.autoY = go.value(QStringLiteral("autoY")).toBool(true);
+        g.yMin = go.value(QStringLiteral("yMin")).toDouble(-10.0);
+        g.yMax = go.value(QStringLiteral("yMax")).toDouble(10.0);
+        g.collapsed = go.value(QStringLiteral("collapsed")).toBool(false);
+        m_groups.push_back(g);
+        m_nextGroupId = qMax(m_nextGroupId, g.id + 1);
+    }
+    if (m_groups.isEmpty())
+        addGroup(QStringLiteral("Group 1"), ScopeGroupKind::AnalogPlot);
+
+    const int fallbackGroupId = m_groups.first().id;
+    m_channels.reserve(chArr.size());
+    for (int i = 0; i < chArr.size(); ++i) {
+        const QJsonObject co = chArr.at(i).toObject();
+        ScopeChannel ch;
+        ch.index = i;
+        ch.streamId = static_cast<uint8_t>(co.value(QStringLiteral("streamId")).toInt(0));
+        ch.localIndex = co.value(QStringLiteral("localIndex")).toInt(i);
+        ch.kind = EmbPlotProto::parseChannelKindString(co.value(QStringLiteral("kind")).toString(QStringLiteral("analog")));
+        ch.name = co.value(QStringLiteral("name")).toString(QStringLiteral("CH%1").arg(i));
+        ch.unit = co.value(QStringLiteral("unit")).toString();
+        const QColor col(co.value(QStringLiteral("color")).toString());
+        ch.color = col.isValid() ? col : defaultColorForChannel(i);
+        const int gid = co.value(QStringLiteral("groupId")).toInt(fallbackGroupId);
+        ch.groupId = (groupIndexById(gid) >= 0) ? gid : fallbackGroupId;
+        ch.visible = co.value(QStringLiteral("visible")).toBool(true);
+        ch.scale = co.value(QStringLiteral("scale")).toDouble(1.0);
+        ch.offset = co.value(QStringLiteral("offset")).toDouble(0.0);
+        const QJsonObject sm = co.value(QStringLiteral("stateMap")).toObject();
+        for (auto it = sm.constBegin(); it != sm.constEnd(); ++it) {
+            bool ok = false;
+            const int k = it.key().toInt(&ok);
+            if (ok)
+                ch.stateMap.insert(k, it.value().toString());
+        }
+        m_channels.push_back(std::move(ch));
+    }
+
+    qint64 offset = static_cast<qint64>(12) + static_cast<qint64>(metaLen);
+    for (const QJsonValue &sv : streamsArr) {
+        const QJsonObject so = sv.toObject();
+        const uint8_t sid = static_cast<uint8_t>(so.value(QStringLiteral("streamId")).toInt(0));
+        const int n = qMax(0, so.value(QStringLiteral("sampleCount")).toInt(0));
+        const QJsonArray cIdxArr = so.value(QStringLiteral("channelIndices")).toArray();
+
+        ScopeStreamBuffer sb;
+        sb.streamId = sid;
+        sb.name = so.value(QStringLiteral("name")).toString(QStringLiteral("Stream %1").arg(sid));
+        sb.isEventMode = so.value(QStringLiteral("isEventMode")).toBool(false);
+        sb.sampleRateHz = so.value(QStringLiteral("sampleRateHz")).toDouble(0.0);
+        sb.capacity = qMax(m_defaultCapacity, n);
+        sb.timestamps.resize(sb.capacity);
+        sb.head = n % sb.capacity;
+        sb.count = n;
+        for (const QJsonValue &civ : cIdxArr)
+            sb.channelIndices.push_back(civ.toInt());
+
+        const qint64 tsBytes = static_cast<qint64>(n) * static_cast<qint64>(sizeof(double));
+        if (n > 0) {
+            if (offset + tsBytes > rawBytes.size()) {
+                if (errorOut) *errorOut = QStringLiteral("Truncated .embcap timestamp array for stream %1").arg(sid);
+                return false;
+            }
+            std::memcpy(sb.timestamps.data(), rawBytes.constData() + offset, static_cast<size_t>(tsBytes));
+            offset += tsBytes;
+
+            const double lastT = sb.timestamps.at(n - 1);
+            if (!m_hasLatestTime || lastT > m_latestTimeSec) {
+                m_latestTimeSec = lastT;
+                m_hasLatestTime = true;
+            }
+
+            for (int ci : sb.channelIndices) {
+                if (offset + tsBytes > rawBytes.size()) {
+                    if (errorOut) *errorOut = QStringLiteral("Truncated .embcap channel array for stream %1").arg(sid);
+                    return false;
+                }
+                if (ci >= 0 && ci < m_channels.size()) {
+                    ScopeChannel &ch = m_channels[ci];
+                    ch.buffer.resize(sb.capacity);
+                    std::memcpy(ch.buffer.data(), rawBytes.constData() + offset, static_cast<size_t>(tsBytes));
+                    ch.latestValue = ch.buffer.at(n - 1);
+                }
+                offset += tsBytes;
+            }
+        }
+        m_streams.insert(sid, std::move(sb));
+    }
+
+    for (const QJsonValue &mv : markersArr) {
+        const QJsonObject mo = mv.toObject();
+        ScopeEventMarker mk;
+        mk.timestampSec = mo.value(QStringLiteral("t")).toDouble(0.0);
+        mk.level = static_cast<uint8_t>(qBound(0, mo.value(QStringLiteral("level")).toInt(0), 2));
+        mk.label = mo.value(QStringLiteral("label")).toString();
+        m_markers.push_back(std::move(mk));
+    }
+
+    m_followLive = false;
+    const double t0 = earliestTimeSec();
+    const double t1 = m_hasLatestTime ? m_latestTimeSec : 10.0;
+    m_xMin = t0;
+    m_xMax = (t1 > t0 + 1e-6) ? t1 : (t0 + 1.0);
+
+    emit structureChanged();
+    emit markersChanged();
+    emit axesChanged();
+    emit dataUpdated();
+    return true;
+}
+
+bool ScopeDataStore::loadCsvCapture(const QByteArray &csvBytes, QString *errorOut)
+{
+    const QString text = QString::fromUtf8(csvBytes);
+    const QStringList rawLines = text.split(QLatin1Char('\n'), Qt::SkipEmptyParts);
+    if (rawLines.isEmpty()) {
+        if (errorOut) *errorOut = QStringLiteral("CSV file is empty");
+        return false;
+    }
+
+    QStringList firstCols = rawLines.first().trimmed().split(QLatin1Char(','));
+    if (firstCols.size() < 2) {
+        if (errorOut) *errorOut = QStringLiteral("CSV must have at least 2 columns (Time_s, Ch0, ...)");
+        return false;
+    }
+
+    bool firstIsHeader = false;
+    {
+        bool ok = false;
+        firstCols.at(0).trimmed().toDouble(&ok);
+        firstIsHeader = !ok;
+    }
+
+    const int chCount = firstCols.size() - 1;
+    QStringList chNames;
+    for (int i = 0; i < chCount; ++i) {
+        QString nm = firstIsHeader ? firstCols.at(i + 1).trimmed() : QStringLiteral("CH%1").arg(i);
+        if (nm.startsWith(QLatin1Char('"')) && nm.endsWith(QLatin1Char('"')) && nm.size() >= 2)
+            nm = nm.mid(1, nm.size() - 2);
+        chNames << (nm.isEmpty() ? QStringLiteral("CH%1").arg(i) : nm);
+    }
+
+    QVector<double> tsList;
+    QVector<double> valList;
+    const int startLine = firstIsHeader ? 1 : 0;
+    tsList.reserve(rawLines.size() - startLine);
+    valList.reserve((rawLines.size() - startLine) * chCount);
+
+    QVector<double> prevVals(chCount, 0.0);
+    for (int r = startLine; r < rawLines.size(); ++r) {
+        const QString line = rawLines.at(r).trimmed();
+        if (line.isEmpty())
+            continue;
+        const QStringList cols = line.split(QLatin1Char(','));
+        if (cols.size() < 2)
+            continue;
+        bool tOk = false;
+        const double t = cols.at(0).trimmed().toDouble(&tOk);
+        if (!tOk || !std::isfinite(t))
+            continue;
+        tsList.push_back(t);
+        for (int c = 0; c < chCount; ++c) {
+            double v = prevVals[c];
+            if (c + 1 < cols.size()) {
+                bool vOk = false;
+                const double parsed = cols.at(c + 1).trimmed().toDouble(&vOk);
+                if (vOk && std::isfinite(parsed)) {
+                    v = parsed;
+                    prevVals[c] = v;
+                }
+            }
+            valList.push_back(v);
+        }
+    }
+
+    if (tsList.isEmpty()) {
+        if (errorOut) *errorOut = QStringLiteral("No valid numeric waveform rows found in CSV");
+        return false;
+    }
+
+    resetAll();
+    m_playbackLimitActive = false;
+
+    ScopeStreamSchema schema;
+    schema.streamId = 0;
+    schema.streamName = QStringLiteral("CSV Replay");
+    for (int c = 0; c < chCount; ++c) {
+        ScopeChannelSpec spec;
+        spec.name = chNames.at(c);
+        spec.groupName = QStringLiteral("Group 1");
+        schema.channels.push_back(spec);
+    }
+    configureStream(schema);
+
+    ScopeSampleBatch batch;
+    batch.streamId = 0;
+    batch.channelCount = static_cast<uint16_t>(chCount);
+    batch.frameCount = static_cast<uint32_t>(tsList.size());
+    batch.timestampsSec = std::move(tsList);
+    batch.values = std::move(valList);
+    pushBatch(std::move(batch));
+
+    m_followLive = false;
+    const double t0 = earliestTimeSec();
+    const double t1 = latestTimeSec();
+    m_xMin = t0;
+    m_xMax = (t1 > t0 + 1e-6) ? t1 : (t0 + 1.0);
+
+    emit axesChanged();
+    emit dataUpdated();
+    return true;
 }

@@ -12,6 +12,7 @@ struct WinRtBleAdvPacket {
     int rssi = -100;
     QString advType;          // "ADV_IND", "SCAN_RSP", "ADV_NONCONN_IND", ...
     QString addressType;      // "Public", "Random", "Unspecified"
+    QString localName;        // Direct WinRT Advertisement.LocalName fallback
     bool connectable = true;
     bool hasConnectableFlag = false;
     bool hasTxPower = false;

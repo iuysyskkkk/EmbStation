@@ -176,6 +176,14 @@ bool WinRtBleAdvWatcher::start(QString *errorOut)
 
             ComPtr<IBluetoothLEAdvertisement> adv;
             if (SUCCEEDED(args->get_Advertisement(&adv)) && adv) {
+                HString winrtName;
+                if (SUCCEEDED(adv->get_LocalName(winrtName.GetAddressOf()))) {
+                    UINT32 nLen = 0;
+                    const wchar_t *rawName = winrtName.GetRawBuffer(&nLen);
+                    if (rawName && nLen > 0)
+                        pkt.localName = QString::fromWCharArray(rawName, static_cast<int>(nLen)).trimmed();
+                }
+
                 ComPtr<IVector<BluetoothLEAdvertisementDataSection *>> sections;
                 if (SUCCEEDED(adv->get_DataSections(&sections)) && sections) {
                     UINT32 secCount = 0;

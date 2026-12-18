@@ -19,7 +19,7 @@ No Qt installation or build setup required to try it:
 
 ### 1. Bluetooth LE Debugger (nRF Connect Style)
 - **Complete Advertising & Scan Response Capture**: Uses a native WinRT Active `BluetoothLEAdvertisementWatcher` with a periodic 2.5 s HCI refresh pulse on Windows to reliably capture and merge `ADV_IND` + `SCAN_RSP` packets even in dense 100+ device RF environments.
-- **Expandable AD Inspector**: Click any device card to inspect every Bluetooth SIG AD structure (`0x01` Flags, Local Name, 16/32/128-bit Service UUIDs, Tx Power, Service Data, and **`0xFF` Manufacturer Specific Data** with ASCII hints & Apple iBeacon decoding), complete with `SCAN_RSP` badges, `RAW` byte table view, and one-click `Copy RAW` / `Copy MAC`.
+- **Expandable AD Inspector**: Click any device card to inspect every Bluetooth SIG AD structure (`0x01` Flags, Local Name, 16/32/128-bit Service UUIDs, Tx Power, Service Data, and **`0xFF` Manufacturer Specific Data** with Apple iBeacon decoding), complete with `SCAN_RSP` badges, `RAW` byte table view, and one-click `Copy RAW` / `Copy MAC`.
 - **Smart Filtering & Pinning**: Filter by name/MAC/vendor, raw HEX payload, RSSI threshold, or connectable-only; star devices to pin them to the top.
 - **Full GATT Client**: Service/Characteristic/Descriptor discovery with standard + vendor UUID names (SIG, Nordic NUS/DFU, BluFi), Read/Write/WriteNoResp, confirmed CCCD Notify/Indicate, live ATT MTU, auto-reconnect, and async CSV/JSON export.
 
@@ -106,7 +106,7 @@ All PowerShell scripts under `scripts/` auto-detect Qt 6, Visual Studio (2019 / 
 # Build Release (auto-selects MSVC if available, otherwise MinGW)
 .\scripts\build.ps1
 
-# Build + run all 19 unit tests
+# Build + run all 21 unit tests
 .\scripts\build.ps1 -Test
 
 # Run unit tests only / MinGW Debug / Launch app
@@ -120,7 +120,14 @@ All PowerShell scripts under `scripts/` auto-detect Qt 6, Visual Studio (2019 / 
 # Static single-file EXE (zero Qt/MSVC DLL dependencies -> releases/static/)
 .\scripts\build-qt-static.ps1             # One-time per machine: downloads & builds static Qt 6
 .\scripts\build-app-static.ps1            # Builds & verifies releases/static/EmbStation.exe + SHA256SUMS.txt
-.\scripts\build.ps1 -Kit static -Test     # Build & run all 19 unit tests with static Qt
+.\scripts\build.ps1 -Kit static -Test     # Build & run all 21 unit tests with static Qt
 ```
 
 Override non-standard install paths via script parameters (`-QtVersion`, `-QtBin`, `-VsVarsBat`, `-MirrorUrl`) or environment variables (`EMBSTATION_QT_ROOT`, `EMBSTATION_QT_MSVC_BIN`, `EMBSTATION_QT_MINGW_BIN`, `EMBSTATION_QT_STATIC_BIN`, `EMBSTATION_VSVARS_BAT`).
+
+---
+
+## License
+
+- **EmbStation Source Code & Embedded SDK (`sdk/`)**: [MIT License](LICENSE). The MCU SDK under `sdk/` has zero Qt dependencies and can be freely integrated into commercial or internal firmware.
+- **Third-Party Runtime (Qt 6 Open Source)**: Built with Qt 6 (`QtQuick`, `QtSerialPort`, `QtBluetooth`, `QtNetwork`). Dynamically linked builds follow **LGPL-3.0**, and standalone statically linked binaries (`releases/static/EmbStation.exe`) are distributed in compliance with **GPL-3.0**. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for details.

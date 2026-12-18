@@ -895,6 +895,9 @@ void BleService::onWinRtAdvertisement(const WinRtBleAdvPacket &pkt)
         st.txPowerDbm = pkt.txPowerDbm;
     }
 
+    if (!pkt.localName.isEmpty())
+        st.lastKnownName = pkt.localName;
+
     const bool isScanRsp = (pkt.advType == QStringLiteral("SCAN_RSP"));
     for (BleAdSection sec : pkt.sections) {
         sec.fromScanResponse = isScanRsp;

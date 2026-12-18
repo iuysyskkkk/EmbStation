@@ -96,6 +96,7 @@ public:
     double channelTimestampAt(int channelIndex, int logicalIndex) const;
     QString formatChannelValue(int channelIndex, double val) const;
     QString channelLatestFormatted(int channelIndex) const;
+    QString channelFormattedAtTime(int channelIndex, double tSec) const;
 
     // Primary-stream convenience accessors (defaults to stream 0 or first available stream)
     int capacity() const { return m_defaultCapacity; }
@@ -104,6 +105,7 @@ public:
     double valueAt(int channelIndex, int logicalIndex) const { return channelValueAt(channelIndex, logicalIndex); }
     int findIndexForTimestamp(double t) const;
     bool hasAnySamples() const { return m_hasLatestTime; }
+    double earliestTimeSec() const;
     double latestTimeSec() const { return m_latestTimeSec; }
 
     // Markers & Telemetry diagnostics
@@ -155,6 +157,10 @@ public:
     double crosshairX() const { return m_crosshairX; }
     void setCrosshair(bool active, double xSec);
 
+    bool hasPlaybackLimit() const { return m_playbackLimitActive; }
+    double playbackLimitSec() const { return m_playbackLimitSec; }
+    void setPlaybackLimit(bool active, double limitSec = 0.0);
+
     // Smart auto-grouping presets
     void applySmartMotorGrouping();
     void autoGroupByValueRange();
@@ -164,8 +170,11 @@ public:
     QJsonObject toProfileJson(const QVariantMap &transportMeta) const;
     bool loadProfileJson(const QJsonObject &root, QVariantMap *outTransportMeta, QString *errorOut);
 
-    // CSV export of captured waveform samples (merges all streams cleanly)
+    // Lossless multi-stream capture archive (.embcap) + CSV export/import for offline replay
+    QByteArray buildCaptureArchive() const;
+    bool loadCaptureArchive(const QByteArray &rawBytes, QString *errorOut = nullptr);
     QByteArray buildCsvExport() const;
+    bool loadCsvCapture(const QByteArray &csvBytes, QString *errorOut = nullptr);
 
     static QColor defaultColorForChannel(int index);
 
@@ -204,6 +213,9 @@ private:
 
     bool m_crosshairActive = false;
     double m_crosshairX = 0.0;
+
+    bool m_playbackLimitActive = false;
+    double m_playbackLimitSec = 0.0;
 };
 
 #endif // SCOPEDATASTORE_H

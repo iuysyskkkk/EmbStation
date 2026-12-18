@@ -10,6 +10,11 @@ Rectangle {
     property string secondaryToolId: ""
     property bool splitEnabled: false
     property bool collapsed: false
+    readonly property real collapsedWidth: 68
+    readonly property real expandedWidth: 228
+    property bool dragging: false
+    property real dragWidth: expandedWidth
+    readonly property bool compactVisual: dragging ? (dragWidth < 140) : collapsed
 
     signal toolSelected(string toolId)
     signal pinSecondaryRequested(string toolId)
@@ -19,14 +24,20 @@ Rectangle {
     signal toggleThemeRequested()
     signal managePluginsRequested()
 
-    implicitWidth: collapsed ? 68 : 228
+    implicitWidth: dragging
+                   ? Math.max(collapsedWidth, Math.min(expandedWidth, dragWidth))
+                   : (collapsed ? collapsedWidth : expandedWidth)
     color: AppleTheme.sidebarBg
+    clip: true
 
-    Behavior on implicitWidth { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
+    Behavior on implicitWidth {
+        enabled: !sidebar.dragging
+        NumberAnimation { duration: 180; easing.type: Easing.OutCubic }
+    }
 
     ColumnLayout {
         anchors.fill: parent
-        anchors.margins: collapsed ? 10 : 14
+        anchors.margins: sidebar.compactVisual ? 10 : 14
         spacing: 12
 
         // ── Brand Header ─────────────────────────────────────
@@ -38,13 +49,14 @@ Rectangle {
                 source: "qrc:/icons/app.png"
                 Layout.preferredWidth: 26
                 Layout.preferredHeight: 26
-                Layout.alignment: Qt.AlignVCenter
+                Layout.alignment: sidebar.compactVisual ? (Qt.AlignHCenter | Qt.AlignVCenter) : Qt.AlignVCenter
+                Layout.fillWidth: sidebar.compactVisual
                 fillMode: Image.PreserveAspectFit
                 smooth: true
             }
 
             ColumnLayout {
-                visible: !sidebar.collapsed
+                visible: !sidebar.compactVisual
                 Layout.fillWidth: true
                 spacing: 0
                 Label {
@@ -63,31 +75,6 @@ Rectangle {
                     color: AppleTheme.textTertiary
                 }
             }
-
-            AppleButton {
-                visible: !sidebar.collapsed
-                variant: "ghost"
-                pill: false
-                implicitWidth: 28
-                implicitHeight: 28
-                text: "«"
-                ToolTip.visible: hovered
-                ToolTip.text: "Collapse Sidebar"
-                onClicked: sidebar.toggleCollapseRequested()
-            }
-        }
-
-        AppleButton {
-            visible: sidebar.collapsed
-            Layout.alignment: Qt.AlignHCenter
-            variant: "ghost"
-            pill: false
-            implicitWidth: 34
-            implicitHeight: 28
-            text: "»"
-            ToolTip.visible: hovered
-            ToolTip.text: "Expand Sidebar"
-            onClicked: sidebar.toggleCollapseRequested()
         }
 
         // ── Dynamic Extensible Tool List (from ToolRegistry) ─
@@ -104,9 +91,9 @@ Rectangle {
             section.criteria: ViewSection.FullString
             section.delegate: Item {
                 width: toolList.width
-                height: sidebar.collapsed ? 10 : 28
+                height: sidebar.compactVisual ? 10 : 28
                 Label {
-                    visible: !sidebar.collapsed
+                    visible: !sidebar.compactVisual
                     anchors.left: parent.left
                     anchors.leftMargin: 10
                     anchors.bottom: parent.bottom
@@ -119,7 +106,7 @@ Rectangle {
                     color: AppleTheme.textTertiary
                 }
                 Rectangle {
-                    visible: sidebar.collapsed
+                    visible: sidebar.compactVisual
                     anchors.centerIn: parent
                     width: 24
                     height: 1
@@ -133,7 +120,7 @@ Rectangle {
                 readonly property bool isSecondary: sidebar.splitEnabled && sidebar.secondaryToolId === model.toolId
 
                 width: toolList.width
-                height: sidebar.collapsed ? 44 : 50
+                height: sidebar.compactVisual ? 44 : 50
                 radius: AppleTheme.radiusMd
                 color: isSelected
                        ? AppleTheme.accentTint
@@ -155,18 +142,18 @@ Rectangle {
                     }
                 }
 
-                ToolTip.visible: sidebar.collapsed && navMouse.containsMouse
+                ToolTip.visible: sidebar.compactVisual && navMouse.containsMouse
                 ToolTip.text: model.name + " (" + model.statusText + ")"
 
                 RowLayout {
                     anchors.fill: parent
-                    anchors.leftMargin: sidebar.collapsed ? 0 : 10
-                    anchors.rightMargin: sidebar.collapsed ? 0 : 10
+                    anchors.leftMargin: sidebar.compactVisual ? 0 : 10
+                    anchors.rightMargin: sidebar.compactVisual ? 0 : 10
                     spacing: 10
 
                     // Monogram Icon Badge
                     Rectangle {
-                        Layout.alignment: sidebar.collapsed ? Qt.AlignHCenter | Qt.AlignVCenter : Qt.AlignVCenter
+                        Layout.alignment: sidebar.compactVisual ? Qt.AlignHCenter | Qt.AlignVCenter : Qt.AlignVCenter
                         Layout.fillWidth: false
                         implicitWidth: 32
                         implicitHeight: 32
@@ -199,7 +186,7 @@ Rectangle {
 
                     // Title + Live Status
                     ColumnLayout {
-                        visible: !sidebar.collapsed
+                        visible: !sidebar.compactVisual
                         Layout.fillWidth: true
                         spacing: 1
 
@@ -242,7 +229,7 @@ Rectangle {
         Rectangle { Layout.fillWidth: true; height: 1; color: AppleTheme.hairline }
 
         AppleButton {
-            visible: !sidebar.collapsed
+            visible: !sidebar.compactVisual
             Layout.fillWidth: true
             variant: "tinted"
             pill: false
@@ -255,7 +242,7 @@ Rectangle {
         RowLayout {
             Layout.fillWidth: true
             spacing: 6
-            visible: !sidebar.collapsed
+            visible: !sidebar.compactVisual
 
             AppleButton {
                 Layout.fillWidth: true
@@ -287,7 +274,7 @@ Rectangle {
         }
 
         ColumnLayout {
-            visible: sidebar.collapsed
+            visible: sidebar.compactVisual
             Layout.alignment: Qt.AlignHCenter
             spacing: 6
             AppleButton {
@@ -320,12 +307,13 @@ Rectangle {
         }
     }
 
-    // Subtle right hairline divider
+    // Subtle right hairline divider (accent glow while dragging)
     Rectangle {
         anchors.top: parent.top
         anchors.bottom: parent.bottom
         anchors.right: parent.right
-        width: 1
-        color: AppleTheme.hairline
+        width: sidebar.dragging ? 2 : 1
+        color: sidebar.dragging ? AppleTheme.accent : AppleTheme.hairline
+        Behavior on color { ColorAnimation { duration: 120 } }
     }
 }

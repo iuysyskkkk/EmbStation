@@ -241,6 +241,11 @@ ApplicationWindow {
             saveWindowGeometry()
     }
 
+    function setSidebarCollapsed(collapsedState) {
+        window.sidebarCollapsed = collapsedState
+        appUiSettings.lastSidebarCollapsed = collapsedState
+    }
+
     // ── Extensible Keyboard Shortcuts ────────────────────────
     Shortcut { sequence: "Ctrl+1"; onActivated: selectToolByIndex(0) }
     Shortcut { sequence: "Ctrl+2"; onActivated: selectToolByIndex(1) }
@@ -248,7 +253,8 @@ ApplicationWindow {
     Shortcut { sequence: "Ctrl+4"; onActivated: selectToolByIndex(3) }
     Shortcut { sequence: "Ctrl+5"; onActivated: selectToolByIndex(4) }
     Shortcut { sequence: "Ctrl+6"; onActivated: selectToolByIndex(5) }
-    Shortcut { sequence: "Ctrl+\\"; onActivated: toggleSplit() }
+    Shortcut { sequence: "Ctrl+Tab"; context: Qt.ApplicationShortcut; onActivated: toggleSplit() }
+    Shortcut { sequence: "Ctrl+\\"; context: Qt.ApplicationShortcut; onActivated: toggleSplit() }
     Shortcut { sequence: "Ctrl+D"; onActivated: toggleTheme() }
     Shortcut { sequence: "Ctrl+,"; onActivated: settingsPopup.open() }
 
@@ -268,6 +274,7 @@ ApplicationWindow {
 
         // ── Left macOS-Style Extensible Sidebar ──────────────
         SidebarNav {
+            id: sidebarNav
             Layout.fillHeight: true
             registry: toolRegistry
             activeToolId: window.activeToolId
@@ -276,10 +283,7 @@ ApplicationWindow {
             collapsed: window.sidebarCollapsed
             onToolSelected: function(id) { window.selectTool(id) }
             onPinSecondaryRequested: function(id) { window.pinSecondaryTool(id) }
-            onToggleCollapseRequested: {
-                window.sidebarCollapsed = !window.sidebarCollapsed
-                appUiSettings.lastSidebarCollapsed = window.sidebarCollapsed
-            }
+            onToggleCollapseRequested: window.setSidebarCollapsed(!window.sidebarCollapsed)
             onToggleThemeRequested: window.toggleTheme()
             onSettingsRequested: settingsPopup.open()
             onAboutRequested: aboutPopup.open()
@@ -366,7 +370,7 @@ ApplicationWindow {
                         variant: splitEnabled ? "tinted" : "secondary"
                         text: splitEnabled ? "Exit Split" : "Split View"
                         ToolTip.visible: hovered
-                        ToolTip.text: "View any two tools side-by-side (Ctrl+\\, or right-click any sidebar tool)"
+                        ToolTip.text: "View any two tools side-by-side (Ctrl+Tab or Ctrl+\\, or right-click any sidebar tool)"
                         onClicked: toggleSplit()
                     }
                 }
@@ -478,6 +482,164 @@ ApplicationWindow {
                     }
                 }
             }
+        }
+    }
+
+    // ── Sidebar Edge Pull-Tab ("小拉片" — Click or Drag to Collapse/Expand) ─
+    Item {
+        id: sidebarHandleLayer
+        anchors.top: parent.top
+        anchors.bottom: parent.bottom
+        x: sidebarNav.width - 11
+        width: 22
+        z: 50
+
+        property real dragStartX: 0
+        property real dragStartWidth: 228
+        property bool dragMoved: false
+        readonly property bool handleActive: sidebarPullMouse.containsMouse || sidebarEdgeMouse.containsMouse || sidebarNav.dragging
+
+        function beginDrag(sceneX) {
+            dragStartX = sceneX
+            dragStartWidth = sidebarNav.width
+            dragMoved = false
+        }
+
+        function updateDrag(sceneX) {
+            var dx = sceneX - dragStartX
+            if (!dragMoved && Math.abs(dx) >= 5) {
+                dragMoved = true
+                sidebarNav.dragging = true
+            }
+            if (dragMoved) {
+                sidebarNav.dragWidth = Math.max(sidebarNav.collapsedWidth,
+                                                Math.min(sidebarNav.expandedWidth, dragStartWidth + dx))
+            }
+        }
+
+        function finishDrag(sceneX, allowClickToggle) {
+            if (!dragMoved) {
+                sidebarNav.dragging = false
+                if (allowClickToggle)
+                    window.setSidebarCollapsed(!window.sidebarCollapsed)
+                return
+            }
+            var dx = sceneX - dragStartX
+            var mid = (sidebarNav.collapsedWidth + sidebarNav.expandedWidth) * 0.5
+            var targetCollapsed = window.sidebarCollapsed
+            if (!window.sidebarCollapsed) {
+                targetCollapsed = (dx <= -32 || sidebarNav.dragWidth < mid)
+            } else {
+                targetCollapsed = !(dx >= 32 || sidebarNav.dragWidth >= mid)
+            }
+            sidebarNav.dragging = false
+            window.setSidebarCollapsed(targetCollapsed)
+        }
+
+        // Thin full-height edge drag zone along the sidebar seam
+        MouseArea {
+            id: sidebarEdgeMouse
+            anchors.top: parent.top
+            anchors.bottom: parent.bottom
+            anchors.horizontalCenter: parent.horizontalCenter
+            width: 6
+            hoverEnabled: true
+            preventStealing: true
+            cursorShape: Qt.SplitHCursor
+            onPressed: function(mouse) {
+                sidebarHandleLayer.beginDrag(mapToItem(window.contentItem, mouse.x, 0).x)
+            }
+            onPositionChanged: function(mouse) {
+                if (pressed)
+                    sidebarHandleLayer.updateDrag(mapToItem(window.contentItem, mouse.x, 0).x)
+            }
+            onReleased: function(mouse) {
+                sidebarHandleLayer.finishDrag(mapToItem(window.contentItem, mouse.x, 0).x, false)
+            }
+            onCanceled: sidebarNav.dragging = false
+        }
+
+        // Centered tactile pull-tab pill ("小拉片")
+        Item {
+            id: sidebarPullHit
+            width: 22
+            height: 84
+            anchors.centerIn: parent
+
+            Rectangle {
+                id: sidebarPullPill
+                anchors.centerIn: parent
+                width: sidebarHandleLayer.handleActive ? 16 : 12
+                height: sidebarHandleLayer.handleActive ? 68 : 56
+                radius: 7
+                color: sidebarHandleLayer.handleActive
+                       ? (AppleTheme.dark ? "#1D2C42" : "#E8F2FF")
+                       : AppleTheme.cardBg
+                border.width: 1
+                border.color: sidebarHandleLayer.handleActive ? AppleTheme.accent : AppleTheme.border
+                opacity: sidebarHandleLayer.handleActive ? 1.0 : 0.88
+
+                Behavior on width { NumberAnimation { duration: 120; easing.type: Easing.OutCubic } }
+                Behavior on height { NumberAnimation { duration: 120; easing.type: Easing.OutCubic } }
+                Behavior on color { ColorAnimation { duration: 120 } }
+                Behavior on border.color { ColorAnimation { duration: 120 } }
+                Behavior on opacity { NumberAnimation { duration: 120 } }
+
+                Column {
+                    anchors.centerIn: parent
+                    spacing: 4
+
+                    Rectangle {
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        width: 3
+                        height: 3
+                        radius: 1.5
+                        color: sidebarHandleLayer.handleActive ? AppleTheme.accent : AppleTheme.textTertiary
+                    }
+
+                    Text {
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        text: sidebarNav.compactVisual ? "›" : "‹"
+                        font.family: AppleTheme.fontSans
+                        font.pixelSize: 13
+                        font.weight: Font.Bold
+                        color: sidebarHandleLayer.handleActive ? AppleTheme.accent : AppleTheme.textSecondary
+                    }
+
+                    Rectangle {
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        width: 3
+                        height: 3
+                        radius: 1.5
+                        color: sidebarHandleLayer.handleActive ? AppleTheme.accent : AppleTheme.textTertiary
+                    }
+                }
+            }
+
+            MouseArea {
+                id: sidebarPullMouse
+                anchors.fill: parent
+                hoverEnabled: true
+                preventStealing: true
+                cursorShape: sidebarNav.dragging ? Qt.SizeHorCursor : Qt.PointingHandCursor
+                onPressed: function(mouse) {
+                    sidebarHandleLayer.beginDrag(mapToItem(window.contentItem, mouse.x, 0).x)
+                }
+                onPositionChanged: function(mouse) {
+                    if (pressed)
+                        sidebarHandleLayer.updateDrag(mapToItem(window.contentItem, mouse.x, 0).x)
+                }
+                onReleased: function(mouse) {
+                    sidebarHandleLayer.finishDrag(mapToItem(window.contentItem, mouse.x, 0).x, true)
+                }
+                onCanceled: sidebarNav.dragging = false
+            }
+
+            ToolTip.visible: sidebarPullMouse.containsMouse && !sidebarNav.dragging
+            ToolTip.delay: 400
+            ToolTip.text: sidebarNav.compactVisual
+                          ? "Click or drag right to expand sidebar"
+                          : "Click or drag left to collapse sidebar"
         }
     }
 
@@ -743,7 +905,7 @@ ApplicationWindow {
                     }
 
                     Label {
-                        text: "Shortcuts: Ctrl+1..5 Switch Tools · Ctrl+\\ Split View · Ctrl+D Appearance · Ctrl+Enter Send"
+                        text: "Shortcuts: Ctrl+1..6 Switch Tools · Ctrl+Tab / Ctrl+\\ Split View · Ctrl+D Appearance · Ctrl+Enter Send"
                         font.pixelSize: 11
                         color: AppleTheme.textTertiary
                         wrapMode: Text.Wrap

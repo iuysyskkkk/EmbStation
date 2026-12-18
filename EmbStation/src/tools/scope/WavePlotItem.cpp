@@ -298,8 +298,14 @@ void WavePlotItem::paintAnalogPlot(QPainter *painter, const QRectF &pr, double x
     painter->drawRect(pr);
 
     // ── Waveforms (Per-Stream Multi-Rate, Clipped, Min-Max Decimated) ──
+    const bool hasLimit = m_store->hasPlaybackLimit();
+    const double limitX = hasLimit ? m_store->playbackLimitSec() : xMax;
+    QRectF waveClip = pr;
+    if (hasLimit)
+        waveClip.setRight(qBound(pr.left(), mapX(limitX), pr.right()));
+
     painter->save();
-    painter->setClipRect(pr);
+    painter->setClipRect(waveClip);
     painter->setRenderHint(QPainter::Antialiasing, true);
 
     const auto &channels = m_store->channels();
@@ -387,7 +393,16 @@ void WavePlotItem::paintAnalogPlot(QPainter *painter, const QRectF &pr, double x
             painter->drawPath(path);
     }
 
-    paintMarkers(painter, pr, xMin, xMax);
+    paintMarkers(painter, pr, xMin, hasLimit ? qMin(xMax, limitX) : xMax);
+    painter->restore();
+
+    painter->save();
+    painter->setClipRect(pr);
+    if (hasLimit && limitX >= xMin && limitX <= xMax) {
+        const double px = mapX(limitX);
+        painter->setPen(QPen(QColor(QStringLiteral("#0071E3")), 1.6));
+        painter->drawLine(QPointF(px, pr.top()), QPointF(px, pr.bottom()));
+    }
     paintCrosshair(painter, pr, xMin, xMax, false, yMin, yMax, bgColor, axisTextColor, borderColor);
     painter->restore();
 
@@ -454,7 +469,9 @@ void WavePlotItem::paintLogicTracks(QPainter *painter, const QRectF &pr, double 
 
     const int nTracks = trackChIndices.size();
     const double rowH = pr.height() / static_cast<double>(nTracks);
-    const double liveEndX = m_store->hasAnySamples() ? qMin(xMax, m_store->latestTimeSec()) : xMax;
+    const bool hasLimit = m_store->hasPlaybackLimit();
+    const double limitX = hasLimit ? m_store->playbackLimitSec() : xMax;
+    const double liveEndX = m_store->hasAnySamples() ? qMin(qMin(xMax, limitX), m_store->latestTimeSec()) : qMin(xMax, limitX);
 
     // Draw track labels in left margin and horizontal separators
     QFont labelFont(QStringLiteral("Segoe UI"));
@@ -488,8 +505,11 @@ void WavePlotItem::paintLogicTracks(QPainter *painter, const QRectF &pr, double 
     }
 
     // ── Draw Logic / State Waveforms (Clipped) ───────────────────
+    QRectF logicClip = pr;
+    if (hasLimit)
+        logicClip.setRight(qBound(pr.left(), mapX(limitX), pr.right()));
     painter->save();
-    painter->setClipRect(pr);
+    painter->setClipRect(logicClip);
     painter->setRenderHint(QPainter::Antialiasing, true);
 
     for (int r = 0; r < nTracks; ++r) {
@@ -612,7 +632,16 @@ void WavePlotItem::paintLogicTracks(QPainter *painter, const QRectF &pr, double 
         }
     }
 
-    paintMarkers(painter, pr, xMin, xMax);
+    paintMarkers(painter, pr, xMin, hasLimit ? qMin(xMax, limitX) : xMax);
+    painter->restore();
+
+    painter->save();
+    painter->setClipRect(pr);
+    if (hasLimit && limitX >= xMin && limitX <= xMax) {
+        const double px = mapX(limitX);
+        painter->setPen(QPen(QColor(QStringLiteral("#0071E3")), 1.6));
+        painter->drawLine(QPointF(px, pr.top()), QPointF(px, pr.bottom()));
+    }
     paintCrosshair(painter, pr, xMin, xMax, true, 0.0, 1.0, bgColor, axisTextColor, borderColor);
     painter->restore();
 }

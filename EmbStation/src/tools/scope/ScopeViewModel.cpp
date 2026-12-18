@@ -61,6 +61,9 @@ ScopeViewModel::ScopeViewModel(ExportService *exportService,
     connect(&m_metricsTimer, &QTimer::timeout, this, &ScopeViewModel::onMetricsTimer);
     m_metricsTimer.start();
 
+    m_replayTimer.setInterval(16); // ~60 FPS smooth playback
+    connect(&m_replayTimer, &QTimer::timeout, this, &ScopeViewModel::onReplayTick);
+
     refreshSerialPorts();
     scanExternalCodecs();
 }
@@ -298,6 +301,7 @@ void ScopeViewModel::toggleConnection()
 
 void ScopeViewModel::connectSource()
 {
+    closeReplay();
     disconnectSource();
     if (m_activeCodec)
         m_activeCodec->reset();
@@ -677,8 +681,12 @@ QVariantMap ScopeViewModel::channelLatestTexts() const
 {
     QVariantMap out;
     const auto &chs = m_store.channels();
-    for (int i = 0; i < chs.size(); ++i)
-        out.insert(QString::number(chs.at(i).index), m_store.channelLatestFormatted(i));
+    const bool usePlaybackPos = m_store.hasPlaybackLimit();
+    for (int i = 0; i < chs.size(); ++i) {
+        out.insert(QString::number(chs.at(i).index),
+                   usePlaybackPos ? m_store.channelFormattedAtTime(i, m_replayPositionSec)
+                                  : m_store.channelLatestFormatted(i));
+    }
     return out;
 }
 
@@ -991,6 +999,208 @@ void ScopeViewModel::exportCsv()
             setStatus(ok ? QStringLiteral("Exported CSV: %1").arg(QFileInfo(path).fileName())
                          : QStringLiteral("Export failed: %1").arg(err), !ok);
         });
+}
+
+void ScopeViewModel::saveCapture()
+{
+    if (!m_exportService || m_store.totalSampleCount() == 0) {
+        setStatus(QStringLiteral("No captured waveform data to save"), true);
+        return;
+    }
+    const QString suggested = m_exportService->buildSuggestedFileName(QStringLiteral("wavescope_capture"), QString(), QStringLiteral("EMBCAP"));
+    const QString outPath = m_exportService->pickSaveFile(QStringLiteral("Save Waveform Capture (.embcap / .csv)"),
+                                                          suggested, QStringLiteral("EMBCAP"));
+    if (outPath.isEmpty())
+        return;
+
+    const bool asCsv = outPath.endsWith(QStringLiteral(".csv"), Qt::CaseInsensitive);
+    const QByteArray payload = asCsv ? m_store.buildCsvExport() : m_store.buildCaptureArchive();
+    m_exportService->writeAsync(
+        outPath,
+        [payload]() { return payload; },
+        [this](bool ok, const QString &path, const QString &err) {
+            setStatus(ok ? QStringLiteral("Saved capture: %1 (%2 KB)")
+                               .arg(QFileInfo(path).fileName())
+                               .arg(QFileInfo(path).size() / 1024.0, 0, 'f', 1)
+                         : QStringLiteral("Save capture failed: %1").arg(err), !ok);
+        });
+}
+
+void ScopeViewModel::loadCapture()
+{
+    if (!m_exportService)
+        return;
+    const QString path = m_exportService->pickOpenFile(QStringLiteral("Load Waveform Capture for Replay (.embcap / .csv)"),
+                                                       QStringLiteral("EMBCAP"));
+    if (!path.isEmpty())
+        loadCaptureFromUrl(path);
+}
+
+bool ScopeViewModel::loadCaptureFromUrl(const QString &pathOrUrl)
+{
+    QString local = pathOrUrl.trimmed();
+    if (local.startsWith(QStringLiteral("file:"), Qt::CaseInsensitive)) {
+        const QUrl u(local);
+        if (u.isLocalFile())
+            local = u.toLocalFile();
+    }
+    QFile f(local);
+    if (!f.open(QIODevice::ReadOnly)) {
+        setStatus(QStringLiteral("Cannot open capture: %1").arg(f.errorString()), true);
+        return false;
+    }
+    const QByteArray raw = f.readAll();
+    f.close();
+
+    if (m_connected)
+        disconnectSource();
+    m_replayTimer.stop();
+    m_replayPlaying = false;
+
+    QString err;
+    bool ok = false;
+    if (raw.startsWith("EMBCAP01") || local.endsWith(QStringLiteral(".embcap"), Qt::CaseInsensitive))
+        ok = m_store.loadCaptureArchive(raw, &err);
+    else
+        ok = m_store.loadCsvCapture(raw, &err);
+
+    if (!ok) {
+        setStatus(err.isEmpty() ? QStringLiteral("Failed to load capture") : err, true);
+        return false;
+    }
+
+    m_replayLoaded = true;
+    m_replayFileName = QFileInfo(local).fileName();
+    m_replayStartSec = m_store.earliestTimeSec();
+    m_replayEndSec = m_store.hasAnySamples() ? m_store.latestTimeSec() : (m_replayStartSec + 1.0);
+    if (m_replayEndSec <= m_replayStartSec)
+        m_replayEndSec = m_replayStartSec + 0.001;
+    m_replayPositionSec = m_replayEndSec;
+    m_store.setPlaybackLimit(false);
+
+    emit replayChanged();
+    emit metricsChanged();
+    emit liveValuesChanged();
+    setStatus(QStringLiteral("Loaded capture '%1' (%2 samples, %3 ch, %4s) — click Play to replay")
+                  .arg(m_replayFileName)
+                  .arg(m_store.totalSampleCount())
+                  .arg(m_store.channels().size())
+                  .arg(m_replayEndSec - m_replayStartSec, 0, 'f', 2), false);
+    return true;
+}
+
+void ScopeViewModel::setReplaySpeed(double speed)
+{
+    const double clamped = qBound(0.1, speed, 16.0);
+    if (qFuzzyCompare(m_replaySpeed, clamped))
+        return;
+    m_replaySpeed = clamped;
+    emit replayChanged();
+}
+
+void ScopeViewModel::toggleReplayPlay()
+{
+    if (!m_replayLoaded)
+        return;
+
+    if (m_replayPlaying) {
+        m_replayPlaying = false;
+        m_replayTimer.stop();
+        emit replayChanged();
+        return;
+    }
+
+    // Rewind to beginning if already at end or viewing full recording
+    if (!m_store.hasPlaybackLimit() || m_replayPositionSec >= m_replayEndSec - 1e-4) {
+        m_replayPositionSec = m_replayStartSec;
+        const double totalDur = qMax(0.1, m_replayEndSec - m_replayStartSec);
+        const double win = qMin(totalDur, qMax(1.0, qMin(10.0, totalDur)));
+        m_store.setFollowLive(false);
+        m_store.setXRange(m_replayStartSec, m_replayStartSec + win);
+    }
+
+    m_store.setPlaybackLimit(true, m_replayPositionSec);
+    m_replayPlaying = true;
+    m_replayTickClock.restart();
+    m_replayTimer.start();
+    emit replayChanged();
+    emit liveValuesChanged();
+}
+
+void ScopeViewModel::seekReplay(double posSec)
+{
+    if (!m_replayLoaded)
+        return;
+    const double clamped = qBound(m_replayStartSec, posSec, m_replayEndSec);
+    m_replayPositionSec = clamped;
+    m_store.setPlaybackLimit(true, clamped);
+
+    // Keep playhead comfortably visible inside X window
+    const double win = qMax(0.05, m_store.xWindowSec());
+    if (clamped < m_store.xMin() || clamped > m_store.xMax()) {
+        const double x1 = qMax(m_replayStartSec + win, clamped);
+        m_store.setXRange(x1 - win, x1);
+    }
+    emit replayChanged();
+    emit liveValuesChanged();
+}
+
+void ScopeViewModel::replayFullView()
+{
+    if (!m_replayLoaded)
+        return;
+    m_replayPlaying = false;
+    m_replayTimer.stop();
+    m_replayPositionSec = m_replayEndSec;
+    m_store.setPlaybackLimit(false);
+    m_store.setXRange(m_replayStartSec, m_replayEndSec);
+    emit replayChanged();
+    emit liveValuesChanged();
+}
+
+void ScopeViewModel::closeReplay()
+{
+    if (!m_replayLoaded && !m_replayPlaying && !m_store.hasPlaybackLimit())
+        return;
+    m_replayPlaying = false;
+    m_replayTimer.stop();
+    m_replayLoaded = false;
+    m_replayFileName.clear();
+    m_store.setPlaybackLimit(false);
+    emit replayChanged();
+    emit liveValuesChanged();
+}
+
+void ScopeViewModel::onReplayTick()
+{
+    if (!m_replayPlaying || !m_replayLoaded) {
+        m_replayTimer.stop();
+        return;
+    }
+    const double dtSec = static_cast<double>(m_replayTickClock.restart()) / 1000.0;
+    const double nextPos = m_replayPositionSec + dtSec * m_replaySpeed;
+
+    if (nextPos >= m_replayEndSec) {
+        m_replayPositionSec = m_replayEndSec;
+        m_replayPlaying = false;
+        m_replayTimer.stop();
+        m_store.setPlaybackLimit(true, m_replayEndSec);
+        emit replayChanged();
+        emit liveValuesChanged();
+        return;
+    }
+
+    m_replayPositionSec = nextPos;
+    m_store.setPlaybackLimit(true, nextPos);
+
+    // Smoothly scroll window when playhead reaches right edge
+    const double win = qMax(0.05, m_store.xWindowSec());
+    if (nextPos > m_store.xMax()) {
+        m_store.setXRange(nextPos - win, nextPos);
+    }
+
+    emit replayChanged();
+    emit liveValuesChanged();
 }
 
 void ScopeViewModel::setStatus(const QString &msg, bool isError)

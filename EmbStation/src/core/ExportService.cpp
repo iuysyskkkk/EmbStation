@@ -217,7 +217,14 @@ QString ExportService::pickSaveFile(const QString &title,
         L"Log Files (*.log)\0*.log\0"
         L"All Files (*.*)\0*.*\0\0";
 
-    if (fmt == QStringLiteral("BIN")) {
+    if (fmt == QStringLiteral("EMBCAP")) {
+        filterStr =
+            L"EmbStation Capture (*.embcap)\0*.embcap\0"
+            L"CSV Waveform (*.csv)\0*.csv\0"
+            L"All Files (*.*)\0*.*\0\0";
+        filterIdx = 1;
+        defExt = L"embcap";
+    } else if (fmt == QStringLiteral("BIN")) {
         filterStr =
             L"Binary Files (*.bin)\0*.bin\0"
             L"All Files (*.*)\0*.*\0\0";
@@ -289,7 +296,14 @@ QString ExportService::pickOpenFile(const QString &title,
         L"CSV Files (*.csv)\0*.csv\0"
         L"All Files (*.*)\0*.*\0\0";
 
-    if (fmt == QStringLiteral("FIRMWARE")) {
+    if (fmt == QStringLiteral("EMBCAP")) {
+        filterStr =
+            L"Wave Scope Capture (*.embcap;*.csv)\0*.embcap;*.csv\0"
+            L"EmbStation Capture (*.embcap)\0*.embcap\0"
+            L"CSV Waveform (*.csv)\0*.csv\0"
+            L"All Files (*.*)\0*.*\0\0";
+        filterIdx = 1;
+    } else if (fmt == QStringLiteral("FIRMWARE")) {
         filterStr =
             L"MCU Firmware (*.bin;*.hex;*.ihex;*.s19;*.s28;*.s37;*.srec;*.mot)\0*.bin;*.hex;*.ihex;*.s19;*.s28;*.s37;*.srec;*.mot\0"
             L"Binary Files (*.bin)\0*.bin\0"

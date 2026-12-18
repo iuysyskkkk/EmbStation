@@ -45,6 +45,7 @@ private slots:
     void testScopeAutoGroupByValueRange();
     void testBleAdvParserNrfConnectFormat();
     void testMcpServerProtocolAndSecurity();
+    void testScopeCaptureSaveLoadAndCsvImport();
 };
 
 void TestWorkbench::testParseHexPayload()
@@ -971,6 +972,109 @@ void TestWorkbench::testMcpServerProtocolAndSecurity()
     QVERIFY(resBody.contains("ReadOnly"));
 
     server.stop();
+}
+
+void TestWorkbench::testScopeCaptureSaveLoadAndCsvImport()
+{
+    ScopeDataStore src;
+
+    // Stream 0: periodic analog stream (Vbus, Id)
+    ScopeStreamSchema s0;
+    s0.streamId = 0;
+    s0.streamName = QStringLiteral("Power");
+    ScopeChannelSpec chVbus;
+    chVbus.name = QStringLiteral("Vbus");
+    chVbus.unit = QStringLiteral("V");
+    chVbus.groupName = QStringLiteral("Power");
+    chVbus.kind = ScopeChannelKind::Analog;
+    chVbus.scale = 1.0;
+    chVbus.offset = 0.0;
+    ScopeChannelSpec chId;
+    chId.name = QStringLiteral("Id");
+    chId.unit = QStringLiteral("A");
+    chId.groupName = QStringLiteral("Power");
+    chId.kind = ScopeChannelKind::Analog;
+    s0.channels = { chVbus, chId };
+    src.configureStream(s0);
+
+    // Stream 1: event-mode logic + state stream (PWM_EN, FSM)
+    ScopeStreamSchema s1;
+    s1.streamId = 1;
+    s1.streamName = QStringLiteral("Ctrl");
+    s1.isEventMode = true;
+    ScopeChannelSpec chPwm;
+    chPwm.name = QStringLiteral("PWM_EN");
+    chPwm.groupName = QStringLiteral("Control");
+    chPwm.kind = ScopeChannelKind::Logic;
+    ScopeChannelSpec chFsm;
+    chFsm.name = QStringLiteral("FSM");
+    chFsm.groupName = QStringLiteral("Control");
+    chFsm.kind = ScopeChannelKind::State;
+    chFsm.stateMap.insert(0, QStringLiteral("IDLE"));
+    chFsm.stateMap.insert(1, QStringLiteral("RUN"));
+    chFsm.stateMap.insert(2, QStringLiteral("FAULT"));
+    s1.channels = { chPwm, chFsm };
+    src.configureStream(s1);
+
+    // Push multi-rate samples
+    ScopeSampleBatch b0;
+    b0.streamId = 0;
+    b0.channelCount = 2;
+    for (int i = 0; i < 10; ++i) {
+        b0.timestampsSec.push_back(1.0 + i * 0.1);
+        b0.values.push_back(24.0 + i * 0.25);
+        b0.values.push_back(1.5 + i * 0.05);
+        ++b0.frameCount;
+    }
+    src.pushBatch(std::move(b0));
+
+    ScopeSampleBatch b1;
+    b1.streamId = 1;
+    b1.channelCount = 2;
+    b1.timestampsSec = { 1.0, 1.35, 1.75 };
+    b1.values = { 0.0, 0.0, 1.0, 1.0, 0.0, 2.0 };
+    b1.frameCount = 3;
+    src.pushBatch(std::move(b1));
+
+    src.pushMarker(ScopeEventMarker{ 1.75, 2, QStringLiteral("Overcurrent Trip") });
+
+    // 1. Lossless .embcap round-trip
+    const QByteArray archive = src.buildCaptureArchive();
+    QVERIFY(archive.startsWith("EMBCAP01"));
+
+    ScopeDataStore dst;
+    QString err;
+    QVERIFY2(dst.loadCaptureArchive(archive, &err), qPrintable(err));
+    QCOMPARE(dst.channels().size(), 4);
+    QCOMPARE(dst.streamSampleCount(0), 10);
+    QCOMPARE(dst.streamSampleCount(1), 3);
+    QCOMPARE(dst.markerCount(), 1);
+    QCOMPARE(dst.markers().first().label, QStringLiteral("Overcurrent Trip"));
+    QCOMPARE(dst.earliestTimeSec(), 1.0);
+    QVERIFY(qAbs(dst.latestTimeSec() - 1.9) < 1e-6);
+
+    // Verify exact values & stateMap at mid-playback timestamps
+    QVERIFY(qAbs(dst.channelValueAt(0, 4) - 25.0) < 1e-6);
+    QCOMPARE(dst.channelFormattedAtTime(3, 1.50), QStringLiteral("RUN"));
+    QCOMPARE(dst.channelFormattedAtTime(3, 1.80), QStringLiteral("FAULT"));
+    QCOMPARE(dst.channelFormattedAtTime(2, 1.50), QStringLiteral("HIGH"));
+
+    // Verify playback limit clipping state
+    dst.setPlaybackLimit(true, 1.5);
+    QVERIFY(dst.hasPlaybackLimit());
+    QCOMPARE(dst.playbackLimitSec(), 1.5);
+    dst.clearData();
+    QVERIFY(!dst.hasPlaybackLimit());
+
+    // 2. CSV export & import round-trip
+    const QByteArray csv = src.buildCsvExport();
+    QVERIFY(!csv.isEmpty());
+    ScopeDataStore csvStore;
+    QVERIFY2(csvStore.loadCsvCapture(csv, &err), qPrintable(err));
+    QCOMPARE(csvStore.channels().size(), 4);
+    QVERIFY(csvStore.streamSampleCount(0) >= 10);
+    QCOMPARE(csvStore.channels().at(0).name, QStringLiteral("Vbus"));
+    QVERIFY(qAbs(csvStore.channelValueAt(0, 0) - 24.0) < 1e-3);
 }
 
 QTEST_MAIN(TestWorkbench)

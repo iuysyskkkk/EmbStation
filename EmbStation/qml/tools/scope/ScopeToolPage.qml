@@ -44,14 +44,17 @@ Page {
 
     background: Rectangle { color: AppleTheme.windowBg }
 
-    // Support dragging a .json profile directly onto the Wave Scope page
+    // Support dragging a .embcap/.csv capture (replay) or .json profile directly onto the Wave Scope page
     DropArea {
         anchors.fill: parent
         keys: ["text/uri-list"]
         onDropped: function(drop) {
             if (drop.hasUrls && drop.urls.length > 0 && scopeapp) {
                 var u = String(drop.urls[0])
-                if (u.toLowerCase().endsWith(".json"))
+                var low = u.toLowerCase()
+                if (low.endsWith(".embcap") || low.endsWith(".csv"))
+                    scopeapp.loadCaptureFromUrl(u)
+                else if (low.endsWith(".json"))
                     scopeapp.importProfileFromUrl(u)
             }
         }
@@ -117,6 +120,106 @@ Page {
             onToggleChannelsRequested: scopePage.showChannelsPanel = !scopePage.showChannelsPanel
             onToggleCommandsRequested: scopePage.showCommandsPanel = !scopePage.showCommandsPanel
             onProtocolHelpRequested: protocolSpecPopup.open()
+        }
+
+        // ── 1b. Offline Capture Replay Bar (shown when a capture is loaded) ─
+        AppleCard {
+            visible: scopeapp && scopeapp.replayLoaded
+            Layout.fillWidth: true
+            implicitHeight: 44
+            color: AppleTheme.accentTint
+            border.color: Qt.rgba(AppleTheme.accent.r, AppleTheme.accent.g, AppleTheme.accent.b, 0.35)
+
+            RowLayout {
+                anchors.fill: parent
+                anchors.leftMargin: 12
+                anchors.rightMargin: 12
+                spacing: 8
+
+                AppleBadge {
+                    tone: (scopeapp && scopeapp.replayPlaying) ? "success" : "accent"
+                    text: (scopeapp && scopeapp.replayPlaying) ? "PLAYING" : "REPLAY"
+                }
+
+                Label {
+                    text: scopeapp ? scopeapp.replayFileName : ""
+                    font.family: AppleTheme.fontSans
+                    font.pixelSize: 12
+                    font.weight: Font.DemiBold
+                    color: AppleTheme.textPrimary
+                    elide: Text.ElideMiddle
+                    Layout.maximumWidth: 200
+                }
+
+                AppleButton {
+                    variant: (scopeapp && scopeapp.replayPlaying) ? "tinted" : "primary"
+                    implicitHeight: 28
+                    font.pixelSize: 11
+                    text: (scopeapp && scopeapp.replayPlaying) ? "⏸ Pause" : "▶ Play"
+                    onClicked: if (scopeapp) scopeapp.toggleReplayPlay()
+                }
+
+                AppleButton {
+                    variant: "secondary"
+                    implicitHeight: 28
+                    font.pixelSize: 11
+                    text: "Full View"
+                    ToolTip.visible: hovered
+                    ToolTip.text: "Show 100% of captured waveform without playback clipping"
+                    onClicked: if (scopeapp) scopeapp.replayFullView()
+                }
+
+                AppleSlider {
+                    id: replayScrubber
+                    Layout.fillWidth: true
+                    from: scopeapp ? scopeapp.replayStartSec : 0
+                    to: scopeapp ? Math.max(scopeapp.replayStartSec + 0.001, scopeapp.replayEndSec) : 1
+                    value: scopeapp ? scopeapp.replayPositionSec : 0
+                    onMoved: if (scopeapp) scopeapp.seekReplay(value)
+                }
+
+                Label {
+                    font.family: AppleTheme.fontMono
+                    font.pixelSize: 11
+                    color: AppleTheme.textPrimary
+                    text: {
+                        if (!scopeapp) return "0.00s / 0.00s"
+                        var cur = Math.max(0, scopeapp.replayPositionSec - scopeapp.replayStartSec)
+                        var tot = Math.max(0, scopeapp.replayEndSec - scopeapp.replayStartSec)
+                        return cur.toFixed(2) + "s / " + tot.toFixed(2) + "s"
+                    }
+                }
+
+                AppleComboBox {
+                    Layout.preferredWidth: 74
+                    model: ["0.25x", "0.5x", "1x", "2x", "4x"]
+                    currentIndex: {
+                        if (!scopeapp) return 2
+                        var sp = scopeapp.replaySpeed
+                        if (sp <= 0.3) return 0
+                        if (sp <= 0.7) return 1
+                        if (sp <= 1.5) return 2
+                        if (sp <= 3.0) return 3
+                        return 4
+                    }
+                    onActivated: {
+                        var speeds = [0.25, 0.5, 1.0, 2.0, 4.0]
+                        if (scopeapp && currentIndex >= 0 && currentIndex < speeds.length)
+                            scopeapp.replaySpeed = speeds[currentIndex]
+                    }
+                }
+
+                AppleButton {
+                    variant: "ghost"
+                    pill: false
+                    implicitWidth: 26
+                    implicitHeight: 26
+                    text: "×"
+                    ToolTip.visible: hovered
+                    ToolTip.text: "Close replay bar"
+                    onClicked: if (scopeapp) scopeapp.closeReplay()
+                }
+            }
         }
 
         // ── 2. Main Split Stage: Stacked Plots + Channels + Commands ─

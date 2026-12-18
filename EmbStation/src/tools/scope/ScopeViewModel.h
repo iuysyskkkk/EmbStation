@@ -60,6 +60,15 @@ class ScopeViewModel : public QObject
     Q_PROPERTY(QVariantMap channelLatestTexts READ channelLatestTexts NOTIFY liveValuesChanged)
     Q_PROPERTY(QVariantList commandsList READ commandsList NOTIFY commandsViewChanged)
 
+    // Offline Capture Replay state
+    Q_PROPERTY(bool replayLoaded READ replayLoaded NOTIFY replayChanged)
+    Q_PROPERTY(bool replayPlaying READ replayPlaying NOTIFY replayChanged)
+    Q_PROPERTY(QString replayFileName READ replayFileName NOTIFY replayChanged)
+    Q_PROPERTY(double replayStartSec READ replayStartSec NOTIFY replayChanged)
+    Q_PROPERTY(double replayEndSec READ replayEndSec NOTIFY replayChanged)
+    Q_PROPERTY(double replayPositionSec READ replayPositionSec NOTIFY replayChanged)
+    Q_PROPERTY(double replaySpeed READ replaySpeed WRITE setReplaySpeed NOTIFY replayChanged)
+
 public:
     explicit ScopeViewModel(ExportService *exportService,
                             ClipboardHelper *clipboard,
@@ -130,6 +139,15 @@ public:
     QVariantMap channelLatestTexts() const;
     QVariantList commandsList() const;
 
+    bool replayLoaded() const { return m_replayLoaded; }
+    bool replayPlaying() const { return m_replayPlaying; }
+    QString replayFileName() const { return m_replayFileName; }
+    double replayStartSec() const { return m_replayStartSec; }
+    double replayEndSec() const { return m_replayEndSec; }
+    double replayPositionSec() const { return m_replayPositionSec; }
+    double replaySpeed() const { return m_replaySpeed; }
+    void setReplaySpeed(double speed);
+
     // Transport & Acquisition controls
     Q_INVOKABLE void refreshSerialPorts();
     Q_INVOKABLE void applyTcpPreset(const QString &presetName);
@@ -174,11 +192,18 @@ public:
     Q_INVOKABLE void setCommandValue(int index, double value, bool sendImmediately = false);
     Q_INVOKABLE void removeCommand(int index);
 
-    // JSON Profile & CSV Export
+    // JSON Profile, CSV Export & Lossless Capture Save/Replay
     Q_INVOKABLE void exportProfile();
     Q_INVOKABLE void importProfile();
     Q_INVOKABLE void importProfileFromUrl(const QString &pathOrUrl);
     Q_INVOKABLE void exportCsv();
+    Q_INVOKABLE void saveCapture();
+    Q_INVOKABLE void loadCapture();
+    Q_INVOKABLE bool loadCaptureFromUrl(const QString &pathOrUrl);
+    Q_INVOKABLE void toggleReplayPlay();
+    Q_INVOKABLE void seekReplay(double posSec);
+    Q_INVOKABLE void replayFullView();
+    Q_INVOKABLE void closeReplay();
 
 signals:
     void sourceConfigChanged();
@@ -189,12 +214,14 @@ signals:
     void liveValuesChanged();
     void structureViewChanged();
     void commandsViewChanged();
+    void replayChanged();
 
 private slots:
     void onRawBytesReceived(const QByteArray &data);
     void onSourceConnectedChanged(bool isConn);
     void onSourceError(const QString &err);
     void onMetricsTimer();
+    void onReplayTick();
 
 private:
     ITelemetrySource *activeSource() const;
@@ -250,6 +277,17 @@ private:
     QTimer m_metricsTimer;
     quint64 m_lastMetricsFrames = 0;
     double m_sampleRateHz = 0.0;
+
+    // Replay state
+    bool m_replayLoaded = false;
+    bool m_replayPlaying = false;
+    QString m_replayFileName;
+    double m_replayStartSec = 0.0;
+    double m_replayEndSec = 0.0;
+    double m_replayPositionSec = 0.0;
+    double m_replaySpeed = 1.0;
+    QTimer m_replayTimer;
+    QElapsedTimer m_replayTickClock;
 };
 
 #endif // SCOPEVIEWMODEL_H

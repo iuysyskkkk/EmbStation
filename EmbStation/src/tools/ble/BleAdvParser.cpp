@@ -334,26 +334,8 @@ BleParsedAdvPacket BleAdvParser::parseSections(const QVector<BleAdSection> &sect
                     const QString header = (cname == cidHex)
                                                ? QStringLiteral("Company %1").arg(cidHex)
                                                : QStringLiteral("%1 (%2)").arg(cname, cidHex);
-                    // Extract optional printable ASCII hint if payload has a readable string (e.g. "robot-304")
-                    QString asciiRun;
-                    QString bestAscii;
-                    for (char ch : body) {
-                        const unsigned char uc = static_cast<unsigned char>(ch);
-                        if (uc >= 0x20u && uc <= 0x7Eu) {
-                            asciiRun.append(QLatin1Char(ch));
-                        } else {
-                            if (asciiRun.size() > bestAscii.size())
-                                bestAscii = asciiRun;
-                            asciiRun.clear();
-                        }
-                    }
-                    if (asciiRun.size() > bestAscii.size())
-                        bestAscii = asciiRun;
-                    const QString asciiHint = bestAscii.trimmed().size() >= 4
-                                                  ? QStringLiteral("  (\"%1\")").arg(bestAscii.trimmed())
-                                                  : QString();
-                    valueText = QStringLiteral("%1: %2%3")
-                                    .arg(header, bodyHex.isEmpty() ? QStringLiteral("(none)") : bodyHex, asciiHint);
+                    valueText = QStringLiteral("%1: %2")
+                                    .arg(header, bodyHex.isEmpty() ? QStringLiteral("(none)") : bodyHex);
                     previewParts << QStringLiteral("Mfr(%1): %2").arg(cidHex, bodyHex);
                 }
             }

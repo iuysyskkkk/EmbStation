@@ -183,6 +183,7 @@ Item {
                      || device.name.toLowerCase().indexOf(kw) !== -1
                      || device.address.toLowerCase().indexOf(kw) !== -1
                      || (device.manufacturer || "").toLowerCase().indexOf(kw) !== -1
+                     || (device.advDataHex || "").toLowerCase().indexOf(kw) !== -1
         var macOk = filterCriteria.macFilter.trim() === ""
                     || device.address.toLowerCase().indexOf(filterCriteria.macFilter.trim().toLowerCase()) !== -1
         var dataKw = compactHexStr(filterCriteria.dataFilter)

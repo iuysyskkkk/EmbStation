@@ -304,6 +304,23 @@ AppleCard {
                 onClicked: if (scope) scope.clearWaveforms()
             }
             AppleButton {
+                variant: "tinted"
+                implicitHeight: 28
+                text: "Save Data"
+                enabled: scope && scope.sampleCount > 0
+                ToolTip.visible: hovered
+                ToolTip.text: "Save lossless multi-stream capture (.embcap) or CSV for offline replay"
+                onClicked: if (scope) scope.saveCapture()
+            }
+            AppleButton {
+                variant: "secondary"
+                implicitHeight: 28
+                text: "Load / Replay"
+                ToolTip.visible: hovered
+                ToolTip.text: "Import a saved .embcap or .csv waveform capture and play it back"
+                onClicked: if (scope) scope.loadCapture()
+            }
+            AppleButton {
                 variant: "secondary"
                 implicitHeight: 28
                 text: "Export CSV"

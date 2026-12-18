@@ -123,11 +123,12 @@ AppleCard {
                         spacing: 6
 
                         Label {
-                            text: deviceName === "" ? "N/A" : deviceName
+                            readonly property bool isUnnamed: deviceName === "" || deviceName === "N/A"
+                            text: isUnnamed ? "N/A" : deviceName
                             font.family: AppleTheme.fontDisplay
                             font.pixelSize: 14
-                            font.weight: Font.DemiBold
-                            color: AppleTheme.textPrimary
+                            font.weight: isUnnamed ? Font.Normal : Font.DemiBold
+                            color: isUnnamed ? AppleTheme.textTertiary : AppleTheme.textPrimary
                             elide: Text.ElideRight
                         }
 

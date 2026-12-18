@@ -22,6 +22,7 @@ class SerialLogModel : public QAbstractListModel
 {
     Q_OBJECT
     Q_PROPERTY(QString viewMode READ viewMode WRITE setViewMode NOTIFY viewModeChanged)
+    Q_PROPERTY(bool darkTheme READ darkTheme WRITE setDarkTheme NOTIFY darkThemeChanged)
     Q_PROPERTY(bool showTimestamp READ showTimestamp WRITE setShowTimestamp NOTIFY showTimestampChanged)
     Q_PROPERTY(bool filterRx READ filterRx WRITE setFilterRx NOTIFY filterChanged)
     Q_PROPERTY(bool filterTx READ filterTx WRITE setFilterTx NOTIFY filterChanged)
@@ -50,7 +51,8 @@ public:
         ByteLengthRole,
         IsSearchHitRole,
         IsCurrentHitRole,
-        FormattedLineRole
+        FormattedLineRole,
+        StyledTextRole
     };
 
     explicit SerialLogModel(QObject *parent = nullptr);
@@ -61,6 +63,9 @@ public:
 
     QString viewMode() const { return m_viewMode; }
     void setViewMode(const QString &mode);
+
+    bool darkTheme() const { return m_darkTheme; }
+    void setDarkTheme(bool dark);
 
     bool showTimestamp() const { return m_showTimestamp; }
     void setShowTimestamp(bool show);
@@ -111,10 +116,12 @@ public:
 
     QVector<SerialLogEntry> snapshotEntries() const;
     static QString formatPayload(const SerialLogEntry &entry, const QString &viewMode);
+    static QString formatStyledPayload(const SerialLogEntry &entry, const QString &viewMode, bool darkTheme);
     static QString formatFullLine(const SerialLogEntry &entry, const QString &viewMode, bool showTimestamp);
 
 signals:
     void viewModeChanged();
+    void darkThemeChanged();
     void showTimestampChanged();
     void filterChanged();
     void pausedChanged();
@@ -139,6 +146,7 @@ private:
     QVector<int> m_searchHitRows;
 
     QString m_viewMode = QStringLiteral("ASCII");
+    bool m_darkTheme = true;
     bool m_showTimestamp = true;
     bool m_filterRx = true;
     bool m_filterTx = true;

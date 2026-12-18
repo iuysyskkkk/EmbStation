@@ -12,6 +12,7 @@
         <file alias="components/AppleSlider.qml">../qml/components/AppleSlider.qml</file>
         <file alias="components/AppleSwitch.qml">../qml/components/AppleSwitch.qml</file>
         <file alias="components/AppleTextField.qml">../qml/components/AppleTextField.qml</file>
+        <file alias="components/JLinkRttConfigBar.qml">../qml/components/JLinkRttConfigBar.qml</file>
         <file alias="components/SidebarNav.qml">../qml/components/SidebarNav.qml</file>
         <file alias="tools/ble/BleToolPage.qml">../qml/tools/ble/BleToolPage.qml</file>
         <file alias="tools/ble/BleSessionStore.qml">../qml/tools/ble/BleSessionStore.qml</file>

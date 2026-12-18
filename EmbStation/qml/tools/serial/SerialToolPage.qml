@@ -20,6 +20,9 @@ Page {
     property string actionMessage: ""
     property bool actionIsError: false
     property var sendHistory: []
+    property int historyIndex: -1
+    property string historyDraft: ""
+    property bool historyDraftHex: false
 
     readonly property bool hexValid: !txHexMode.checked || !serialapp || serialapp.validateHex(sendArea.text)
     readonly property int previewBytes: serialapp
@@ -35,6 +38,7 @@ Page {
         id: serialUiSettings
         category: "SerialTools"
         property string quickSendJson: ""
+        property string sendHistoryJson: ""
         property string lastPort: ""
         property string lastBaud: "115200"
         property int lastDataBitsIdx: 0
@@ -49,6 +53,13 @@ Page {
         property int lastLoopMs: 200
         property bool lastDtr: true
         property bool lastRts: false
+        property string lastTransportMode: "Serial"
+        property string lastRttDevice: "STM32F407VG"
+        property int lastRttIfaceIdx: 0
+        property string lastRttSpeed: "4000"
+        property int lastRttUpCh: 0
+        property int lastRttDownCh: 0
+        property string lastRttAddr: ""
     }
 
     ListModel {
@@ -98,28 +109,91 @@ Page {
             portCombo.currentIndex = 0
     }
 
+    function loadSendHistory() {
+        if (!serialUiSettings.sendHistoryJson || serialUiSettings.sendHistoryJson.trim() === "") return
+        try {
+            var arr = JSON.parse(serialUiSettings.sendHistoryJson)
+            if (!arr || typeof arr.length !== "number") return
+            var out = []
+            for (var i = 0; i < arr.length && out.length < 50; ++i) {
+                var it = arr[i]
+                if (!it || typeof it.text !== "string" || it.text.trim() === "") continue
+                out.push({ text: it.text, asHex: !!it.asHex })
+            }
+            sendHistory = out
+        } catch (e) {}
+    }
+
+    function saveSendHistory() {
+        try {
+            serialUiSettings.sendHistoryJson = JSON.stringify(sendHistory)
+        } catch (e) {}
+    }
+
     function recordSendHistory(text, asHex) {
         var trimmed = (text || "").trim()
         if (trimmed === "") return
-        var label = (asHex ? "[HEX] " : "[TXT] ") + trimmed.replace(/\r?\n/g, " ")
-        var next = [{ label: label, text: text, asHex: asHex }]
-        for (var i = 0; i < sendHistory.length && next.length < 20; ++i) {
-            if (sendHistory[i].text === text && sendHistory[i].asHex === asHex) continue
+        var next = [{ text: text, asHex: !!asHex }]
+        for (var i = 0; i < sendHistory.length && next.length < 50; ++i) {
+            if (sendHistory[i].text === text && !!sendHistory[i].asHex === !!asHex) continue
             next.push(sendHistory[i])
         }
         sendHistory = next
+        historyIndex = -1
+        historyDraft = ""
+        saveSendHistory()
     }
 
-    function sendCurrentPayload(addToHistory) {
+    function navigateSendHistory(step) {
+        if (sendHistory.length === 0) return
+        if (step > 0) {
+            // Up arrow: move to older entry
+            if (historyIndex === -1) {
+                historyDraft = sendArea.text
+                historyDraftHex = txHexMode.checked
+                historyIndex = 0
+            } else if (historyIndex < sendHistory.length - 1) {
+                historyIndex += 1
+            } else {
+                return
+            }
+            var older = sendHistory[historyIndex]
+            sendArea.text = older.text
+            txHexMode.checked = !!older.asHex
+            sendArea.cursorPosition = sendArea.text.length
+        } else if (step < 0) {
+            // Down arrow: move to newer entry or restore draft
+            if (historyIndex === -1) return
+            if (historyIndex > 0) {
+                historyIndex -= 1
+                var newer = sendHistory[historyIndex]
+                sendArea.text = newer.text
+                txHexMode.checked = !!newer.asHex
+            } else {
+                historyIndex = -1
+                sendArea.text = historyDraft
+                txHexMode.checked = historyDraftHex
+            }
+            sendArea.cursorPosition = sendArea.text.length
+        }
+    }
+
+    function sendCurrentPayload(addToHistory, clearAfter) {
         if (!serialapp || !connected) return
         if (!hexValid) {
             setToast("Invalid HEX payload", true)
             return
         }
-        var ok = serialapp.sendText(sendArea.text, txHexMode.checked,
+        var payloadText = sendArea.text
+        var asHex = txHexMode.checked
+        var ok = serialapp.sendText(payloadText, asHex,
                                     newlineCombo.currentText, checksumCombo.currentText)
         if (ok) {
-            if (addToHistory !== false) recordSendHistory(sendArea.text, txHexMode.checked)
+            if (addToHistory !== false) recordSendHistory(payloadText, asHex)
+            if (clearAfter) {
+                sendArea.text = ""
+                historyIndex = -1
+            }
             setToast("", false)
         } else {
             setToast(serialapp.lastError || "Send failed", true)
@@ -330,10 +404,12 @@ Page {
             serialapp.refreshPorts()
             serialapp.setDtr(serialUiSettings.lastDtr)
             serialapp.setRts(serialUiSettings.lastRts)
+            serialapp.transportMode = serialUiSettings.lastTransportMode || "Serial"
         }
         if (logModel) {
             logModel.viewMode = serialUiSettings.lastRxViewMode || "ASCII"
             logModel.showTimestamp = serialUiSettings.lastShowTimestamp
+            logModel.darkTheme = AppleTheme.dark
         }
         baudCombo.editText = serialUiSettings.lastBaud || "115200"
         var bIdx = baudCombo.find(baudCombo.editText)
@@ -347,6 +423,7 @@ Page {
         checksumCombo.currentIndex = serialUiSettings.lastChecksumIdx
         intervalField.text = String(serialUiSettings.lastLoopMs || 200)
         loadQuickSends()
+        loadSendHistory()
         restoreSelectedPort()
     }
 
@@ -355,6 +432,13 @@ Page {
         function onAvailablePortsChanged() { restoreSelectedPort() }
         function onExportFinished(ok, path, error) {
             setToast(ok ? ("Exported to " + path) : ("Export failed: " + error), !ok)
+        }
+    }
+
+    Connections {
+        target: AppleTheme
+        function onDarkChanged() {
+            if (logModel) logModel.darkTheme = AppleTheme.dark
         }
     }
 
@@ -394,7 +478,22 @@ Page {
                     Layout.fillWidth: true
                     spacing: 8
 
+                    // Mode Switch: COM Serial vs Native SEGGER J-Link RTT Viewer
+                    AppleSegmentedControl {
+                        id: serialTransportSeg
+                        enabled: !connected
+                        model: ["Serial", "J-Link RTT"]
+                        currentIndex: (serialapp && serialapp.transportMode === "J-Link RTT") ? 1 : 0
+                        onSelected: function(idx, text) {
+                            var nextMode = (idx === 1) ? "J-Link RTT" : "Serial"
+                            if (serialapp) serialapp.transportMode = nextMode
+                            serialUiSettings.lastTransportMode = nextMode
+                        }
+                    }
+
+                    // ── COM / UART Serial Controls ───────────────────
                     Row {
+                        visible: !serialapp || serialapp.transportMode !== "J-Link RTT"
                         spacing: 6
                         AppleComboBox {
                             id: portCombo
@@ -414,6 +513,7 @@ Page {
                     }
 
                     Row {
+                        visible: !serialapp || serialapp.transportMode !== "J-Link RTT"
                         spacing: 6
                         AppleComboBox {
                             id: baudCombo
@@ -430,6 +530,7 @@ Page {
                     }
 
                     Row {
+                        visible: !serialapp || serialapp.transportMode !== "J-Link RTT"
                         spacing: 6
                         AppleButton {
                             text: "DTR"
@@ -450,6 +551,39 @@ Page {
                             }
                         }
                     }
+
+                    // ── Native SEGGER J-Link RTT Viewer Controls (Shared Component) ──
+                    JLinkRttConfigBar {
+                        id: serialRttBar
+                        visible: serialapp && serialapp.transportMode === "J-Link RTT"
+                        controlsEnabled: !connected
+                        channelsEnabled: true
+                        sessionConnected: connected
+                        device: serialUiSettings.lastRttDevice
+                        iface: serialUiSettings.lastRttIfaceIdx === 1 ? "JTAG" : "SWD"
+                        speedKhz: Number(serialUiSettings.lastRttSpeed) || 4000
+                        upChannel: Math.max(0, Math.min(15, serialUiSettings.lastRttUpCh))
+                        downChannel: Math.max(0, Math.min(15, serialUiSettings.lastRttDownCh))
+                        showDownChannel: true
+                        rttAddress: serialUiSettings.lastRttAddr
+                        dllDetected: serialapp && serialapp.rttDllDetected
+                        dllPath: serialapp ? serialapp.rttDllPath : ""
+                        onDeviceEdited: function(v) { serialUiSettings.lastRttDevice = v }
+                        onIfaceEdited: function(v) { serialUiSettings.lastRttIfaceIdx = (v === "JTAG" ? 1 : 0) }
+                        onSpeedKhzEdited: function(v) { serialUiSettings.lastRttSpeed = String(v) }
+                        onUpChannelEdited: function(v) {
+                            serialUiSettings.lastRttUpCh = v
+                            if (connected && serialapp)
+                                serialapp.setRttChannels(v, serialUiSettings.lastRttDownCh)
+                        }
+                        onDownChannelEdited: function(v) {
+                            serialUiSettings.lastRttDownCh = v
+                            if (connected && serialapp)
+                                serialapp.setRttChannels(serialUiSettings.lastRttUpCh, v)
+                        }
+                        onRttAddressEdited: function(v) { serialUiSettings.lastRttAddr = v }
+                        onLocateDllClicked: if (serialapp) serialapp.pickJLinkDll()
+                    }
                 }
 
                 AppleButton {
@@ -460,6 +594,23 @@ Page {
                     onClicked: {
                         if (connected) {
                             serialapp.closePort()
+                        } else if (serialapp && serialapp.transportMode === "J-Link RTT") {
+                            var dev = (serialRttBar.currentDeviceText || "").trim()
+                            var spd = serialRttBar.currentSpeedKhz || 4000
+                            var ifaceName = serialRttBar.currentIfaceText || "SWD"
+                            var upCh = serialRttBar.currentUpChannel
+                            var dnCh = serialRttBar.currentDownChannel
+                            var addrStr = (serialRttBar.currentRttAddressText || "").trim()
+                            if (dev === "") { setToast("Enter a J-Link target Device", true); return }
+                            serialUiSettings.lastRttDevice = dev
+                            serialUiSettings.lastRttIfaceIdx = (ifaceName === "JTAG" ? 1 : 0)
+                            serialUiSettings.lastRttSpeed = String(spd)
+                            serialUiSettings.lastRttUpCh = upCh
+                            serialUiSettings.lastRttDownCh = dnCh
+                            serialUiSettings.lastRttAddr = addrStr
+                            var ok = serialapp.openJLinkRtt(dev, ifaceName, spd, upCh, dnCh, addrStr)
+                            if (!ok) setToast(serialapp.lastError || "J-Link RTT open failed", true)
+                            else setToast("", false)
                         } else {
                             var pName = currentPortName()
                             var baud = Number(baudCombo.editText || baudCombo.currentText)
@@ -582,17 +733,17 @@ Page {
                     ListView {
                         id: logListView
                         anchors.fill: parent
-                        anchors.margins: 8
+                        anchors.margins: 4
                         clip: true
                         model: logModel
-                        spacing: 2
+                        spacing: 0
                         boundsBehavior: Flickable.StopAtBounds
                         ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
 
                         delegate: Rectangle {
-                            width: logListView.width - 8
-                            height: Math.max(24, lineRow.implicitHeight + 6)
-                            radius: 6
+                            width: logListView.width - 6
+                            height: Math.max(AppleTheme.logFontSize + 5, lineRow.implicitHeight + 2)
+                            radius: 4
                             color: model.isCurrentHit
                                    ? AppleTheme.searchCurrentBg
                                    : (model.isSearchHit
@@ -614,24 +765,25 @@ Page {
                                 anchors.left: parent.left
                                 anchors.right: parent.right
                                 anchors.verticalCenter: parent.verticalCenter
-                                anchors.leftMargin: 8
-                                anchors.rightMargin: 8
-                                spacing: 8
+                                anchors.leftMargin: 6
+                                anchors.rightMargin: 6
+                                spacing: 6
 
                                 Label {
                                     visible: logModel && logModel.showTimestamp
                                     text: model.timestamp
                                     font.family: AppleTheme.fontMono
-                                    font.pixelSize: AppleTheme.logFontSize - 1
+                                    font.pixelSize: Math.max(10, AppleTheme.logFontSize - 1)
                                     color: AppleTheme.textTertiary
                                     Layout.alignment: Qt.AlignTop
                                 }
 
                                 Rectangle {
-                                    implicitWidth: 38
-                                    implicitHeight: 18
-                                    radius: 9
+                                    implicitWidth: 34
+                                    implicitHeight: 14
+                                    radius: 4
                                     Layout.alignment: Qt.AlignTop
+                                    Layout.topMargin: 1
                                     color: model.tag === "RX" ? AppleTheme.successTint
                                          : (model.tag === "TX" ? AppleTheme.accentTint
                                          : (model.tag === "ERR" ? AppleTheme.dangerTint : AppleTheme.purpleTint))
@@ -639,7 +791,7 @@ Page {
                                         anchors.centerIn: parent
                                         text: model.tag
                                         font.family: AppleTheme.fontMono
-                                        font.pixelSize: 10
+                                        font.pixelSize: 9
                                         font.bold: true
                                         color: model.tag === "RX" ? AppleTheme.success
                                              : (model.tag === "TX" ? AppleTheme.accent
@@ -653,16 +805,19 @@ Page {
                                     font.family: AppleTheme.fontMono
                                     font.pixelSize: 10
                                     color: AppleTheme.textTertiary
-                                    Layout.preferredWidth: 34
+                                    Layout.preferredWidth: 30
                                     horizontalAlignment: Text.AlignRight
                                     Layout.alignment: Qt.AlignTop
                                 }
 
                                 Text {
                                     Layout.fillWidth: true
-                                    text: model.displayText
+                                    readonly property bool useStyled: logModel && logModel.viewMode !== "HEX" && model.styledText !== ""
+                                    text: useStyled ? model.styledText : model.displayText
+                                    textFormat: useStyled ? Text.StyledText : Text.PlainText
                                     font.family: AppleTheme.fontMono
                                     font.pixelSize: AppleTheme.logFontSize
+                                    lineHeight: 1.15
                                     color: model.tag === "ERR" ? AppleTheme.danger : AppleTheme.textPrimary
                                     wrapMode: Text.WrapAnywhere
                                 }
@@ -786,15 +941,20 @@ Page {
             }
         }
 
-        // ── 3. Composer & Quick Send Card (Responsive) ───────
+        // ── 3. Composer & Quick Send Card (Compact Single-Line Input) ─
         AppleCard {
             Layout.fillWidth: true
-            Layout.preferredHeight: quickToolsVisible ? Math.max(330, composerCol.implicitHeight + 28) : (sendOptFlow.implicitHeight + 90)
+            Layout.preferredHeight: quickToolsVisible
+                                    ? Math.max(310, composerCol.implicitHeight + 22)
+                                    : (sendOptFlow.implicitHeight + 60)
 
             ColumnLayout {
                 id: composerCol
                 anchors.fill: parent
-                anchors.margins: 14
+                anchors.leftMargin: 14
+                anchors.rightMargin: 14
+                anchors.topMargin: 10
+                anchors.bottomMargin: 10
                 spacing: 8
 
                 // Send Options (Responsive Flow)
@@ -855,27 +1015,6 @@ Page {
                             onClicked: periodicSending = !periodicSending
                         }
                         AppleButton {
-                            id: histBtn
-                            variant: "secondary"
-                            text: "History (" + sendHistory.length + ")"
-                            enabled: sendHistory.length > 0
-                            onClicked: histMenu.open()
-                            Menu {
-                                id: histMenu
-                                y: -height
-                                Repeater {
-                                    model: sendHistory
-                                    MenuItem {
-                                        text: modelData.label
-                                        onTriggered: {
-                                            sendArea.text = modelData.text
-                                            txHexMode.checked = modelData.asHex
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        AppleButton {
                             active: quickToolsVisible
                             text: quickToolsVisible ? "Hide Quick" : ("Quick Send (" + quickSendModel.count + ")")
                             onClicked: quickToolsVisible = !quickToolsVisible
@@ -883,41 +1022,103 @@ Page {
                     }
                 }
 
-                // Multi-line Input + Uniform Pill Buttons
+                // Single-Line Terminal Command Input + Send
                 RowLayout {
                     Layout.fillWidth: true
-                    Layout.preferredHeight: 48
+                    Layout.preferredHeight: 32
                     spacing: 8
 
                     Rectangle {
                         Layout.fillWidth: true
                         Layout.fillHeight: true
-                        radius: AppleTheme.radiusMd
+                        radius: AppleTheme.radiusSm
                         color: sendArea.activeFocus ? AppleTheme.inputFocusBg : AppleTheme.inputBg
-                        border.width: (!hexValid || sendArea.activeFocus) ? 2 : 0
-                        border.color: !hexValid ? AppleTheme.danger : AppleTheme.accent
+                        border.width: (!hexValid || sendArea.activeFocus) ? 2 : 1
+                        border.color: !hexValid ? AppleTheme.danger
+                                                : (sendArea.activeFocus ? AppleTheme.accent : AppleTheme.hairline)
 
-                        ScrollView {
+                        RowLayout {
                             anchors.fill: parent
-                            anchors.margins: 4
-                            clip: true
-                            TextArea {
+                            anchors.leftMargin: 10
+                            anchors.rightMargin: 6
+                            spacing: 6
+
+                            Label {
+                                text: txHexMode.checked ? "0x" : "›"
+                                font.family: AppleTheme.fontMono
+                                font.pixelSize: txHexMode.checked ? 11 : 15
+                                font.bold: true
+                                color: connected ? AppleTheme.accent : AppleTheme.textTertiary
+                                Layout.alignment: Qt.AlignVCenter
+                            }
+
+                            TextField {
                                 id: sendArea
+                                Layout.fillWidth: true
+                                Layout.fillHeight: true
+                                leftPadding: 0
+                                rightPadding: 0
+                                topPadding: 0
+                                bottomPadding: 0
+                                verticalAlignment: TextInput.AlignVCenter
                                 placeholderText: txHexMode.checked
-                                                 ? "HEX payload, e.g. 01 03 00 00 00 02  (Ctrl+Enter to send)"
-                                                 : "Enter message...  (Ctrl+Enter to send)"
+                                                 ? "HEX payload, e.g. 01 03 00 00 00 02  (Enter send · ↑↓ history)"
+                                                 : "Enter command...  (Enter send · ↑↓ history)"
                                 placeholderTextColor: AppleTheme.textTertiary
                                 color: AppleTheme.textPrimary
                                 font.family: AppleTheme.fontMono
                                 font.pixelSize: AppleTheme.logFontSize
-                                wrapMode: TextEdit.Wrap
                                 selectByMouse: true
                                 background: null
+                                onTextEdited: historyIndex = -1
                                 Keys.onPressed: function(event) {
-                                    if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter)
-                                        && (event.modifiers & Qt.ControlModifier)) {
-                                        sendCurrentPayload(true)
+                                    if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+                                        sendCurrentPayload(true, true)
                                         event.accepted = true
+                                    } else if (event.key === Qt.Key_Up) {
+                                        navigateSendHistory(1)
+                                        event.accepted = true
+                                    } else if (event.key === Qt.Key_Down) {
+                                        navigateSendHistory(-1)
+                                        event.accepted = true
+                                    } else if (event.key === Qt.Key_Escape) {
+                                        sendArea.text = ""
+                                        historyIndex = -1
+                                        event.accepted = true
+                                    }
+                                }
+                            }
+
+                            Label {
+                                visible: historyIndex >= 0
+                                text: (historyIndex + 1) + "/" + sendHistory.length
+                                font.family: AppleTheme.fontMono
+                                font.pixelSize: 10
+                                color: AppleTheme.textTertiary
+                                Layout.alignment: Qt.AlignVCenter
+                            }
+
+                            Item {
+                                visible: sendArea.text !== ""
+                                Layout.preferredWidth: 18
+                                Layout.preferredHeight: 18
+                                Layout.alignment: Qt.AlignVCenter
+
+                                Label {
+                                    anchors.centerIn: parent
+                                    text: "×"
+                                    font.pixelSize: 14
+                                    color: clearTxMouse.containsMouse ? AppleTheme.textPrimary : AppleTheme.textTertiary
+                                }
+                                MouseArea {
+                                    id: clearTxMouse
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: {
+                                        sendArea.text = ""
+                                        historyIndex = -1
+                                        sendArea.forceActiveFocus()
                                     }
                                 }
                             }
@@ -925,18 +1126,12 @@ Page {
                     }
 
                     AppleButton {
-                        variant: "secondary"
-                        text: "Clear TX"
-                        Layout.alignment: Qt.AlignVCenter
-                        onClicked: sendArea.text = ""
-                    }
-                    AppleButton {
                         variant: "primary"
                         text: "Send"
-                        Layout.preferredWidth: 88
+                        Layout.preferredWidth: 82
                         Layout.alignment: Qt.AlignVCenter
                         enabled: connected && hexValid
-                        onClicked: sendCurrentPayload(true)
+                        onClicked: sendCurrentPayload(true, false)
                     }
                 }
 

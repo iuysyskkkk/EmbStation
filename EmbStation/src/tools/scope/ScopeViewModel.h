@@ -4,6 +4,9 @@
 #include "ScopeDataStore.h"
 #include "TelemetryProtocol.h"
 #include "TelemetrySource.h"
+#include "transport/JLinkSessionHub.h"
+#include "transport/StreamTransports.h"
+#include "transport/UsbTransports.h"
 #include "core/ClipboardHelper.h"
 #include "core/ExportService.h"
 
@@ -32,6 +35,29 @@ class ScopeViewModel : public QObject
     Q_PROPERTY(int udpRemotePort READ udpRemotePort WRITE setUdpRemotePort NOTIFY sourceConfigChanged)
     Q_PROPERTY(QString feederPipeName READ feederPipeName WRITE setFeederPipeName NOTIFY sourceConfigChanged)
     Q_PROPERTY(int feederUdpPort READ feederUdpPort WRITE setFeederUdpPort NOTIFY sourceConfigChanged)
+    // Native SEGGER J-Link RTT configuration
+    Q_PROPERTY(QString rttDevice READ rttDevice WRITE setRttDevice NOTIFY sourceConfigChanged)
+    Q_PROPERTY(QString rttInterface READ rttInterface WRITE setRttInterface NOTIFY sourceConfigChanged)
+    Q_PROPERTY(int rttSpeedKhz READ rttSpeedKhz WRITE setRttSpeedKhz NOTIFY sourceConfigChanged)
+    Q_PROPERTY(int rttUpChannel READ rttUpChannel WRITE setRttUpChannel NOTIFY sourceConfigChanged)
+    Q_PROPERTY(int rttDownChannel READ rttDownChannel WRITE setRttDownChannel NOTIFY sourceConfigChanged)
+    Q_PROPERTY(QString rttAddress READ rttAddress WRITE setRttAddress NOTIFY sourceConfigChanged)
+    Q_PROPERTY(QString rttDllPath READ rttDllPath WRITE setRttDllPath NOTIFY sourceConfigChanged)
+    Q_PROPERTY(bool rttDllDetected READ rttDllDetected NOTIFY sourceConfigChanged)
+    // Native Windows USB HID configuration
+    Q_PROPERTY(QStringList availableHidDevices READ availableHidDevices NOTIFY usbDevicesChanged)
+    Q_PROPERTY(QStringList availableHidDevicesDisplay READ availableHidDevicesDisplay NOTIFY usbDevicesChanged)
+    Q_PROPERTY(QString hidDevicePath READ hidDevicePath WRITE setHidDevicePath NOTIFY sourceConfigChanged)
+    Q_PROPERTY(bool hidStripReportId READ hidStripReportId WRITE setHidStripReportId NOTIFY sourceConfigChanged)
+    Q_PROPERTY(int hidTxReportId READ hidTxReportId WRITE setHidTxReportId NOTIFY sourceConfigChanged)
+    // Native Windows USB Bulk (WinUSB) configuration
+    Q_PROPERTY(QStringList availableWinUsbDevices READ availableWinUsbDevices NOTIFY usbDevicesChanged)
+    Q_PROPERTY(QStringList availableWinUsbDevicesDisplay READ availableWinUsbDevicesDisplay NOTIFY usbDevicesChanged)
+    Q_PROPERTY(QString winUsbDevicePath READ winUsbDevicePath WRITE setWinUsbDevicePath NOTIFY sourceConfigChanged)
+    Q_PROPERTY(QString winUsbCustomGuid READ winUsbCustomGuid WRITE setWinUsbCustomGuid NOTIFY sourceConfigChanged)
+    Q_PROPERTY(int winUsbInterfaceIndex READ winUsbInterfaceIndex WRITE setWinUsbInterfaceIndex NOTIFY sourceConfigChanged)
+    Q_PROPERTY(QString winUsbInEpHex READ winUsbInEpHex WRITE setWinUsbInEpHex NOTIFY sourceConfigChanged)
+    Q_PROPERTY(QString winUsbOutEpHex READ winUsbOutEpHex WRITE setWinUsbOutEpHex NOTIFY sourceConfigChanged)
     Q_PROPERTY(QStringList availableProtocols READ availableProtocols NOTIFY protocolsChanged)
     Q_PROPERTY(QVariantList externalCodecsList READ externalCodecsList NOTIFY protocolsChanged)
     Q_PROPERTY(QString protocolName READ protocolName WRITE setProtocolName NOTIFY sourceConfigChanged)
@@ -39,6 +65,7 @@ class ScopeViewModel : public QObject
 
     // Live runtime state
     Q_PROPERTY(bool connected READ connected NOTIFY runtimeStateChanged)
+    Q_PROPERTY(bool connecting READ connecting NOTIFY runtimeStateChanged)
     Q_PROPERTY(bool paused READ paused WRITE setPaused NOTIFY runtimeStateChanged)
     Q_PROPERTY(bool followLive READ followLive WRITE setFollowLive NOTIFY runtimeStateChanged)
     Q_PROPERTY(bool autoGroupMode READ autoGroupMode WRITE setAutoGroupMode NOTIFY runtimeStateChanged)
@@ -108,6 +135,44 @@ public:
     int feederUdpPort() const { return m_feederUdpPort; }
     void setFeederUdpPort(int port);
 
+    QString rttDevice() const { return m_rttDevice; }
+    void setRttDevice(const QString &dev);
+    QString rttInterface() const { return m_rttInterface; }
+    void setRttInterface(const QString &iface);
+    int rttSpeedKhz() const { return m_rttSpeedKhz; }
+    void setRttSpeedKhz(int khz);
+    int rttUpChannel() const { return m_rttUpChannel; }
+    void setRttUpChannel(int ch);
+    int rttDownChannel() const { return m_rttDownChannel; }
+    void setRttDownChannel(int ch);
+    QString rttAddress() const { return m_rttAddress; }
+    void setRttAddress(const QString &addr);
+    QString rttDllPath() const { return m_rttDllPath; }
+    void setRttDllPath(const QString &path);
+    bool rttDllDetected() const { return !m_rttDllPath.isEmpty(); }
+
+    QStringList availableHidDevices() const { return m_hidPaths; }
+    QStringList availableHidDevicesDisplay() const { return m_hidDisplays; }
+    QString hidDevicePath() const { return m_hidDevicePath; }
+    void setHidDevicePath(const QString &path);
+    bool hidStripReportId() const { return m_hidStripReportId; }
+    void setHidStripReportId(bool strip);
+    int hidTxReportId() const { return m_hidTxReportId; }
+    void setHidTxReportId(int id);
+
+    QStringList availableWinUsbDevices() const { return m_winUsbPaths; }
+    QStringList availableWinUsbDevicesDisplay() const { return m_winUsbDisplays; }
+    QString winUsbDevicePath() const { return m_winUsbDevicePath; }
+    void setWinUsbDevicePath(const QString &path);
+    QString winUsbCustomGuid() const { return m_winUsbCustomGuid; }
+    void setWinUsbCustomGuid(const QString &guid);
+    int winUsbInterfaceIndex() const { return m_winUsbInterfaceIndex; }
+    void setWinUsbInterfaceIndex(int idx);
+    QString winUsbInEpHex() const { return m_winUsbInEpHex; }
+    void setWinUsbInEpHex(const QString &hex);
+    QString winUsbOutEpHex() const { return m_winUsbOutEpHex; }
+    void setWinUsbOutEpHex(const QString &hex);
+
     QStringList availableProtocols() const { return m_codecRegistry.codecNames(); }
     QVariantList externalCodecsList() const;
     QString protocolName() const;
@@ -115,6 +180,7 @@ public:
     QString protocolSpecHint() const;
 
     bool connected() const { return m_connected; }
+    bool connecting() const { return m_connecting; }
     bool paused() const { return m_paused; }
     void setPaused(bool p);
     bool followLive() const { return m_store.followLive(); }
@@ -150,6 +216,9 @@ public:
 
     // Transport & Acquisition controls
     Q_INVOKABLE void refreshSerialPorts();
+    Q_INVOKABLE void refreshUsbHidDevices();
+    Q_INVOKABLE void refreshWinUsbDevices();
+    Q_INVOKABLE void pickJLinkDll();
     Q_INVOKABLE void applyTcpPreset(const QString &presetName);
     Q_INVOKABLE void toggleConnection();
     Q_INVOKABLE void connectSource();
@@ -209,6 +278,7 @@ signals:
     void sourceConfigChanged();
     void protocolsChanged();
     void serialPortsChanged();
+    void usbDevicesChanged();
     void runtimeStateChanged();
     void metricsChanged();
     void liveValuesChanged();
@@ -247,7 +317,10 @@ private:
     QVector<ExternalCodecEntry> m_externalCodecs;
 
     SerialTelemetrySource m_serialSource;
+    JLinkRttTelemetrySource m_jlinkRttSource;
     TcpTelemetrySource m_tcpSource;
+    UsbHidTelemetrySource m_usbHidSource;
+    WinUsbTelemetrySource m_winUsbSource;
     UdpTelemetrySource m_udpSource;
     LocalFeederTelemetrySource m_feederSource;
     MotorSimTelemetrySource m_simSource;
@@ -265,7 +338,30 @@ private:
     QString m_feederPipeName = QStringLiteral("EmbStation.Scope");
     int m_feederUdpPort = 19520;
 
+    QString m_rttDevice = QStringLiteral("STM32F407VG");
+    QString m_rttInterface = QStringLiteral("SWD");
+    int m_rttSpeedKhz = 4000;
+    int m_rttUpChannel = 1;
+    int m_rttDownChannel = 0;
+    QString m_rttAddress;
+    QString m_rttDllPath;
+
+    QStringList m_hidPaths;
+    QStringList m_hidDisplays;
+    QString m_hidDevicePath;
+    bool m_hidStripReportId = true;
+    int m_hidTxReportId = 0;
+
+    QStringList m_winUsbPaths;
+    QStringList m_winUsbDisplays;
+    QString m_winUsbDevicePath;
+    QString m_winUsbCustomGuid;
+    int m_winUsbInterfaceIndex = 0;
+    QString m_winUsbInEpHex;
+    QString m_winUsbOutEpHex;
+
     bool m_connected = false;
+    bool m_connecting = false;
     bool m_paused = false;
     bool m_autoGroupMode = false;
     bool m_autoGroupPending = false;

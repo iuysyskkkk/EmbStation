@@ -9,6 +9,9 @@ namespace ProtocolUtils {
 QByteArray parseHexPayload(const QString &text, bool *ok = nullptr);
 QString formatHex(const QByteArray &bytes, int maxBytes = -1);
 QString formatAscii(const QByteArray &bytes);
+bool hasAnsiEscape(const QByteArray &bytes);
+QString formatTerminalPlainText(const QByteArray &bytes);
+QString formatTerminalStyledText(const QByteArray &bytes, bool darkTheme = true);
 QByteArray applyNewline(QByteArray payload, const QString &newlineMode);
 
 quint16 crc16Modbus(const QByteArray &data);

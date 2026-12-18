@@ -1,5 +1,6 @@
 #include "AppBootstrap.h"
 #include "tools/scope/WavePlotItem.h"
+#include "transport/JLinkSessionHub.h"
 
 #include <QCoreApplication>
 #include <QQmlContext>
@@ -52,8 +53,8 @@ void AppBootstrap::registerTools()
 
     m_toolRegistry.registerTool({
         QStringLiteral("serial"),
-        QStringLiteral("Serial Port"),
-        QStringLiteral("High-Throughput UART Console"),
+        QStringLiteral("Serial / RTT"),
+        QStringLiteral("UART, USB-CDC & Native J-Link RTT Viewer"),
         QStringLiteral("Connect"),
         QStringLiteral("COM"),
         QStringLiteral("qrc:/tools/serial/SerialToolPage.qml"),
@@ -132,10 +133,10 @@ void AppBootstrap::bindToolStatuses()
 
     auto syncSerialStatus = [this]() {
         if (m_serialVm.connected()) {
-            m_toolRegistry.updateToolStatus(
-                QStringLiteral("serial"),
-                QStringLiteral("%1 · %2").arg(m_serialVm.activePort()).arg(m_serialVm.activeBaudRate()),
-                true);
+            const QString label = (m_serialVm.activeBaudRate() > 0)
+                                      ? QStringLiteral("%1 · %2").arg(m_serialVm.activePort()).arg(m_serialVm.activeBaudRate())
+                                      : m_serialVm.activePort();
+            m_toolRegistry.updateToolStatus(QStringLiteral("serial"), label, true);
         } else {
             m_toolRegistry.updateToolStatus(QStringLiteral("serial"), QStringLiteral("Closed"), false);
         }
@@ -191,6 +192,7 @@ void AppBootstrap::initialize(QQmlApplicationEngine &engine)
     ctx->setContextProperty("toolRegistry", &m_toolRegistry);
     ctx->setContextProperty("pluginManager", &m_pluginManager);
     ctx->setContextProperty("mcpServer", &m_mcpServer);
+    ctx->setContextProperty("jlinkHub", &JLinkSessionHub::instance());
     ctx->setContextProperty("clipboardHelper", &m_clipboard);
     ctx->setContextProperty("exportService", &m_exportService);
     ctx->setContextProperty("windowAppearance", &m_windowAppearance);

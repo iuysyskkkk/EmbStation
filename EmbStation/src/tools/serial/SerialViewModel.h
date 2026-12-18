@@ -1,6 +1,7 @@
 #ifndef SERIALVIEWMODEL_H
 #define SERIALVIEWMODEL_H
 
+#include <QFile>
 #include <QHash>
 #include <QObject>
 #include <QStringList>
@@ -9,6 +10,7 @@
 
 #include "SerialLogModel.h"
 #include "SerialWorker.h"
+#include "transport/JLinkSessionHub.h"
 
 class ClipboardHelper;
 class ExportService;
@@ -34,6 +36,9 @@ class SerialViewModel : public QObject
     Q_PROPERTY(bool exporting READ exporting NOTIFY exportingChanged)
     Q_PROPERTY(QString lastError READ lastError NOTIFY lastErrorChanged)
     Q_PROPERTY(SerialLogModel* logModel READ logModel CONSTANT)
+    Q_PROPERTY(QString transportMode READ transportMode WRITE setTransportMode NOTIFY transportModeChanged)
+    Q_PROPERTY(QString rttDllPath READ rttDllPath WRITE setRttDllPath NOTIFY rttConfigChanged)
+    Q_PROPERTY(bool rttDllDetected READ rttDllDetected NOTIFY rttConfigChanged)
 
 public:
     explicit SerialViewModel(ExportService *exportService,
@@ -59,6 +64,12 @@ public:
     bool exporting() const { return m_exporting; }
     QString lastError() const { return m_lastError; }
     SerialLogModel *logModel() { return &m_logModel; }
+    QString transportMode() const { return m_transportMode; }
+    QString rttDllPath() const { return m_rttDllPath; }
+    bool rttDllDetected() const { return !m_rttDllPath.isEmpty(); }
+
+    void setTransportMode(const QString &mode);
+    void setRttDllPath(const QString &path);
 
     Q_INVOKABLE void refreshPorts();
     Q_INVOKABLE QString portNameAt(int index) const;
@@ -69,6 +80,15 @@ public:
                               int stopBits,
                               int parity,
                               int flowControl);
+    Q_INVOKABLE bool openJLinkRtt(const QString &device,
+                                  const QString &iface,
+                                  int speedKhz,
+                                  int upChannel,
+                                  int downChannel,
+                                  const QString &rttAddress = QString(),
+                                  const QString &dllPath = QString());
+    Q_INVOKABLE void setRttChannels(int upChannel, int downChannel);
+    Q_INVOKABLE void pickJLinkDll();
     Q_INVOKABLE void closePort();
     Q_INVOKABLE bool sendText(const QString &text,
                               bool asHex,
@@ -107,6 +127,8 @@ signals:
     void captureChanged();
     void exportingChanged();
     void lastErrorChanged();
+    void transportModeChanged();
+    void rttConfigChanged();
     void exportFinished(bool ok, const QString &path, const QString &error);
 
 private slots:
@@ -115,6 +137,11 @@ private slots:
     void onWorkerError(const QString &message);
     void onWorkerEntriesReady(const QVector<SerialLogEntry> &entries, qint64 rxDelta, qint64 txDelta);
     void onWorkerCaptureChanged(bool active, const QString &path, const QString &error);
+    void onRttConnectedChanged(bool isConn);
+    void onRttBytesReceived(const QByteArray &chunk);
+    void onRttError(const QString &message);
+    void onRttInfo(const QString &message);
+    void onRttFlushTick();
     void onRateTick();
     void onHotplugTick();
 
@@ -159,6 +186,17 @@ private:
 
     QTimer m_rateTimer;
     QTimer m_hotplugTimer;
+
+    // Native SEGGER J-Link RTT Viewer backend (replaces standalone RTT Viewer)
+    QString m_transportMode = QStringLiteral("Serial");
+    QString m_rttDllPath;
+    QString m_rttDeviceName;
+    QString m_rttSessionLabel;
+    bool m_rttActive = false;
+    JLinkRttTelemetrySource m_rttSource;
+    QByteArray m_rttRxBuffer;
+    QTimer m_rttFlushTimer;
+    QFile m_rttCaptureFile;
 };
 
 #endif // SERIALVIEWMODEL_H

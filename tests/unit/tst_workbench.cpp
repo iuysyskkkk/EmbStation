@@ -1,8 +1,11 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QLocalSocket>
+#include <QTcpServer>
 #include <QTcpSocket>
 #include <QTemporaryFile>
+#include <QUdpSocket>
 #include <QtTest>
 
 #include "app/ToolRegistry.h"
@@ -16,6 +19,10 @@
 #include "tools/scope/PluggableCodecs.h"
 #include "tools/scope/ScopeDataStore.h"
 #include "tools/scope/TelemetryProtocol.h"
+#include "tools/scope/TelemetrySource.h"
+#include "transport/JLinkSessionHub.h"
+#include "transport/StreamTransports.h"
+#include "transport/UsbTransports.h"
 #include "embplot_c/embplot.h"
 #include "tools/serial/SerialLogModel.h"
 #include "tools/utility/crypto/CryptoEngine.h"
@@ -46,6 +53,8 @@ private slots:
     void testBleAdvParserNrfConnectFormat();
     void testMcpServerProtocolAndSecurity();
     void testScopeCaptureSaveLoadAndCsvImport();
+    void testScopeTransportsAndLogicLoopback();
+    void testAnsiTerminalRenderingAndSearch();
 };
 
 void TestWorkbench::testParseHexPayload()
@@ -1075,6 +1084,365 @@ void TestWorkbench::testScopeCaptureSaveLoadAndCsvImport()
     QVERIFY(csvStore.streamSampleCount(0) >= 10);
     QCOMPARE(csvStore.channels().at(0).name, QStringLiteral("Vbus"));
     QVERIFY(qAbs(csvStore.channelValueAt(0, 0) - 24.0) < 1e-3);
+}
+
+void TestWorkbench::testScopeTransportsAndLogicLoopback()
+{
+    // Helper: build a real EmbPlot multi-stream payload (Analog Stream 0 + Logic/State Stream 1 + Marker)
+    auto makeMultiStreamPayload = []() -> QByteArray {
+        QByteArray wire;
+        auto writeCb = [](const uint8_t *data, size_t len, void *user) {
+            static_cast<QByteArray *>(user)->append(reinterpret_cast<const char *>(data), static_cast<int>(len));
+        };
+        ep_ctx_t ep;
+        ep_init(&ep, writeCb, &wire, 1);
+        ep_send_schema(&ep, 0,
+                       "{\"name\":\"Power\",\"mode\":\"periodic\",\"fs\":500,\"ch\":["
+                       "{\"n\":\"Vbus\",\"kind\":\"analog\",\"t\":\"f32\",\"u\":\"V\",\"g\":\"Power\"},"
+                       "{\"n\":\"Ibus\",\"kind\":\"analog\",\"t\":\"f32\",\"u\":\"A\",\"g\":\"Power\"}]}");
+        ep_send_schema(&ep, 1,
+                       "{\"name\":\"Logic\",\"mode\":\"event\",\"ch\":["
+                       "{\"n\":\"PWM_EN\",\"kind\":\"logic\",\"t\":\"u8\",\"byte\":0,\"bit\":0,\"g\":\"Logic\"},"
+                       "{\"n\":\"FAULT\",\"kind\":\"logic\",\"t\":\"u8\",\"byte\":0,\"bit\":1,\"g\":\"Logic\"},"
+                       "{\"n\":\"FSM\",\"kind\":\"state\",\"t\":\"u8\",\"byte\":1,\"g\":\"Logic\","
+                       "\"map\":{\"0\":\"IDLE\",\"1\":\"RUN\",\"2\":\"TRIP\"}}]}");
+        const float vals[4] = { 24.5f, 3.25f, 24.25f, 3.50f };
+        ep_send_uniform_f32(&ep, 0, vals, 2, 2, 1, 10000u, 2000u);
+        const uint8_t logicRec[2] = { 0x01u /* PWM_EN=1, FAULT=0 */, 1u /* RUN */ };
+        ep_send_mixed_event_single(&ep, 1, 11000u, logicRec, 2);
+        ep_send_marker(&ep, 11500u, EP_LEVEL_WARN, "Loopback Marker");
+        return wire;
+    };
+
+    const QByteArray multiWire = makeMultiStreamPayload();
+
+    // ── 1. TCP / RTT Bridge real socket loopback (with SEGGER ASCII welcome banner + fragmentation) ──
+    {
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost, 0));
+        QByteArray serverReceivedTx;
+        QTcpSocket *serverPeer = nullptr;
+
+        QObject::connect(&server, &QTcpServer::newConnection, &server, [&]() {
+            serverPeer = server.nextPendingConnection();
+            QObject::connect(serverPeer, &QTcpSocket::readyRead, serverPeer, [&]() {
+                serverReceivedTx.append(serverPeer->readAll());
+            });
+            // Prepend realistic SEGGER J-Link RTT ASCII banner before binary EmbPlot frames
+            const QByteArray banner = "SEGGER J-Link V9.42 - Real time terminal output\r\nProcess: JLink.exe\r\n";
+            serverPeer->write(banner);
+            serverPeer->write(multiWire.left(37)); // fragmented chunk 1
+            serverPeer->flush();
+            QTimer::singleShot(15, serverPeer, [serverPeer, multiWire]() {
+                serverPeer->write(multiWire.mid(37)); // chunk 2
+                serverPeer->flush();
+            });
+        });
+
+        ScopeDataStore store;
+        EmbPlotCodec codec;
+        TcpTelemetrySource tcpSrc;
+        QObject::connect(&tcpSrc, &ITelemetrySource::bytesReceived, &tcpSrc, [&](const QByteArray &chunk) {
+            codec.feed(chunk, 0.0, store);
+        });
+
+        QString err;
+        QVariantMap p;
+        p.insert(QStringLiteral("host"), QStringLiteral("127.0.0.1"));
+        p.insert(QStringLiteral("port"), static_cast<int>(server.serverPort()));
+        QVERIFY2(tcpSrc.open(p, &err), qPrintable(err));
+        QTRY_VERIFY_WITH_TIMEOUT(tcpSrc.isConnected(), 2000);
+        QTRY_COMPARE_WITH_TIMEOUT(store.streamSampleCount(0), 2, 2000);
+        QTRY_COMPARE_WITH_TIMEOUT(store.streamSampleCount(1), 1, 2000);
+        QCOMPARE(store.markerCount(), 1);
+        QVERIFY(qAbs(store.channelValueAt(0, 0) - 24.5) < 1e-4);
+        QCOMPARE(store.channelLatestFormatted(2), QStringLiteral("HIGH"));
+        QCOMPARE(store.channelLatestFormatted(4), QStringLiteral("RUN"));
+
+        // Verify bidirectional command TX back to TCP server
+        const QByteArray syncTx = EmbPlotCodec::encodeSync(EmbPlotProto::SyncRequestSchema, 0xFF, 1, true);
+        QVERIFY(tcpSrc.sendBytes(syncTx, &err));
+        QTRY_VERIFY_WITH_TIMEOUT(serverReceivedTx.contains(syncTx), 2000);
+
+        tcpSrc.close();
+        server.close();
+    }
+
+    // ── 2. UDP real socket loopback (bidirectional) ──
+    {
+        QUdpSocket remotePeer;
+        QVERIFY(remotePeer.bind(QHostAddress::LocalHost, 0));
+
+        ScopeDataStore store;
+        EmbPlotCodec codec;
+        UdpTelemetrySource udpSrc;
+        QObject::connect(&udpSrc, &ITelemetrySource::bytesReceived, &udpSrc, [&](const QByteArray &chunk) {
+            codec.feed(chunk, 0.0, store);
+        });
+
+        // Find a free localhost UDP port by probing
+        QUdpSocket probe;
+        QVERIFY(probe.bind(QHostAddress::LocalHost, 0));
+        const quint16 listenPort = probe.localPort();
+        probe.close();
+
+        QString err;
+        QVariantMap p;
+        p.insert(QStringLiteral("listenPort"), static_cast<int>(listenPort));
+        p.insert(QStringLiteral("remoteHost"), QStringLiteral("127.0.0.1"));
+        p.insert(QStringLiteral("remotePort"), static_cast<int>(remotePeer.localPort()));
+        QVERIFY2(udpSrc.open(p, &err), qPrintable(err));
+        QVERIFY(udpSrc.isConnected());
+
+        // Push multi-stream EmbPlot datagram from remote UDP peer
+        QVERIFY(remotePeer.writeDatagram(multiWire, QHostAddress::LocalHost, listenPort) == multiWire.size());
+        QTRY_COMPARE_WITH_TIMEOUT(store.streamSampleCount(0), 2, 2000);
+        QTRY_COMPARE_WITH_TIMEOUT(store.streamSampleCount(1), 1, 2000);
+        QCOMPARE(store.channelLatestFormatted(4), QStringLiteral("RUN"));
+
+        // Verify bidirectional UDP command TX
+        QVERIFY(udpSrc.sendBytes(QByteArray("SPEED=2000\n"), &err));
+        QTRY_VERIFY_WITH_TIMEOUT(remotePeer.hasPendingDatagrams(), 2000);
+        QByteArray rx;
+        rx.resize(static_cast<int>(remotePeer.pendingDatagramSize()));
+        remotePeer.readDatagram(rx.data(), rx.size());
+        QCOMPARE(rx, QByteArray("SPEED=2000\n"));
+
+        udpSrc.close();
+    }
+
+    // ── 3. Local Feeder real Windows Named Pipe + Local UDP loopback ──
+    {
+        QUdpSocket probe;
+        QVERIFY(probe.bind(QHostAddress::LocalHost, 0));
+        const quint16 feederUdpPort = probe.localPort();
+        probe.close();
+
+        const QString pipeName = QStringLiteral("EmbStation.UnitTestPipe.%1").arg(QCoreApplication::applicationPid());
+        ScopeDataStore store;
+        EmbPlotCodec codec;
+        LocalFeederTelemetrySource feederSrc;
+        QObject::connect(&feederSrc, &ITelemetrySource::bytesReceived, &feederSrc, [&](const QByteArray &chunk) {
+            codec.feed(chunk, 0.0, store);
+        });
+
+        QString err;
+        QVariantMap p;
+        p.insert(QStringLiteral("feederPipeName"), pipeName);
+        p.insert(QStringLiteral("feederUdpPort"), static_cast<int>(feederUdpPort));
+        QVERIFY2(feederSrc.open(p, &err), qPrintable(err));
+
+        // Connect Named Pipe client and push Stream 0 + Stream 1 via Pipe
+        QLocalSocket pipeClient;
+        QByteArray pipeClientRx;
+        QObject::connect(&pipeClient, &QLocalSocket::readyRead, &pipeClient, [&]() {
+            pipeClientRx.append(pipeClient.readAll());
+        });
+        pipeClient.connectToServer(pipeName);
+        QVERIFY(pipeClient.waitForConnected(2000));
+        pipeClient.write(multiWire);
+        pipeClient.flush();
+
+        QTRY_COMPARE_WITH_TIMEOUT(store.streamSampleCount(0), 2, 2000);
+        QTRY_COMPARE_WITH_TIMEOUT(store.streamSampleCount(1), 1, 2000);
+
+        // Also push a follow-up UDP sample into the same Local Feeder!
+        QUdpSocket udpFeederClient;
+        const QByteArray extraFrame = EmbPlotCodec::encodeUniformFloat32(
+            0, { 25.0f, 4.0f }, 2, 1, true, 14000u, 0, false, 99, true);
+        QVERIFY(udpFeederClient.writeDatagram(extraFrame, QHostAddress::LocalHost, feederUdpPort) == extraFrame.size());
+        QTRY_COMPARE_WITH_TIMEOUT(store.streamSampleCount(0), 3, 2000);
+        QVERIFY(qAbs(store.channelValueAt(0, 2) - 25.0) < 1e-4);
+
+        // Verify bidirectional command TX reaches Named Pipe client
+        QVERIFY(feederSrc.sendBytes(QByteArray("PING\n"), &err));
+        QTRY_VERIFY_WITH_TIMEOUT(pipeClientRx.contains("PING\n"), 2000);
+
+        pipeClient.disconnectFromServer();
+        feederSrc.close();
+    }
+
+    // ── 4. Native J-Link RTT, USB HID & WinUSB sanity & framing tests ──
+    {
+        const QString detectedDll = JLinkRttTelemetrySource::detectJLinkDllPath();
+        if (!detectedDll.isEmpty())
+            QVERIFY(QFileInfo::exists(detectedDll));
+
+        JLinkRttTelemetrySource rttSrc;
+        QString err;
+        QVERIFY(!rttSrc.open(QVariantMap{}, &err)); // missing device rejected cleanly
+        QVERIFY(!err.isEmpty());
+
+        // USB HID report packet framing & Report ID stripping
+        const QByteArray txPkt = UsbHidTelemetrySource::buildOutputReportPacket(QByteArray("ABC"), 8, 0x02);
+        QCOMPARE(txPkt.size(), 8);
+        QCOMPARE(static_cast<quint8>(txPkt[0]), quint8(0x02));
+        QCOMPARE(txPkt.mid(1, 3), QByteArray("ABC"));
+        QCOMPARE(txPkt.mid(4), QByteArray(4, '\0'));
+        QCOMPARE(UsbHidTelemetrySource::extractInputPayload(txPkt, true), txPkt.mid(1));
+        QCOMPARE(UsbHidTelemetrySource::extractInputPayload(txPkt, false), txPkt);
+
+        // Live Windows enumeration runs cleanly even when no custom USB device is attached
+        const auto hidDevs = UsbHidTelemetrySource::enumerateDevices(false);
+        Q_UNUSED(hidDevs)
+        const auto winUsbDevs = WinUsbTelemetrySource::enumerateDevices();
+        Q_UNUSED(winUsbDevs)
+
+        WinUsbTelemetrySource winUsbSrc;
+        QVERIFY(!winUsbSrc.open(QVariantMap{}, &err));
+        QVERIFY(!err.isEmpty());
+    }
+
+    // ── 5. JLinkSessionHub single-probe multi-channel multiplexing (Ch0 Console + Ch1 Wave Scope) ──
+    {
+        JLinkRttTelemetrySource consoleCh0;
+        JLinkRttTelemetrySource scopeCh1;
+        QByteArray consoleRx;
+        ScopeDataStore scopeStore;
+        EmbPlotCodec scopeCodec;
+
+        QObject::connect(&consoleCh0, &ITelemetrySource::bytesReceived, &consoleCh0, [&](const QByteArray &b) {
+            consoleRx.append(b);
+        });
+        QObject::connect(&scopeCh1, &ITelemetrySource::bytesReceived, &scopeCh1, [&](const QByteArray &b) {
+            scopeCodec.feed(b, 0.0, scopeStore);
+        });
+
+        QString err;
+        QVariantMap p0;
+        p0.insert(QStringLiteral("device"), QStringLiteral("STM32F407VG"));
+        p0.insert(QStringLiteral("upChannel"), 0);
+        p0.insert(QStringLiteral("downChannel"), 0);
+        p0.insert(QStringLiteral("dryRunLoopback"), true);
+
+        QVariantMap p1 = p0;
+        p1.insert(QStringLiteral("upChannel"), 1);
+
+        QVERIFY2(consoleCh0.open(p0, &err), qPrintable(err));
+        QVERIFY2(scopeCh1.open(p1, &err), qPrintable(err));
+        QCOMPARE(JLinkSessionHub::instance().activeSubscriberCount(), 2);
+        QTRY_VERIFY_WITH_TIMEOUT(consoleCh0.isConnected() && scopeCh1.isConnected(), 2000);
+
+        // Route Ch0 text log & Ch1 EmbPlot binary multi-stream simultaneously over 1 shared hub!
+        JLinkSessionHub::instance().dispatchUpChannelBytes(0, QByteArray("[RTT] Boot OK\r\n"));
+        JLinkSessionHub::instance().dispatchUpChannelBytes(1, multiWire);
+
+        QTRY_COMPARE_WITH_TIMEOUT(consoleRx, QByteArray("[RTT] Boot OK\r\n"), 2000);
+        QTRY_COMPARE_WITH_TIMEOUT(scopeStore.streamSampleCount(0), 2, 2000);
+        QTRY_COMPARE_WITH_TIMEOUT(scopeStore.streamSampleCount(1), 1, 2000);
+        QCOMPARE(scopeStore.channelLatestFormatted(4), QStringLiteral("RUN"));
+
+        // Live channel switch without disconnecting: move console from Up Ch0 -> Up Ch2
+        consoleCh0.setChannels(2, 0);
+        consoleRx.clear();
+        JLinkSessionHub::instance().dispatchUpChannelBytes(0, QByteArray("IGNORED_CH0"));
+        JLinkSessionHub::instance().dispatchUpChannelBytes(2, QByteArray("[RTT-Ch2] Live Switch OK\r\n"));
+        QTRY_COMPARE_WITH_TIMEOUT(consoleRx, QByteArray("[RTT-Ch2] Live Switch OK\r\n"), 2000);
+
+        // Verify RTT descriptor info exposure
+        JLinkSessionHub::instance().setSimulatedRttChannelsInfo(
+            { QVariantMap{{ QStringLiteral("index"), 0 }, { QStringLiteral("name"), QStringLiteral("Terminal") }, { QStringLiteral("size"), 1024 }} },
+            { QVariantMap{{ QStringLiteral("index"), 0 }, { QStringLiteral("name"), QStringLiteral("Terminal") }, { QStringLiteral("size"), 16 }} });
+        QCOMPARE(JLinkSessionHub::instance().upChannelsInfo().size(), 1);
+        QCOMPARE(JLinkSessionHub::instance().downChannelsInfo().size(), 1);
+
+        // Closing Ch0 console leaves Ch1 Wave Scope session active on the shared probe!
+        consoleCh0.close();
+        QCOMPARE(JLinkSessionHub::instance().activeSubscriberCount(), 1);
+        QVERIFY(JLinkSessionHub::instance().isSessionConnected());
+
+        // Closing the final subscriber cleanly shuts down the shared session
+        scopeCh1.close();
+        QCOMPARE(JLinkSessionHub::instance().activeSubscriberCount(), 0);
+        QVERIFY(!JLinkSessionHub::instance().isSessionConnected());
+
+        // 6. Dynamic J-Link device catalog (auto-loaded from installed JLink_x64.dll) & MRU history
+        const int catalogCnt = JLinkSessionHub::instance().ensureCatalogLoaded();
+        if (!JLinkSessionHub::detectJLinkDllPath().isEmpty()) {
+            QVERIFY2(catalogCnt > 1000, "Expected live SEGGER JLink_x64.dll catalog to return >1000 MCUs");
+            const QVariantList hits = JLinkSessionHub::instance().searchDevices(QStringLiteral("STM32F407VG"), 10);
+            QVERIFY(!hits.isEmpty());
+            QCOMPARE(hits.first().toMap().value(QStringLiteral("name")).toString(), QStringLiteral("STM32F407VG"));
+        }
+
+        // MRU persistence & recall (clean up test sentinel afterwards)
+        const QString testDev = QStringLiteral("__UnitTest_MCU_999__");
+        JLinkSessionHub::instance().recordRecentConfig(testDev, QStringLiteral("JTAG"), 4000, 0, 0, QStringLiteral("0x9fec0"));
+        const QVariantMap found = JLinkSessionHub::instance().findRecentConfig(testDev);
+        QCOMPARE(found.value(QStringLiteral("device")).toString(), testDev);
+        QCOMPARE(found.value(QStringLiteral("iface")).toString(), QStringLiteral("JTAG"));
+        QCOMPARE(found.value(QStringLiteral("rttAddress")).toString(), QStringLiteral("0x9fec0"));
+        JLinkSessionHub::instance().removeRecentConfig(testDev);
+        QVERIFY(JLinkSessionHub::instance().findRecentConfig(testDev).isEmpty());
+    }
+}
+
+void TestWorkbench::testAnsiTerminalRenderingAndSearch()
+{
+    // 1. Real Zephyr RTOS Shell RTT log with cursor-left + erase-display + SGR reset
+    const QByteArray zephyrInf =
+        "\x1b[7D\x1b[J[00:00:15.000,000] \x1b[0m<inf> cpu_load: CPU0 load: 32.5%\x1b[0m";
+    QVERIFY(ProtocolUtils::hasAnsiEscape(zephyrInf));
+    QCOMPARE(ProtocolUtils::formatTerminalPlainText(zephyrInf),
+             QStringLiteral("[00:00:15.000,000] <inf> cpu_load: CPU0 load: 32.5%"));
+    const QString styledInf = ProtocolUtils::formatTerminalStyledText(zephyrInf, true);
+    QVERIFY(styledInf.contains(QStringLiteral("&lt;inf&gt;")));
+    QVERIFY(!styledInf.contains(QStringLiteral(".[7D")));
+
+    // 2. Zephyr prompt overwritten in-place by cursor-left 7 + erase-to-end + bold yellow warning
+    const QByteArray zephyrWrn =
+        "\x1b[1;32mrtt:~$ \x1b[m\x1b[7D\x1b[J[00:00:15.633,000] \x1b[1;33m<wrn> ICM45606_STREAM: Ignored 1 interrupt(s)\x1b[0m";
+    QCOMPARE(ProtocolUtils::formatTerminalPlainText(zephyrWrn),
+             QStringLiteral("[00:00:15.633,000] <wrn> ICM45606_STREAM: Ignored 1 interrupt(s)"));
+    const QString styledWrnDark = ProtocolUtils::formatTerminalStyledText(zephyrWrn, true);
+    QVERIFY(styledWrnDark.contains(QStringLiteral("#FFD60A")));
+    QVERIFY(styledWrnDark.contains(QStringLiteral("<b>&lt;wrn&gt; ICM45606_STREAM: Ignored 1 interrupt(s)</b>")));
+    QVERIFY(!styledWrnDark.contains(QStringLiteral("rtt:~$")));
+
+    // Light theme uses high-contrast amber instead of bright yellow
+    const QString styledWrnLight = ProtocolUtils::formatTerminalStyledText(zephyrWrn, false);
+    QVERIFY(styledWrnLight.contains(QStringLiteral("#A85D00")));
+
+    // 3. Standalone colored prompt & UTF-8 + carriage return overwrite
+    const QByteArray prompt = "\x1b[1;32mrtt:~$ \x1b[m";
+    QCOMPARE(ProtocolUtils::formatTerminalPlainText(prompt), QStringLiteral("rtt:~$ "));
+    QVERIFY(ProtocolUtils::formatTerminalStyledText(prompt, true).contains(QStringLiteral("#30D158")));
+
+    const QByteArray crProgress = "Sync 10%\r\x1b[36mSync 100%\x1b[0m";
+    QCOMPARE(ProtocolUtils::formatTerminalPlainText(crProgress), QStringLiteral("Sync 100%"));
+    QVERIFY(ProtocolUtils::formatTerminalStyledText(crProgress, true).contains(QStringLiteral("#64D2FF")));
+
+    const QByteArray utf8Colored = QByteArray("\x1b[32m") + QStringLiteral("温度: 32.5°C").toUtf8() + QByteArray("\x1b[0m");
+    QCOMPARE(ProtocolUtils::formatTerminalPlainText(utf8Colored), QStringLiteral("温度: 32.5°C"));
+
+    // 4. SerialLogModel preserves lossless HEX while providing clean ANSI plain/styled text & search
+    SerialLogModel model;
+    model.setDarkTheme(true);
+    model.setViewMode(QStringLiteral("ASCII"));
+    model.appendEntry(SerialLogEntry{ QStringLiteral("18:00:38.505"), QStringLiteral("RX"), zephyrWrn, {}, true });
+    model.appendEntry(SerialLogEntry{ QStringLiteral("18:00:38.536"), QStringLiteral("RX"), QByteArray("PLAIN OK"), {}, true });
+
+    QCOMPARE(model.data(model.index(0), SerialLogModel::DisplayTextRole).toString(),
+             QStringLiteral("[00:00:15.633,000] <wrn> ICM45606_STREAM: Ignored 1 interrupt(s)"));
+    QVERIFY(model.data(model.index(0), SerialLogModel::StyledTextRole).toString().contains(QStringLiteral("#FFD60A")));
+    // Plain lines without ESC skip StyledText overhead
+    QCOMPARE(model.data(model.index(1), SerialLogModel::StyledTextRole).toString(), QString());
+    // Lossless raw bytes remain intact in HEX role
+    QVERIFY(model.data(model.index(0), SerialLogModel::HexTextRole).toString().startsWith(QStringLiteral("1B 5B 31 3B 33 32 6D")));
+
+    // Search matches cleaned text in ASCII mode
+    model.setSearchKeyword(QStringLiteral("<wrn> ICM45606"));
+    QCOMPARE(model.searchHitCount(), 1);
+    QCOMPARE(model.currentHitRow(), 0);
+
+    // Theme toggle refreshes styled palette
+    model.setDarkTheme(false);
+    QVERIFY(model.data(model.index(0), SerialLogModel::StyledTextRole).toString().contains(QStringLiteral("#A85D00")));
+
+    // HEX mode disables styled rendering and shows exact raw hex bytes
+    model.setViewMode(QStringLiteral("HEX"));
+    QCOMPARE(model.data(model.index(0), SerialLogModel::StyledTextRole).toString(), QString());
+    QVERIFY(model.data(model.index(0), SerialLogModel::DisplayTextRole).toString().startsWith(QStringLiteral("1B 5B 31 3B 33 32 6D")));
 }
 
 QTEST_MAIN(TestWorkbench)

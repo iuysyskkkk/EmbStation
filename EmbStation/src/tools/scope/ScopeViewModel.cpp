@@ -21,12 +21,16 @@ ScopeViewModel::ScopeViewModel(ExportService *exportService,
     , m_clipboard(clipboard)
     , m_store(this)
     , m_serialSource(this)
+    , m_jlinkRttSource(this)
     , m_tcpSource(this)
+    , m_usbHidSource(this)
+    , m_winUsbSource(this)
     , m_udpSource(this)
     , m_feederSource(this)
     , m_simSource(this)
 {
     m_activeCodec = m_codecRegistry.findById(QStringLiteral("embplot"));
+    m_rttDllPath = JLinkRttTelemetrySource::detectJLinkDllPath();
 
     auto wireSource = [this](ITelemetrySource *src) {
         connect(src, &ITelemetrySource::bytesReceived, this, [this, src](const QByteArray &data) {
@@ -44,7 +48,10 @@ ScopeViewModel::ScopeViewModel(ExportService *exportService,
     };
 
     wireSource(&m_serialSource);
+    wireSource(&m_jlinkRttSource);
     wireSource(&m_tcpSource);
+    wireSource(&m_usbHidSource);
+    wireSource(&m_winUsbSource);
     wireSource(&m_udpSource);
     wireSource(&m_feederSource);
     wireSource(&m_simSource);
@@ -75,10 +82,16 @@ ScopeViewModel::~ScopeViewModel()
 
 ITelemetrySource *ScopeViewModel::activeSource() const
 {
-    if (m_sourceType == QStringLiteral("UART / USB-CDC"))
+    if (m_sourceType == QStringLiteral("Serial (COM / CDC)") || m_sourceType == QStringLiteral("UART / USB-CDC"))
         return const_cast<SerialTelemetrySource *>(&m_serialSource);
-    if (m_sourceType == QStringLiteral("J-Link RTT / TCP"))
+    if (m_sourceType == QStringLiteral("J-Link RTT (Native)"))
+        return const_cast<JLinkRttTelemetrySource *>(&m_jlinkRttSource);
+    if (m_sourceType == QStringLiteral("TCP / RTT Bridge") || m_sourceType == QStringLiteral("J-Link RTT / TCP"))
         return const_cast<TcpTelemetrySource *>(&m_tcpSource);
+    if (m_sourceType == QStringLiteral("USB HID"))
+        return const_cast<UsbHidTelemetrySource *>(&m_usbHidSource);
+    if (m_sourceType == QStringLiteral("USB Bulk (WinUSB)"))
+        return const_cast<WinUsbTelemetrySource *>(&m_winUsbSource);
     if (m_sourceType == QStringLiteral("UDP"))
         return const_cast<UdpTelemetrySource *>(&m_udpSource);
     if (m_sourceType == QStringLiteral("Local Feeder"))
@@ -88,13 +101,23 @@ ITelemetrySource *ScopeViewModel::activeSource() const
 
 void ScopeViewModel::setSourceType(const QString &type)
 {
-    if (m_sourceType == type)
+    QString norm = type;
+    if (norm == QStringLiteral("UART / USB-CDC"))
+        norm = QStringLiteral("Serial (COM / CDC)");
+    else if (norm == QStringLiteral("J-Link RTT / TCP"))
+        norm = QStringLiteral("TCP / RTT Bridge");
+
+    if (m_sourceType == norm)
         return;
-    if (m_connected)
+    if (m_connected || m_connecting)
         disconnectSource();
-    m_sourceType = type;
-    if (m_sourceType == QStringLiteral("UART / USB-CDC"))
+    m_sourceType = norm;
+    if (m_sourceType == QStringLiteral("Serial (COM / CDC)"))
         refreshSerialPorts();
+    else if (m_sourceType == QStringLiteral("USB HID"))
+        refreshUsbHidDevices();
+    else if (m_sourceType == QStringLiteral("USB Bulk (WinUSB)"))
+        refreshWinUsbDevices();
     emit sourceConfigChanged();
     emit runtimeStateChanged();
 }
@@ -173,6 +196,146 @@ void ScopeViewModel::setFeederUdpPort(int port)
     if (m_feederUdpPort == clamped)
         return;
     m_feederUdpPort = clamped;
+    emit sourceConfigChanged();
+}
+
+void ScopeViewModel::setRttDevice(const QString &dev)
+{
+    const QString cleaned = dev.trimmed();
+    if (m_rttDevice == cleaned)
+        return;
+    m_rttDevice = cleaned;
+    emit sourceConfigChanged();
+}
+
+void ScopeViewModel::setRttInterface(const QString &iface)
+{
+    const QString norm = (iface.trimmed().toUpper() == QStringLiteral("JTAG"))
+                             ? QStringLiteral("JTAG") : QStringLiteral("SWD");
+    if (m_rttInterface == norm)
+        return;
+    m_rttInterface = norm;
+    emit sourceConfigChanged();
+}
+
+void ScopeViewModel::setRttSpeedKhz(int khz)
+{
+    const int clamped = qBound(10, khz, 50000);
+    if (m_rttSpeedKhz == clamped)
+        return;
+    m_rttSpeedKhz = clamped;
+    emit sourceConfigChanged();
+}
+
+void ScopeViewModel::setRttUpChannel(int ch)
+{
+    const int clamped = qBound(0, ch, 15);
+    if (m_rttUpChannel == clamped)
+        return;
+    m_rttUpChannel = clamped;
+    if (m_connected && m_sourceType == QStringLiteral("J-Link RTT (Native)")) {
+        m_jlinkRttSource.setChannels(m_rttUpChannel, m_rttDownChannel);
+        setStatus(QStringLiteral("Switched RTT Up Channel -> Ch%1").arg(m_rttUpChannel), false);
+        emit runtimeStateChanged();
+    }
+    emit sourceConfigChanged();
+}
+
+void ScopeViewModel::setRttDownChannel(int ch)
+{
+    const int clamped = qBound(0, ch, 15);
+    if (m_rttDownChannel == clamped)
+        return;
+    m_rttDownChannel = clamped;
+    if (m_connected && m_sourceType == QStringLiteral("J-Link RTT (Native)"))
+        m_jlinkRttSource.setChannels(m_rttUpChannel, m_rttDownChannel);
+    emit sourceConfigChanged();
+}
+
+void ScopeViewModel::setRttAddress(const QString &addr)
+{
+    const QString cleaned = addr.trimmed();
+    if (m_rttAddress == cleaned)
+        return;
+    m_rttAddress = cleaned;
+    emit sourceConfigChanged();
+}
+
+void ScopeViewModel::setRttDllPath(const QString &path)
+{
+    const QString cleaned = path.trimmed();
+    if (m_rttDllPath == cleaned)
+        return;
+    m_rttDllPath = cleaned;
+    emit sourceConfigChanged();
+}
+
+void ScopeViewModel::setHidDevicePath(const QString &path)
+{
+    if (m_hidDevicePath == path)
+        return;
+    m_hidDevicePath = path;
+    emit sourceConfigChanged();
+}
+
+void ScopeViewModel::setHidStripReportId(bool strip)
+{
+    if (m_hidStripReportId == strip)
+        return;
+    m_hidStripReportId = strip;
+    emit sourceConfigChanged();
+}
+
+void ScopeViewModel::setHidTxReportId(int id)
+{
+    const int clamped = qBound(0, id, 255);
+    if (m_hidTxReportId == clamped)
+        return;
+    m_hidTxReportId = clamped;
+    emit sourceConfigChanged();
+}
+
+void ScopeViewModel::setWinUsbDevicePath(const QString &path)
+{
+    if (m_winUsbDevicePath == path)
+        return;
+    m_winUsbDevicePath = path;
+    emit sourceConfigChanged();
+}
+
+void ScopeViewModel::setWinUsbCustomGuid(const QString &guid)
+{
+    const QString cleaned = guid.trimmed();
+    if (m_winUsbCustomGuid == cleaned)
+        return;
+    m_winUsbCustomGuid = cleaned;
+    emit sourceConfigChanged();
+}
+
+void ScopeViewModel::setWinUsbInterfaceIndex(int idx)
+{
+    const int clamped = qBound(0, idx, 15);
+    if (m_winUsbInterfaceIndex == clamped)
+        return;
+    m_winUsbInterfaceIndex = clamped;
+    emit sourceConfigChanged();
+}
+
+void ScopeViewModel::setWinUsbInEpHex(const QString &hex)
+{
+    const QString cleaned = hex.trimmed();
+    if (m_winUsbInEpHex == cleaned)
+        return;
+    m_winUsbInEpHex = cleaned;
+    emit sourceConfigChanged();
+}
+
+void ScopeViewModel::setWinUsbOutEpHex(const QString &hex)
+{
+    const QString cleaned = hex.trimmed();
+    if (m_winUsbOutEpHex == cleaned)
+        return;
+    m_winUsbOutEpHex = cleaned;
     emit sourceConfigChanged();
 }
 
@@ -256,17 +419,10 @@ void ScopeViewModel::refreshSerialPorts()
     m_serialPorts.clear();
     m_serialPortsDisplay.clear();
 
-    const auto ports = QSerialPortInfo::availablePorts();
-    for (const QSerialPortInfo &info : ports) {
-        m_serialPorts << info.portName();
-        const QString desc = info.description().trimmed();
-        const bool isUsb = info.hasVendorIdentifier() || desc.contains(QStringLiteral("USB"), Qt::CaseInsensitive);
-        QString label = info.portName();
-        if (!desc.isEmpty())
-            label += QStringLiteral(" · ") + desc;
-        if (isUsb)
-            label += QStringLiteral(" [USB]");
-        m_serialPortsDisplay << label;
+    const auto ports = DeviceDiscovery::enumerateSerialPorts();
+    for (const auto &info : ports) {
+        m_serialPorts << info.portName;
+        m_serialPortsDisplay << info.displayName;
     }
 
     if (m_serialPortName.isEmpty() && !m_serialPorts.isEmpty())
@@ -276,6 +432,50 @@ void ScopeViewModel::refreshSerialPorts()
 
     emit serialPortsChanged();
     emit sourceConfigChanged();
+}
+
+void ScopeViewModel::refreshUsbHidDevices()
+{
+    m_hidPaths.clear();
+    m_hidDisplays.clear();
+    const auto devs = UsbHidTelemetrySource::enumerateDevices(false);
+    for (const auto &d : devs) {
+        m_hidPaths << d.path;
+        m_hidDisplays << d.displayName;
+    }
+    if (!m_hidPaths.isEmpty() && !m_hidPaths.contains(m_hidDevicePath))
+        m_hidDevicePath = m_hidPaths.first();
+    else if (m_hidPaths.isEmpty())
+        m_hidDevicePath.clear();
+    emit usbDevicesChanged();
+    emit sourceConfigChanged();
+}
+
+void ScopeViewModel::refreshWinUsbDevices()
+{
+    m_winUsbPaths.clear();
+    m_winUsbDisplays.clear();
+    const auto devs = WinUsbTelemetrySource::enumerateDevices(m_winUsbCustomGuid);
+    for (const auto &d : devs) {
+        m_winUsbPaths << d.path;
+        m_winUsbDisplays << d.displayName;
+    }
+    if (!m_winUsbPaths.isEmpty() && !m_winUsbPaths.contains(m_winUsbDevicePath))
+        m_winUsbDevicePath = m_winUsbPaths.first();
+    else if (m_winUsbPaths.isEmpty())
+        m_winUsbDevicePath.clear();
+    emit usbDevicesChanged();
+    emit sourceConfigChanged();
+}
+
+void ScopeViewModel::pickJLinkDll()
+{
+    if (!m_exportService)
+        return;
+    const QString p = m_exportService->pickOpenFile(
+        QStringLiteral("Select SEGGER JLink_x64.dll"), QStringLiteral("BIN"));
+    if (!p.isEmpty())
+        setRttDllPath(p);
 }
 
 void ScopeViewModel::applyTcpPreset(const QString &presetName)
@@ -293,7 +493,7 @@ void ScopeViewModel::applyTcpPreset(const QString &presetName)
 
 void ScopeViewModel::toggleConnection()
 {
-    if (m_connected)
+    if (m_connected || m_connecting)
         disconnectSource();
     else
         connectSource();
@@ -309,6 +509,26 @@ void ScopeViewModel::connectSource()
     if (!m_clock.isValid())
         m_clock.start();
 
+    auto parseHexEp = [](const QString &s) -> uint {
+        QString t = s.trimmed();
+        if (t.startsWith(QStringLiteral("0x"), Qt::CaseInsensitive))
+            t = t.mid(2);
+        bool ok = false;
+        const uint v = t.toUInt(&ok, 16);
+        return ok ? (v & 0xFFu) : 0u;
+    };
+
+    QString activeUsbLabel;
+    if (m_sourceType == QStringLiteral("USB HID")) {
+        const int idx = m_hidPaths.indexOf(m_hidDevicePath);
+        if (idx >= 0 && idx < m_hidDisplays.size())
+            activeUsbLabel = m_hidDisplays.at(idx);
+    } else if (m_sourceType == QStringLiteral("USB Bulk (WinUSB)")) {
+        const int idx = m_winUsbPaths.indexOf(m_winUsbDevicePath);
+        if (idx >= 0 && idx < m_winUsbDisplays.size())
+            activeUsbLabel = m_winUsbDisplays.at(idx);
+    }
+
     QVariantMap params;
     params.insert(QStringLiteral("portName"), m_serialPortName);
     params.insert(QStringLiteral("baudRate"), m_serialBaudRate);
@@ -319,16 +539,45 @@ void ScopeViewModel::connectSource()
     params.insert(QStringLiteral("remotePort"), m_udpRemotePort);
     params.insert(QStringLiteral("feederPipeName"), m_feederPipeName);
     params.insert(QStringLiteral("feederUdpPort"), m_feederUdpPort);
+    // Native J-Link RTT params
+    params.insert(QStringLiteral("device"), m_rttDevice);
+    params.insert(QStringLiteral("interface"), m_rttInterface);
+    params.insert(QStringLiteral("speedKhz"), m_rttSpeedKhz);
+    params.insert(QStringLiteral("upChannel"), m_rttUpChannel);
+    params.insert(QStringLiteral("downChannel"), m_rttDownChannel);
+    params.insert(QStringLiteral("rttAddress"), m_rttAddress);
+    params.insert(QStringLiteral("dllPath"), m_rttDllPath);
+    // Native USB HID & WinUSB params
+    params.insert(QStringLiteral("devicePath"),
+                  m_sourceType == QStringLiteral("USB HID") ? m_hidDevicePath : m_winUsbDevicePath);
+    params.insert(QStringLiteral("displayLabel"), activeUsbLabel);
+    params.insert(QStringLiteral("stripReportId"), m_hidStripReportId);
+    params.insert(QStringLiteral("txReportId"), m_hidTxReportId);
+    params.insert(QStringLiteral("interfaceIndex"), m_winUsbInterfaceIndex);
+    params.insert(QStringLiteral("inEndpoint"), parseHexEp(m_winUsbInEpHex));
+    params.insert(QStringLiteral("outEndpoint"), parseHexEp(m_winUsbOutEpHex));
     params.insert(QStringLiteral("protocol"), m_activeCodec ? m_activeCodec->id() : QStringLiteral("embplot"));
+
+    const bool isAsyncSource = (m_sourceType == QStringLiteral("TCP / RTT Bridge")
+                                || m_sourceType == QStringLiteral("J-Link RTT (Native)"));
+    if (isAsyncSource) {
+        m_connecting = true;
+        emit runtimeStateChanged();
+    }
 
     QString err;
     if (!activeSource()->open(params, &err)) {
+        m_connecting = false;
+        emit runtimeStateChanged();
         setStatus(err.isEmpty() ? QStringLiteral("Failed to open source") : err, true);
         return;
     }
 
-    if (m_sourceType == QStringLiteral("J-Link RTT / TCP"))
+    if (m_sourceType == QStringLiteral("TCP / RTT Bridge"))
         setStatus(QStringLiteral("Connecting to %1:%2...").arg(m_tcpHost).arg(m_tcpPort), false);
+    else if (m_sourceType == QStringLiteral("J-Link RTT (Native)"))
+        setStatus(QStringLiteral("Connecting J-Link RTT (%1 · %2 %3kHz · Ch%4)...")
+                      .arg(m_rttDevice, m_rttInterface).arg(m_rttSpeedKhz).arg(m_rttUpChannel), false);
     else if (m_sourceType == QStringLiteral("Local Feeder"))
         setStatus(QStringLiteral("Listening on \\\\.\\pipe\\%1 & UDP 127.0.0.1:%2").arg(m_feederPipeName).arg(m_feederUdpPort), false);
     else
@@ -338,12 +587,16 @@ void ScopeViewModel::connectSource()
 void ScopeViewModel::disconnectSource()
 {
     m_serialSource.close();
+    m_jlinkRttSource.close();
     m_tcpSource.close();
+    m_usbHidSource.close();
+    m_winUsbSource.close();
     m_udpSource.close();
     m_feederSource.close();
     m_simSource.close();
-    if (m_connected) {
+    if (m_connected || m_connecting) {
         m_connected = false;
+        m_connecting = false;
         emit runtimeStateChanged();
     }
 }
@@ -522,16 +775,27 @@ void ScopeViewModel::onRawBytesReceived(const QByteArray &data)
 
 void ScopeViewModel::onSourceConnectedChanged(bool isConn)
 {
-    if (m_connected == isConn)
-        return;
+    const bool changed = (m_connected != isConn) || m_connecting;
     m_connected = isConn;
+    m_connecting = false;
+    if (!changed)
+        return;
+
     if (isConn) {
         if (!m_clock.isValid())
             m_clock.start();
         setStatus(QStringLiteral("Connected: %1").arg(endpointSummary()), false);
+        // Auto-request schema on connect for EmbPlot over J-Link RTT / TCP bridge
+        if (m_activeCodec && m_activeCodec->id() == QStringLiteral("embplot")
+            && (m_sourceType == QStringLiteral("J-Link RTT (Native)")
+                || m_sourceType == QStringLiteral("TCP / RTT Bridge"))) {
+            const QByteArray syncFrame = EmbPlotCodec::encodeSync(EmbPlotProto::SyncRequestSchema, 0xFF, 0, true);
+            activeSource()->sendBytes(syncFrame, nullptr);
+        }
     } else {
         m_sampleRateHz = 0.0;
-        setStatus(QStringLiteral("Disconnected"), false);
+        if (!m_statusIsError)
+            setStatus(QStringLiteral("Disconnected"), false);
     }
     emit runtimeStateChanged();
     emit metricsChanged();
@@ -539,6 +803,12 @@ void ScopeViewModel::onSourceConnectedChanged(bool isConn)
 
 void ScopeViewModel::onSourceError(const QString &err)
 {
+    if (m_connecting) {
+        m_connecting = false;
+        emit runtimeStateChanged();
+    }
+    if (!m_connected && m_sourceType == QStringLiteral("J-Link RTT (Native)"))
+        m_jlinkRttSource.close();
     setStatus(err, true);
 }
 
@@ -890,6 +1160,18 @@ QVariantMap ScopeViewModel::currentTransportMeta() const
     m.insert(QStringLiteral("udpRemotePort"), m_udpRemotePort);
     m.insert(QStringLiteral("feederPipeName"), m_feederPipeName);
     m.insert(QStringLiteral("feederUdpPort"), m_feederUdpPort);
+    m.insert(QStringLiteral("rttDevice"), m_rttDevice);
+    m.insert(QStringLiteral("rttInterface"), m_rttInterface);
+    m.insert(QStringLiteral("rttSpeedKhz"), m_rttSpeedKhz);
+    m.insert(QStringLiteral("rttUpChannel"), m_rttUpChannel);
+    m.insert(QStringLiteral("rttDownChannel"), m_rttDownChannel);
+    m.insert(QStringLiteral("rttAddress"), m_rttAddress);
+    m.insert(QStringLiteral("hidStripReportId"), m_hidStripReportId);
+    m.insert(QStringLiteral("hidTxReportId"), m_hidTxReportId);
+    m.insert(QStringLiteral("winUsbCustomGuid"), m_winUsbCustomGuid);
+    m.insert(QStringLiteral("winUsbInterfaceIndex"), m_winUsbInterfaceIndex);
+    m.insert(QStringLiteral("winUsbInEpHex"), m_winUsbInEpHex);
+    m.insert(QStringLiteral("winUsbOutEpHex"), m_winUsbOutEpHex);
     return m;
 }
 
@@ -919,6 +1201,30 @@ void ScopeViewModel::applyTransportMeta(const QVariantMap &meta)
         setFeederPipeName(meta.value(QStringLiteral("feederPipeName")).toString());
     if (meta.contains(QStringLiteral("feederUdpPort")))
         setFeederUdpPort(meta.value(QStringLiteral("feederUdpPort"), 19520).toInt());
+    if (meta.contains(QStringLiteral("rttDevice")))
+        setRttDevice(meta.value(QStringLiteral("rttDevice")).toString());
+    if (meta.contains(QStringLiteral("rttInterface")))
+        setRttInterface(meta.value(QStringLiteral("rttInterface")).toString());
+    if (meta.contains(QStringLiteral("rttSpeedKhz")))
+        setRttSpeedKhz(meta.value(QStringLiteral("rttSpeedKhz"), 4000).toInt());
+    if (meta.contains(QStringLiteral("rttUpChannel")))
+        setRttUpChannel(meta.value(QStringLiteral("rttUpChannel"), 1).toInt());
+    if (meta.contains(QStringLiteral("rttDownChannel")))
+        setRttDownChannel(meta.value(QStringLiteral("rttDownChannel"), 0).toInt());
+    if (meta.contains(QStringLiteral("rttAddress")))
+        setRttAddress(meta.value(QStringLiteral("rttAddress")).toString());
+    if (meta.contains(QStringLiteral("hidStripReportId")))
+        setHidStripReportId(meta.value(QStringLiteral("hidStripReportId"), true).toBool());
+    if (meta.contains(QStringLiteral("hidTxReportId")))
+        setHidTxReportId(meta.value(QStringLiteral("hidTxReportId"), 0).toInt());
+    if (meta.contains(QStringLiteral("winUsbCustomGuid")))
+        setWinUsbCustomGuid(meta.value(QStringLiteral("winUsbCustomGuid")).toString());
+    if (meta.contains(QStringLiteral("winUsbInterfaceIndex")))
+        setWinUsbInterfaceIndex(meta.value(QStringLiteral("winUsbInterfaceIndex"), 0).toInt());
+    if (meta.contains(QStringLiteral("winUsbInEpHex")))
+        setWinUsbInEpHex(meta.value(QStringLiteral("winUsbInEpHex")).toString());
+    if (meta.contains(QStringLiteral("winUsbOutEpHex")))
+        setWinUsbOutEpHex(meta.value(QStringLiteral("winUsbOutEpHex")).toString());
 }
 
 void ScopeViewModel::exportProfile()

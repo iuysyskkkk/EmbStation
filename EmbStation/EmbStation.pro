@@ -9,7 +9,7 @@ lessThan(QT_MAJOR_VERSION, 6) {
 
 DEFINES += QT_DEPRECATED_WARNINGS
 
-win32: LIBS += -ldwmapi -luser32 -lcomdlg32 -lole32 -lshell32 -luuid
+win32: LIBS += -ldwmapi -luser32 -lcomdlg32 -lole32 -lshell32 -luuid -lsetupapi -ladvapi32
 win32-msvc*: LIBS += -lruntimeobject
 
 INCLUDEPATH += $$PWD/src $$PWD/../sdk
@@ -24,6 +24,9 @@ SOURCES += \
     src/core/ExportService.cpp \
     src/core/ClipboardHelper.cpp \
     src/core/WindowAppearanceHelper.cpp \
+    src/transport/StreamTransports.cpp \
+    src/transport/JLinkSessionHub.cpp \
+    src/transport/UsbTransports.cpp \
     src/tools/ble/GattUuidRegistry.cpp \
     src/tools/ble/BleAdvParser.cpp \
     src/tools/ble/WinRtBleAdvWatcher.cpp \
@@ -55,6 +58,10 @@ HEADERS += \
     src/core/ExportService.h \
     src/core/ClipboardHelper.h \
     src/core/WindowAppearanceHelper.h \
+    src/transport/ITransportSource.h \
+    src/transport/StreamTransports.h \
+    src/transport/JLinkSessionHub.h \
+    src/transport/UsbTransports.h \
     src/tools/ble/GattUuidRegistry.h \
     src/tools/ble/BleAdvParser.h \
     src/tools/ble/WinRtBleAdvWatcher.h \

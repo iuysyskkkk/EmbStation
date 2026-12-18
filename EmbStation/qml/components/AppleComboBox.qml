@@ -31,6 +31,7 @@ ComboBox {
         text: control.editable ? control.editText : control.displayText
         enabled: control.editable
         readOnly: !control.editable
+        selectByMouse: true
         font.family: control.font.family
         font.pixelSize: control.font.pixelSize
         color: AppleTheme.textPrimary

@@ -37,7 +37,7 @@ QVariant SerialLogModel::data(const QModelIndex &index, int role) const
     case HexTextRole:
         return entry.hasRawBytes ? ProtocolUtils::formatHex(entry.rawBytes) : entry.message;
     case AsciiTextRole:
-        return entry.hasRawBytes ? ProtocolUtils::formatAscii(entry.rawBytes) : entry.message;
+        return entry.hasRawBytes ? ProtocolUtils::formatTerminalPlainText(entry.rawBytes) : entry.message;
     case ByteLengthRole:
         return entry.hasRawBytes ? entry.rawBytes.size() : 0;
     case IsSearchHitRole:
@@ -48,6 +48,8 @@ QVariant SerialLogModel::data(const QModelIndex &index, int role) const
         return currentHitRow() == row;
     case FormattedLineRole:
         return formatFullLine(entry, m_viewMode, m_showTimestamp);
+    case StyledTextRole:
+        return formatStyledPayload(entry, m_viewMode, m_darkTheme);
     default:
         return QVariant();
     }
@@ -64,7 +66,8 @@ QHash<int, QByteArray> SerialLogModel::roleNames() const
         { ByteLengthRole, "byteLength" },
         { IsSearchHitRole, "isSearchHit" },
         { IsCurrentHitRole, "isCurrentHit" },
-        { FormattedLineRole, "formattedLine" }
+        { FormattedLineRole, "formattedLine" },
+        { StyledTextRole, "styledText" }
     };
 }
 
@@ -83,10 +86,22 @@ void SerialLogModel::setViewMode(const QString &mode)
     emit viewModeChanged();
     if (!m_visibleIndices.isEmpty()) {
         emit dataChanged(index(0), index(m_visibleIndices.size() - 1),
-                         { DisplayTextRole, FormattedLineRole });
+                         { DisplayTextRole, StyledTextRole, FormattedLineRole });
     }
     if (m_hasActiveSearch)
         rebuildSearchHits(false);
+}
+
+void SerialLogModel::setDarkTheme(bool dark)
+{
+    if (m_darkTheme == dark)
+        return;
+    m_darkTheme = dark;
+    emit darkThemeChanged();
+    if (!m_visibleIndices.isEmpty()) {
+        emit dataChanged(index(0), index(m_visibleIndices.size() - 1),
+                         { StyledTextRole });
+    }
 }
 
 void SerialLogModel::setShowTimestamp(bool show)
@@ -399,11 +414,29 @@ QString SerialLogModel::formatPayload(const SerialLogEntry &entry, const QString
     if (viewMode == QStringLiteral("HEX"))
         return hex;
 
-    const QString ascii = ProtocolUtils::formatAscii(entry.rawBytes);
+    const QString ascii = ProtocolUtils::formatTerminalPlainText(entry.rawBytes);
     if (viewMode == QStringLiteral("BOTH"))
         return hex + QStringLiteral("  |  ") + ascii;
 
     return ascii.isEmpty() ? hex : ascii;
+}
+
+QString SerialLogModel::formatStyledPayload(const SerialLogEntry &entry, const QString &viewMode, bool darkTheme)
+{
+    if (!entry.hasRawBytes || viewMode == QStringLiteral("HEX") || !ProtocolUtils::hasAnsiEscape(entry.rawBytes))
+        return QString();
+
+    const QString styled = ProtocolUtils::formatTerminalStyledText(entry.rawBytes, darkTheme);
+    if (styled.isEmpty())
+        return QString();
+
+    if (viewMode == QStringLiteral("BOTH")) {
+        const QString hex = ProtocolUtils::formatHex(entry.rawBytes);
+        const QString muted = darkTheme ? QStringLiteral("#8E8E93") : QStringLiteral("#6E6E73");
+        return QStringLiteral("<font color=\"%1\">%2 \u00A0|\u00A0 </font>%3").arg(muted, hex, styled);
+    }
+
+    return styled;
 }
 
 QString SerialLogModel::formatFullLine(const SerialLogEntry &entry, const QString &viewMode, bool showTimestamp)

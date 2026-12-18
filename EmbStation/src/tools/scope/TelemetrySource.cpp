@@ -1,368 +1,13 @@
 #include "TelemetrySource.h"
 
-#include <QHostAddress>
-#include <QNetworkDatagram>
 #include <QRegularExpression>
 #include <cmath>
-
-#ifdef Q_OS_WIN
-#include <qt_windows.h>
-#endif
 
 namespace {
 constexpr double kTwoPi = 6.28318530717958647692;
 }
 
-// ── 1. Serial / USB-CDC Telemetry Source ──────────────────────────────
-SerialTelemetrySource::SerialTelemetrySource(QObject *parent)
-    : ITelemetrySource(parent)
-{
-    connect(&m_port, &QSerialPort::readyRead, this, [this]() {
-        const QByteArray chunk = m_port.readAll();
-        if (!chunk.isEmpty())
-            emit bytesReceived(chunk);
-    });
-    connect(&m_port, &QSerialPort::errorOccurred, this, [this](QSerialPort::SerialPortError err) {
-        if (err == QSerialPort::NoError || err == QSerialPort::TimeoutError)
-            return;
-        emit errorOccurred(QStringLiteral("Serial error: %1").arg(m_port.errorString()));
-        if (err == QSerialPort::ResourceError || err == QSerialPort::DeviceNotFoundError)
-            close();
-    });
-}
-
-SerialTelemetrySource::~SerialTelemetrySource()
-{
-    close();
-}
-
-QString SerialTelemetrySource::endpointSummary() const
-{
-    return m_portName.isEmpty() ? QStringLiteral("Serial") : QStringLiteral("%1 · %2").arg(m_portName).arg(m_baudRate);
-}
-
-bool SerialTelemetrySource::open(const QVariantMap &params, QString *errorOut)
-{
-    close();
-    m_portName = params.value(QStringLiteral("portName")).toString().trimmed();
-    m_baudRate = params.value(QStringLiteral("baudRate"), 115200).toInt();
-    if (m_portName.isEmpty()) {
-        if (errorOut) *errorOut = QStringLiteral("Please select a serial / USB-CDC port");
-        return false;
-    }
-
-    m_port.setPortName(m_portName);
-    m_port.setBaudRate(m_baudRate);
-    m_port.setDataBits(QSerialPort::Data8);
-    m_port.setStopBits(QSerialPort::OneStop);
-    m_port.setParity(QSerialPort::NoParity);
-    m_port.setFlowControl(QSerialPort::NoFlowControl);
-    m_port.setReadBufferSize(512 * 1024);
-
-    if (!m_port.open(QIODevice::ReadWrite)) {
-        if (errorOut) *errorOut = QStringLiteral("Failed to open %1: %2").arg(m_portName, m_port.errorString());
-        return false;
-    }
-
-    m_port.setDataTerminalReady(true);
-    m_port.setRequestToSend(false);
-    m_port.clear(QSerialPort::AllDirections);
-
-    emit connectedChanged(true);
-    return true;
-}
-
-void SerialTelemetrySource::close()
-{
-    if (m_port.isOpen()) {
-        m_port.close();
-        emit connectedChanged(false);
-    }
-}
-
-bool SerialTelemetrySource::sendBytes(const QByteArray &data, QString *errorOut)
-{
-    if (!m_port.isOpen()) {
-        if (errorOut) *errorOut = QStringLiteral("Serial port is not open");
-        return false;
-    }
-    if (m_port.write(data) < 0) {
-        if (errorOut) *errorOut = m_port.errorString();
-        return false;
-    }
-    return true;
-}
-
-// ── 2. TCP / J-Link RTT Telemetry Source ──────────────────────────────
-TcpTelemetrySource::TcpTelemetrySource(QObject *parent)
-    : ITelemetrySource(parent)
-{
-    connect(&m_socket, &QTcpSocket::readyRead, this, [this]() {
-        const QByteArray chunk = m_socket.readAll();
-        if (!chunk.isEmpty())
-            emit bytesReceived(chunk);
-    });
-    connect(&m_socket, &QTcpSocket::connected, this, [this]() {
-        m_socket.setSocketOption(QAbstractSocket::LowDelayOption, 1);
-        emit connectedChanged(true);
-    });
-    connect(&m_socket, &QTcpSocket::disconnected, this, [this]() {
-        emit connectedChanged(false);
-    });
-    connect(&m_socket, &QTcpSocket::errorOccurred, this, [this](QAbstractSocket::SocketError) {
-        emit errorOccurred(QStringLiteral("TCP/RTT error (%1:%2): %3")
-                               .arg(m_host).arg(m_port).arg(m_socket.errorString()));
-        emit connectedChanged(false);
-    });
-}
-
-TcpTelemetrySource::~TcpTelemetrySource()
-{
-    close();
-}
-
-QString TcpTelemetrySource::endpointSummary() const
-{
-    return QStringLiteral("%1:%2").arg(m_host).arg(m_port);
-}
-
-bool TcpTelemetrySource::open(const QVariantMap &params, QString *errorOut)
-{
-    close();
-    m_host = params.value(QStringLiteral("host"), QStringLiteral("127.0.0.1")).toString().trimmed();
-    m_port = static_cast<quint16>(params.value(QStringLiteral("port"), 19021).toUInt());
-    if (m_host.isEmpty() || m_port == 0) {
-        if (errorOut) *errorOut = QStringLiteral("Invalid TCP / J-Link RTT host or port");
-        return false;
-    }
-    m_socket.connectToHost(m_host, m_port);
-    return true;
-}
-
-void TcpTelemetrySource::close()
-{
-    if (m_socket.state() != QAbstractSocket::UnconnectedState) {
-        m_socket.abort();
-        emit connectedChanged(false);
-    }
-}
-
-bool TcpTelemetrySource::sendBytes(const QByteArray &data, QString *errorOut)
-{
-    if (!isConnected()) {
-        if (errorOut) *errorOut = QStringLiteral("TCP / RTT socket is not connected");
-        return false;
-    }
-    if (m_socket.write(data) < 0) {
-        if (errorOut) *errorOut = m_socket.errorString();
-        return false;
-    }
-    return true;
-}
-
-// ── 3. UDP Telemetry Source ───────────────────────────────────────────
-UdpTelemetrySource::UdpTelemetrySource(QObject *parent)
-    : ITelemetrySource(parent)
-{
-    connect(&m_socket, &QUdpSocket::readyRead, this, [this]() {
-        while (m_socket.hasPendingDatagrams()) {
-            const QNetworkDatagram dg = m_socket.receiveDatagram();
-            if (dg.isValid() && !dg.data().isEmpty()) {
-                if (m_remoteHost.isEmpty() && !dg.senderAddress().isNull()) {
-                    m_remoteHost = dg.senderAddress().toString();
-                    m_remotePort = static_cast<quint16>(dg.senderPort());
-                }
-                emit bytesReceived(dg.data());
-            }
-        }
-    });
-}
-
-UdpTelemetrySource::~UdpTelemetrySource()
-{
-    close();
-}
-
-QString UdpTelemetrySource::endpointSummary() const
-{
-    return QStringLiteral("UDP :%1").arg(m_listenPort);
-}
-
-bool UdpTelemetrySource::open(const QVariantMap &params, QString *errorOut)
-{
-    close();
-    m_listenPort = static_cast<quint16>(params.value(QStringLiteral("listenPort"), 9000).toUInt());
-    m_remoteHost = params.value(QStringLiteral("remoteHost"), QStringLiteral("127.0.0.1")).toString().trimmed();
-    m_remotePort = static_cast<quint16>(params.value(QStringLiteral("remotePort"), 9001).toUInt());
-    if (m_listenPort == 0) {
-        if (errorOut) *errorOut = QStringLiteral("Invalid UDP listen port");
-        return false;
-    }
-    if (!m_socket.bind(QHostAddress::AnyIPv4, m_listenPort, QUdpSocket::ShareAddress | QUdpSocket::ReuseAddressHint)) {
-        if (errorOut) *errorOut = QStringLiteral("Failed to bind UDP port %1: %2").arg(m_listenPort).arg(m_socket.errorString());
-        return false;
-    }
-    m_bound = true;
-    emit connectedChanged(true);
-    return true;
-}
-
-void UdpTelemetrySource::close()
-{
-    if (m_bound) {
-        m_socket.close();
-        m_bound = false;
-        emit connectedChanged(false);
-    }
-}
-
-bool UdpTelemetrySource::sendBytes(const QByteArray &data, QString *errorOut)
-{
-    if (!m_bound) {
-        if (errorOut) *errorOut = QStringLiteral("UDP socket is not bound");
-        return false;
-    }
-    if (m_remoteHost.isEmpty() || m_remotePort == 0) {
-        if (errorOut) *errorOut = QStringLiteral("Set UDP target host/port to send commands");
-        return false;
-    }
-    if (m_socket.writeDatagram(data, QHostAddress(m_remoteHost), m_remotePort) < 0) {
-        if (errorOut) *errorOut = m_socket.errorString();
-        return false;
-    }
-    return true;
-}
-
-// ── 4. Local External Feeder Source (Named Pipe + Local UDP) ──────────
-LocalFeederTelemetrySource::LocalFeederTelemetrySource(QObject *parent)
-    : ITelemetrySource(parent)
-{
-    connect(&m_pipeServer, &QLocalServer::newConnection, this, &LocalFeederTelemetrySource::onNewPipeConnection);
-    connect(&m_udpSocket, &QUdpSocket::readyRead, this, &LocalFeederTelemetrySource::onUdpReadyRead);
-}
-
-LocalFeederTelemetrySource::~LocalFeederTelemetrySource()
-{
-    close();
-}
-
-QString LocalFeederTelemetrySource::endpointSummary() const
-{
-    return QStringLiteral("Pipe:%1 · UDP:%2").arg(m_pipeName).arg(m_udpPort);
-}
-
-bool LocalFeederTelemetrySource::open(const QVariantMap &params, QString *errorOut)
-{
-    close();
-    m_pipeName = params.value(QStringLiteral("feederPipeName"), QStringLiteral("EmbStation.Scope")).toString().trimmed();
-    if (m_pipeName.isEmpty())
-        m_pipeName = QStringLiteral("EmbStation.Scope");
-    m_udpPort = static_cast<quint16>(params.value(QStringLiteral("feederUdpPort"), 19520).toUInt());
-    if (m_udpPort == 0)
-        m_udpPort = 19520;
-
-    QLocalServer::removeServer(m_pipeName);
-    const bool pipeOk = m_pipeServer.listen(m_pipeName);
-    const bool udpOk = m_udpSocket.bind(QHostAddress::LocalHost, m_udpPort,
-                                        QUdpSocket::ShareAddress | QUdpSocket::ReuseAddressHint);
-
-    if (!pipeOk && !udpOk) {
-        if (errorOut) {
-            *errorOut = QStringLiteral("Failed to start Local Feeder (Pipe: %1, UDP: %2)")
-                            .arg(m_pipeServer.errorString(), m_udpSocket.errorString());
-        }
-        close();
-        return false;
-    }
-
-    m_listening = true;
-    emit connectedChanged(true);
-    return true;
-}
-
-void LocalFeederTelemetrySource::close()
-{
-    for (QLocalSocket *sock : m_pipeClients) {
-        if (sock) {
-            sock->disconnect(this);
-            sock->abort();
-            sock->deleteLater();
-        }
-    }
-    m_pipeClients.clear();
-
-    if (m_pipeServer.isListening())
-        m_pipeServer.close();
-    if (m_udpSocket.state() != QAbstractSocket::UnconnectedState)
-        m_udpSocket.close();
-
-    m_lastUdpHost.clear();
-    m_lastUdpPort = 0;
-
-    if (m_listening) {
-        m_listening = false;
-        emit connectedChanged(false);
-    }
-}
-
-bool LocalFeederTelemetrySource::sendBytes(const QByteArray &data, QString *errorOut)
-{
-    if (!m_listening) {
-        if (errorOut) *errorOut = QStringLiteral("Local Feeder is not listening");
-        return false;
-    }
-
-    bool sentAny = false;
-    for (QLocalSocket *sock : m_pipeClients) {
-        if (sock && sock->state() == QLocalSocket::ConnectedState) {
-            if (sock->write(data) >= 0)
-                sentAny = true;
-        }
-    }
-    if (!m_lastUdpHost.isEmpty() && m_lastUdpPort > 0) {
-        if (m_udpSocket.writeDatagram(data, QHostAddress(m_lastUdpHost), m_lastUdpPort) >= 0)
-            sentAny = true;
-    }
-
-    if (!sentAny && errorOut)
-        *errorOut = QStringLiteral("No external feeder client connected yet");
-    return sentAny;
-}
-
-void LocalFeederTelemetrySource::onNewPipeConnection()
-{
-    while (m_pipeServer.hasPendingConnections()) {
-        QLocalSocket *client = m_pipeServer.nextPendingConnection();
-        if (!client)
-            continue;
-        m_pipeClients.push_back(client);
-        connect(client, &QLocalSocket::readyRead, this, [this, client]() {
-            const QByteArray chunk = client->readAll();
-            if (!chunk.isEmpty())
-                emit bytesReceived(chunk);
-        });
-        connect(client, &QLocalSocket::disconnected, this, [this, client]() {
-            m_pipeClients.removeOne(client);
-            client->deleteLater();
-        });
-    }
-}
-
-void LocalFeederTelemetrySource::onUdpReadyRead()
-{
-    while (m_udpSocket.hasPendingDatagrams()) {
-        const QNetworkDatagram dg = m_udpSocket.receiveDatagram();
-        if (dg.isValid() && !dg.data().isEmpty()) {
-            if (!dg.senderAddress().isNull() && dg.senderPort() > 0) {
-                m_lastUdpHost = dg.senderAddress().toString();
-                m_lastUdpPort = static_cast<quint16>(dg.senderPort());
-            }
-            emit bytesReceived(dg.data());
-        }
-    }
-}
-
-// ── 5. Built-in Multi-Stream Motor FOC + Logic/FSM Simulator ──────────
+// ── Built-in Multi-Stream Motor FOC + Logic/FSM Simulator ─────────────
 MotorSimTelemetrySource::MotorSimTelemetrySource(QObject *parent)
     : ITelemetrySource(parent)
 {
@@ -384,7 +29,6 @@ QString MotorSimTelemetrySource::endpointSummary() const
 
 void MotorSimTelemetrySource::emitEmbPlotSchemas()
 {
-    // Stream 0: 250 Hz Analog FOC telemetry (DATA_UNIFORM float32)
     static const QByteArray kAnalogSchema = QByteArrayLiteral(
         "{\"name\":\"FOC_Fast\",\"mode\":\"periodic\",\"fs\":250,\"ch\":["
         "{\"n\":\"Id\",\"kind\":\"analog\",\"t\":\"f32\",\"u\":\"A\",\"g\":\"Current (A)\",\"c\":\"#0071E3\"},"
@@ -395,7 +39,6 @@ void MotorSimTelemetrySource::emitEmbPlotSchemas()
         "{\"n\":\"Temp_C\",\"kind\":\"analog\",\"t\":\"f32\",\"u\":\"C\",\"g\":\"Bus & Temp\",\"c\":\"#FF453A\"}"
         "]}");
 
-    // Stream 1: Event-driven Digital Hall + PWM_EN bitfield (1B) + FSM enum (1B)
     static const QByteArray kLogicSchema = QByteArrayLiteral(
         "{\"name\":\"Motor_Logic\",\"mode\":\"event\",\"ch\":["
         "{\"n\":\"Hall_A\",\"kind\":\"logic\",\"t\":\"u8\",\"byte\":0,\"bit\":0,\"g\":\"Logic & FSM\",\"c\":\"#0071E3\"},"
@@ -419,10 +62,10 @@ uint8_t MotorSimTelemetrySource::computeHallBits(double elecAngleRad, bool pwmOn
     if (deg < 0.0)
         deg += 360.0;
     uint8_t bits = 0;
-    if (deg < 180.0) bits |= (1u << 0);                   // Hall A
-    if (deg >= 120.0 && deg < 300.0) bits |= (1u << 1);   // Hall B
-    if (deg >= 240.0 || deg < 60.0) bits |= (1u << 2);    // Hall C
-    if (pwmOn) bits |= (1u << 3);                         // PWM_EN
+    if (deg < 180.0) bits |= (1u << 0);
+    if (deg >= 120.0 && deg < 300.0) bits |= (1u << 1);
+    if (deg >= 240.0 || deg < 60.0) bits |= (1u << 2);
+    if (pwmOn) bits |= (1u << 3);
     return bits;
 }
 
@@ -526,7 +169,7 @@ void MotorSimTelemetrySource::onTick()
 {
     QByteArray batch;
     constexpr int kSamplesPerTick = 5;
-    constexpr double kDt = 0.004; // 250 Hz (4000 us)
+    constexpr double kDt = 0.004;
     constexpr uint32_t kDtUs = 4000;
 
     QVector<float> embUniformVals;
@@ -545,8 +188,6 @@ void MotorSimTelemetrySource::onTick()
         m_actualRpm += (iq - m_loadTorque * 2.15) * 42.0 * kDt;
         const double vbus = 24.0 - std::abs(iq) * 0.045 + 0.06 * std::sin(m_t * 31.0);
         m_tempC = 38.0 + std::abs(iq) * 0.65 + 0.2 * std::sin(m_t * 1.5);
-
-        // Advance visual Hall electrical angle smoothly proportional to RPM (scaled for clear waveform view)
         m_elecAngle = std::fmod(m_elecAngle + (m_actualRpm / 600.0) * kTwoPi * kDt, kTwoPi);
 
         if (m_protocolId == QStringLiteral("csv")) {

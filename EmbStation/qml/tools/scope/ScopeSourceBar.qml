@@ -37,24 +37,33 @@ AppleCard {
                 // Transport Type Picker
                 AppleComboBox {
                     id: sourceTypeCombo
-                    width: 152
-                    enabled: !scope || !scope.connected
-                    model: ["UART / USB-CDC", "J-Link RTT / TCP", "UDP", "Local Feeder", "Motor FOC Sim"]
+                    width: 168
+                    enabled: !scope || (!scope.connected && !scope.connecting)
+                    model: [
+                        "Serial (COM / CDC)",
+                        "J-Link RTT (Native)",
+                        "TCP / RTT Bridge",
+                        "USB HID",
+                        "USB Bulk (WinUSB)",
+                        "UDP",
+                        "Local Feeder",
+                        "Motor FOC Sim"
+                    ]
                     currentIndex: {
-                        var idx = scope ? model.indexOf(scope.sourceType) : 4
-                        return idx >= 0 ? idx : 4
+                        var idx = scope ? model.indexOf(scope.sourceType) : 7
+                        return idx >= 0 ? idx : 7
                     }
                     onActivated: if (scope) scope.sourceType = currentText
                 }
 
-                // ── UART / USB-CDC Port Controls ──────────────
+                // ── Serial (COM / CDC) Port Controls ──────────
                 Row {
-                    visible: scope && scope.sourceType === "UART / USB-CDC"
+                    visible: scope && scope.sourceType === "Serial (COM / CDC)"
                     spacing: 6
                     AppleComboBox {
                         id: serPortCombo
                         width: 210
-                        enabled: !scope.connected
+                        enabled: !scope.connected && !scope.connecting
                         model: scope ? scope.availableSerialPortsDisplay : []
                         currentIndex: {
                             if (!scope || scope.availableSerialPorts.length === 0) return -1
@@ -69,14 +78,14 @@ AppleCard {
                     AppleButton {
                         variant: "secondary"
                         text: "Refresh"
-                        enabled: !scope.connected
+                        enabled: !scope.connected && !scope.connecting
                         onClicked: if (scope) scope.refreshSerialPorts()
                     }
                     AppleComboBox {
                         id: serBaudCombo
                         width: 102
                         editable: true
-                        enabled: !scope.connected
+                        enabled: !scope.connected && !scope.connecting
                         model: ["115200", "230400", "460800", "921600", "1000000", "2000000", "57600", "9600"]
                         Component.onCompleted: editText = scope ? String(scope.serialBaudRate) : "115200"
                         onActivated: if (scope) scope.serialBaudRate = Number(currentText) || 115200
@@ -87,13 +96,35 @@ AppleCard {
                     }
                 }
 
-                // ── J-Link RTT / TCP Controls ─────────────────
+                // ── Native SEGGER J-Link RTT Controls (Shared Component) ─
+                JLinkRttConfigBar {
+                    visible: scope && scope.sourceType === "J-Link RTT (Native)"
+                    controlsEnabled: !scope || (!scope.connected && !scope.connecting)
+                    channelsEnabled: true
+                    sessionConnected: scope && scope.connected
+                    device: scope ? scope.rttDevice : "STM32F407VG"
+                    iface: scope ? scope.rttInterface : "SWD"
+                    speedKhz: scope ? scope.rttSpeedKhz : 4000
+                    upChannel: scope ? scope.rttUpChannel : 1
+                    showDownChannel: false
+                    rttAddress: scope ? scope.rttAddress : ""
+                    dllDetected: scope && scope.rttDllDetected
+                    dllPath: scope ? scope.rttDllPath : ""
+                    onDeviceEdited: function(v) { if (scope) scope.rttDevice = v }
+                    onIfaceEdited: function(v) { if (scope) scope.rttInterface = v }
+                    onSpeedKhzEdited: function(v) { if (scope) scope.rttSpeedKhz = v }
+                    onUpChannelEdited: function(v) { if (scope) scope.rttUpChannel = v }
+                    onRttAddressEdited: function(v) { if (scope) scope.rttAddress = v }
+                    onLocateDllClicked: if (scope) scope.pickJLinkDll()
+                }
+
+                // ── TCP / RTT Bridge Controls ─────────────────
                 Row {
-                    visible: scope && scope.sourceType === "J-Link RTT / TCP"
+                    visible: scope && scope.sourceType === "TCP / RTT Bridge"
                     spacing: 6
                     AppleTextField {
                         width: 118
-                        enabled: !scope.connected
+                        enabled: !scope.connected && !scope.connecting
                         font.family: AppleTheme.fontMono
                         text: scope ? scope.tcpHost : "127.0.0.1"
                         placeholderText: "Host IP"
@@ -102,7 +133,7 @@ AppleCard {
                     Label { anchors.verticalCenter: parent.verticalCenter; text: ":"; color: AppleTheme.textTertiary }
                     AppleTextField {
                         width: 68
-                        enabled: !scope.connected
+                        enabled: !scope.connected && !scope.connecting
                         font.family: AppleTheme.fontMono
                         text: scope ? String(scope.tcpPort) : "19021"
                         validator: IntValidator { bottom: 1; top: 65535 }
@@ -112,10 +143,10 @@ AppleCard {
                         variant: "secondary"
                         implicitHeight: 28
                         font.pixelSize: 11
-                        text: "J-Link RTT"
-                        enabled: !scope.connected
+                        text: "J-Link 19021"
+                        enabled: !scope.connected && !scope.connecting
                         ToolTip.visible: hovered
-                        ToolTip.text: "127.0.0.1:19021 (SEGGER J-Link RTT Server)"
+                        ToolTip.text: "127.0.0.1:19021 (SEGGER Ozone / JLinkGDBServer RTT Bridge)"
                         onClicked: if (scope) scope.applyTcpPreset("J-Link")
                     }
                     AppleButton {
@@ -123,10 +154,91 @@ AppleCard {
                         implicitHeight: 28
                         font.pixelSize: 11
                         text: "OpenOCD"
-                        enabled: !scope.connected
+                        enabled: !scope.connected && !scope.connecting
                         ToolTip.visible: hovered
                         ToolTip.text: "127.0.0.1:9090 (OpenOCD RTT Server)"
                         onClicked: if (scope) scope.applyTcpPreset("OpenOCD")
+                    }
+                }
+
+                // ── Native USB HID Controls ───────────────────
+                Row {
+                    visible: scope && scope.sourceType === "USB HID"
+                    spacing: 6
+                    AppleComboBox {
+                        width: 248
+                        enabled: !scope.connected && !scope.connecting
+                        model: scope ? scope.availableHidDevicesDisplay : []
+                        currentIndex: {
+                            if (!scope || scope.availableHidDevices.length === 0) return -1
+                            var i = scope.availableHidDevices.indexOf(scope.hidDevicePath)
+                            return i >= 0 ? i : 0
+                        }
+                        onActivated: {
+                            if (scope && currentIndex >= 0 && currentIndex < scope.availableHidDevices.length)
+                                scope.hidDevicePath = scope.availableHidDevices[currentIndex]
+                        }
+                    }
+                    AppleButton {
+                        variant: "secondary"
+                        text: "Refresh"
+                        enabled: !scope.connected && !scope.connecting
+                        onClicked: if (scope) scope.refreshUsbHidDevices()
+                    }
+                    AppleCheckBox {
+                        anchors.verticalCenter: parent.verticalCenter
+                        enabled: !scope.connected && !scope.connecting
+                        text: "Strip ID"
+                        checked: !scope || scope.hidStripReportId
+                        ToolTip.visible: hovered
+                        ToolTip.text: "Strip Windows 1-byte HID Report ID prefix from received reports"
+                        onToggled: if (scope) scope.hidStripReportId = checked
+                    }
+                }
+
+                // ── Native USB Bulk (WinUSB) Controls ─────────
+                Row {
+                    visible: scope && scope.sourceType === "USB Bulk (WinUSB)"
+                    spacing: 6
+                    AppleComboBox {
+                        width: 224
+                        enabled: !scope.connected && !scope.connecting
+                        model: scope ? scope.availableWinUsbDevicesDisplay : []
+                        currentIndex: {
+                            if (!scope || scope.availableWinUsbDevices.length === 0) return -1
+                            var i = scope.availableWinUsbDevices.indexOf(scope.winUsbDevicePath)
+                            return i >= 0 ? i : 0
+                        }
+                        onActivated: {
+                            if (scope && currentIndex >= 0 && currentIndex < scope.availableWinUsbDevices.length)
+                                scope.winUsbDevicePath = scope.availableWinUsbDevices[currentIndex]
+                        }
+                    }
+                    AppleButton {
+                        variant: "secondary"
+                        text: "Refresh"
+                        enabled: !scope.connected && !scope.connecting
+                        onClicked: if (scope) scope.refreshWinUsbDevices()
+                    }
+                    AppleTextField {
+                        width: 58
+                        enabled: !scope.connected && !scope.connecting
+                        font.family: AppleTheme.fontMono
+                        text: scope ? scope.winUsbInEpHex : ""
+                        placeholderText: "IN Auto"
+                        ToolTip.visible: hovered
+                        ToolTip.text: "Optional Bulk IN endpoint hex (e.g. 0x81). Leave empty for Auto."
+                        onEditingFinished: if (scope) scope.winUsbInEpHex = text
+                    }
+                    AppleTextField {
+                        width: 62
+                        enabled: !scope.connected && !scope.connecting
+                        font.family: AppleTheme.fontMono
+                        text: scope ? scope.winUsbOutEpHex : ""
+                        placeholderText: "OUT Auto"
+                        ToolTip.visible: hovered
+                        ToolTip.text: "Optional Bulk OUT endpoint hex (e.g. 0x01). Leave empty for Auto."
+                        onEditingFinished: if (scope) scope.winUsbOutEpHex = text
                     }
                 }
 
@@ -251,8 +363,8 @@ AppleCard {
             AppleButton {
                 Layout.alignment: Qt.AlignTop
                 Layout.preferredWidth: 96
-                variant: (scope && scope.connected) ? "danger" : "primary"
-                text: (scope && scope.connected) ? "Stop" : "Start"
+                variant: (scope && (scope.connected || scope.connecting)) ? "danger" : "primary"
+                text: (scope && scope.connected) ? "Stop" : ((scope && scope.connecting) ? "Cancel" : "Start")
                 onClicked: if (scope) scope.toggleConnection()
             }
         }

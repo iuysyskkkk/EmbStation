@@ -43,6 +43,15 @@ SerialViewModel::SerialViewModel(ExportService *exportService,
 
     m_workerThread.start();
 
+    m_rttDllPath = JLinkRttTelemetrySource::detectJLinkDllPath();
+    connect(&m_rttSource, &ITelemetrySource::connectedChanged, this, &SerialViewModel::onRttConnectedChanged);
+    connect(&m_rttSource, &ITelemetrySource::bytesReceived, this, &SerialViewModel::onRttBytesReceived);
+    connect(&m_rttSource, &ITelemetrySource::errorOccurred, this, &SerialViewModel::onRttError);
+    connect(&m_rttSource, &JLinkRttTelemetrySource::infoMessage, this, &SerialViewModel::onRttInfo);
+
+    m_rttFlushTimer.setSingleShot(true);
+    connect(&m_rttFlushTimer, &QTimer::timeout, this, &SerialViewModel::onRttFlushTick);
+
     m_rateTimer.setInterval(1000);
     connect(&m_rateTimer, &QTimer::timeout, this, &SerialViewModel::onRateTick);
     m_rateTimer.start();
@@ -58,6 +67,10 @@ SerialViewModel::~SerialViewModel()
 {
     m_rateTimer.stop();
     m_hotplugTimer.stop();
+    m_rttFlushTimer.stop();
+    if (m_rttCaptureFile.isOpen())
+        m_rttCaptureFile.close();
+    m_rttSource.close();
     if (m_workerThread.isRunning()) {
         QMetaObject::invokeMethod(m_worker, "stopCapture", Qt::BlockingQueuedConnection);
         QMetaObject::invokeMethod(m_worker, "closePort", Qt::BlockingQueuedConnection);
@@ -72,21 +85,14 @@ void SerialViewModel::refreshPorts()
     QStringList nextDisplay;
     QHash<QString, QString> nextHints;
 
-    const auto ports = QSerialPortInfo::availablePorts();
+    const auto ports = DeviceDiscovery::enumerateSerialPorts();
     nextPorts.reserve(ports.size());
     nextDisplay.reserve(ports.size());
 
     for (const auto &portInfo : ports) {
-        nextPorts << portInfo.portName();
-        QString label = portInfo.portName();
-        const QString desc = portInfo.description().trimmed();
-        label += QStringLiteral(" — ") + (desc.isEmpty() ? QStringLiteral("Serial Port") : desc);
-        const QString manu = portInfo.manufacturer().trimmed();
-        if (!manu.isEmpty() && !desc.contains(manu, Qt::CaseInsensitive))
-            label += QStringLiteral(" (") + manu + QStringLiteral(")");
-
-        nextHints.insert(portInfo.portName(), desc + QStringLiteral(" ") + manu);
-        nextDisplay << label;
+        nextPorts << portInfo.portName;
+        nextHints.insert(portInfo.portName, portInfo.description + QStringLiteral(" ") + portInfo.manufacturer);
+        nextDisplay << portInfo.displayName;
     }
 
     m_portHints = nextHints;
@@ -144,8 +150,141 @@ bool SerialViewModel::openPort(const QString &portName,
     return true;
 }
 
+void SerialViewModel::setTransportMode(const QString &mode)
+{
+    const QString norm = (mode.compare(QStringLiteral("J-Link RTT"), Qt::CaseInsensitive) == 0)
+                             ? QStringLiteral("J-Link RTT")
+                             : QStringLiteral("Serial");
+    if (m_transportMode == norm)
+        return;
+    if (m_connected)
+        closePort();
+    m_transportMode = norm;
+    emit transportModeChanged();
+}
+
+void SerialViewModel::setRttDllPath(const QString &path)
+{
+    const QString cleaned = path.trimmed();
+    if (m_rttDllPath == cleaned)
+        return;
+    m_rttDllPath = cleaned;
+    emit rttConfigChanged();
+}
+
+void SerialViewModel::pickJLinkDll()
+{
+    if (!m_exportService)
+        return;
+    const QString p = m_exportService->pickOpenFile(
+        QStringLiteral("Select SEGGER JLink_x64.dll"), QStringLiteral("BIN"));
+    if (!p.isEmpty())
+        setRttDllPath(p);
+}
+
+bool SerialViewModel::openJLinkRtt(const QString &device,
+                                   const QString &iface,
+                                   int speedKhz,
+                                   int upChannel,
+                                   int downChannel,
+                                   const QString &rttAddress,
+                                   const QString &dllPath)
+{
+    const QString dev = device.trimmed();
+    if (dev.isEmpty()) {
+        setLastError(QStringLiteral("Please specify a J-Link target Device (e.g. STM32F407VG)"));
+        return false;
+    }
+
+    closePort();
+    m_transportMode = QStringLiteral("J-Link RTT");
+    emit transportModeChanged();
+
+    const QString effectiveDll = dllPath.trimmed().isEmpty() ? m_rttDllPath : dllPath.trimmed();
+    if (!effectiveDll.isEmpty() && effectiveDll != m_rttDllPath) {
+        m_rttDllPath = effectiveDll;
+        emit rttConfigChanged();
+    }
+
+    QVariantMap params;
+    params.insert(QStringLiteral("device"), dev);
+    params.insert(QStringLiteral("interface"), iface.trimmed().isEmpty() ? QStringLiteral("SWD") : iface.trimmed());
+    params.insert(QStringLiteral("speedKhz"), speedKhz > 0 ? speedKhz : 4000);
+    params.insert(QStringLiteral("upChannel"), qBound(0, upChannel, 15));
+    params.insert(QStringLiteral("downChannel"), qBound(0, downChannel, 15));
+    params.insert(QStringLiteral("rttAddress"), rttAddress.trimmed());
+    params.insert(QStringLiteral("dllPath"), effectiveDll);
+
+    m_rttDeviceName = dev;
+    m_rttSessionLabel = QStringLiteral("RTT · %1 · Ch%2").arg(dev).arg(qBound(0, upChannel, 15));
+    m_rttRxBuffer.clear();
+
+    QString err;
+    if (!m_rttSource.open(params, &err)) {
+        setLastError(err.isEmpty() ? QStringLiteral("Failed to open J-Link RTT") : err);
+        return false;
+    }
+
+    m_rttActive = true;
+    setLastError(QString());
+    m_logModel.appendEntry(SerialLogEntry{
+        nowTimestamp(),
+        QStringLiteral("INFO"),
+        {},
+        QStringLiteral("Connecting %1 (%2 %3 kHz)...").arg(m_rttSessionLabel, params.value(QStringLiteral("interface")).toString()).arg(params.value(QStringLiteral("speedKhz")).toInt()),
+        false
+    });
+    return true;
+}
+
+void SerialViewModel::setRttChannels(int upChannel, int downChannel)
+{
+    const int up = qBound(0, upChannel, 15);
+    const int dn = qBound(0, downChannel, 15);
+    if (!m_rttActive)
+        return;
+    if (up == m_rttSource.upChannel() && dn == m_rttSource.downChannel())
+        return;
+
+    m_rttFlushTimer.stop();
+    onRttFlushTick();
+    m_rttSource.setChannels(up, dn);
+    m_rttSessionLabel = QStringLiteral("RTT · %1 · Ch%2").arg(m_rttDeviceName).arg(up);
+    if (m_connected) {
+        m_activePort = m_rttSessionLabel;
+        emit activePortChanged();
+    }
+    m_logModel.appendEntry(SerialLogEntry{
+        nowTimestamp(),
+        QStringLiteral("INFO"),
+        {},
+        QStringLiteral("Switched RTT channels -> Up Ch%1 / Down Ch%2 (live, no reconnect)").arg(up).arg(dn),
+        false
+    });
+}
+
 void SerialViewModel::closePort()
 {
+    if (m_rttActive || m_rttSource.isConnected()) {
+        m_rttFlushTimer.stop();
+        onRttFlushTick();
+        if (m_rttCaptureFile.isOpen()) {
+            m_rttCaptureFile.close();
+            m_capturing = false;
+            m_capturePath.clear();
+            emit captureChanged();
+        }
+        m_rttActive = false;
+        m_rttSource.close();
+        if (m_connected) {
+            m_connected = false;
+            m_activePort.clear();
+            emit connectedChanged();
+            emit activePortChanged();
+        }
+        m_logModel.appendEntry(SerialLogEntry{ nowTimestamp(), QStringLiteral("INFO"), {}, QStringLiteral("J-Link RTT disconnected"), false });
+        return;
+    }
     QMetaObject::invokeMethod(m_worker, "closePort", Qt::QueuedConnection);
 }
 
@@ -190,6 +329,18 @@ bool SerialViewModel::sendText(const QString &text,
     }
 
     setLastError(QString());
+    if (m_rttActive) {
+        QString err;
+        if (!m_rttSource.sendBytes(payload, &err)) {
+            setLastError(err.isEmpty() ? QStringLiteral("J-Link RTT write failed") : err);
+            return false;
+        }
+        m_txBytes += payload.size();
+        m_txWindowBytes += payload.size();
+        emit statsChanged();
+        m_logModel.appendEntry(SerialLogEntry{ nowTimestamp(), QStringLiteral("TX"), payload, QString(), true });
+        return true;
+    }
     QMetaObject::invokeMethod(m_worker, "sendBytes", Qt::QueuedConnection, Q_ARG(QByteArray, payload));
     return true;
 }
@@ -263,11 +414,31 @@ void SerialViewModel::setBatchFlushMs(int ms)
 
 void SerialViewModel::startCapture(const QString &filePath)
 {
+    if (m_rttActive) {
+        if (m_rttCaptureFile.isOpen())
+            m_rttCaptureFile.close();
+        m_rttCaptureFile.setFileName(filePath);
+        if (!m_rttCaptureFile.open(QIODevice::WriteOnly | QIODevice::Append)) {
+            setLastError(QStringLiteral("Failed to open RTT capture file: %1").arg(m_rttCaptureFile.errorString()));
+            return;
+        }
+        m_capturing = true;
+        m_capturePath = filePath;
+        emit captureChanged();
+        return;
+    }
     QMetaObject::invokeMethod(m_worker, "startCapture", Qt::QueuedConnection, Q_ARG(QString, filePath));
 }
 
 void SerialViewModel::stopCapture()
 {
+    if (m_rttCaptureFile.isOpen()) {
+        m_rttCaptureFile.close();
+        m_capturing = false;
+        m_capturePath.clear();
+        emit captureChanged();
+        return;
+    }
     QMetaObject::invokeMethod(m_worker, "stopCapture", Qt::QueuedConnection);
 }
 
@@ -315,7 +486,7 @@ void SerialViewModel::exportLogAsync(const QString &format, const QString &targe
                 obj.insert(QStringLiteral("tag"), e.tag);
                 if (e.hasRawBytes) {
                     obj.insert(QStringLiteral("hex"), ProtocolUtils::formatHex(e.rawBytes));
-                    obj.insert(QStringLiteral("ascii"), ProtocolUtils::formatAscii(e.rawBytes));
+                    obj.insert(QStringLiteral("ascii"), ProtocolUtils::formatTerminalPlainText(e.rawBytes));
                     obj.insert(QStringLiteral("length"), e.rawBytes.size());
                 } else {
                     obj.insert(QStringLiteral("message"), e.message);
@@ -336,7 +507,7 @@ void SerialViewModel::exportLogAsync(const QString &format, const QString &targe
                 out.append(',');
                 out.append(ProtocolUtils::makeCsvField(e.hasRawBytes ? ProtocolUtils::formatHex(e.rawBytes) : QString()).toUtf8());
                 out.append(',');
-                out.append(ProtocolUtils::makeCsvField(e.hasRawBytes ? ProtocolUtils::formatAscii(e.rawBytes) : e.message).toUtf8());
+                out.append(ProtocolUtils::makeCsvField(e.hasRawBytes ? ProtocolUtils::formatTerminalPlainText(e.rawBytes) : e.message).toUtf8());
                 out.append('\n');
             }
             return out;
@@ -455,6 +626,100 @@ void SerialViewModel::onWorkerClosed(const QString &portName, const QString &rea
 }
 
 void SerialViewModel::onWorkerError(const QString &message) { setLastError(message); }
+
+void SerialViewModel::onRttConnectedChanged(bool isConn)
+{
+    m_connected = isConn;
+    if (isConn) {
+        m_activePort = m_rttSessionLabel;
+        m_activeBaudRate = 0;
+        setLastError(QString());
+        m_logModel.appendEntry(SerialLogEntry{ nowTimestamp(), QStringLiteral("INFO"), {},
+                                               QStringLiteral("Connected: %1").arg(m_rttSource.endpointSummary()), false });
+    } else {
+        m_rttFlushTimer.stop();
+        onRttFlushTick();
+        m_rttActive = false;
+        m_activePort.clear();
+    }
+    emit connectedChanged();
+    emit activePortChanged();
+}
+
+void SerialViewModel::onRttBytesReceived(const QByteArray &chunk)
+{
+    if (chunk.isEmpty())
+        return;
+
+    m_rxBytes += chunk.size();
+    m_rxWindowBytes += chunk.size();
+    emit statsChanged();
+
+    if (m_rttCaptureFile.isOpen())
+        m_rttCaptureFile.write(chunk);
+
+    m_rttRxBuffer.append(chunk);
+
+    QVector<SerialLogEntry> entries;
+    const QString ts = nowTimestamp();
+    int start = 0;
+    while (true) {
+        const int nl = m_rttRxBuffer.indexOf('\n', start);
+        if (nl < 0)
+            break;
+        QByteArray line = m_rttRxBuffer.mid(start, nl - start + 1);
+        start = nl + 1;
+        // Strip trailing CR/LF for clean line display while keeping exact rawBytes if non-empty
+        while (line.endsWith('\n') || line.endsWith('\r'))
+            line.chop(1);
+        if (!line.isEmpty())
+            entries.push_back(SerialLogEntry{ ts, QStringLiteral("RX"), line, QString(), true });
+    }
+
+    if (start > 0)
+        m_rttRxBuffer.remove(0, start);
+
+    // Flush oversized binary/no-newline chunks immediately to keep latency tiny
+    if (m_rttRxBuffer.size() >= 4096) {
+        entries.push_back(SerialLogEntry{ ts, QStringLiteral("RX"), m_rttRxBuffer, QString(), true });
+        m_rttRxBuffer.clear();
+    }
+
+    if (!entries.isEmpty())
+        m_logModel.appendEntries(entries);
+
+    if (!m_rttRxBuffer.isEmpty())
+        m_rttFlushTimer.start(qMax(15, m_frameTimeoutMs));
+}
+
+void SerialViewModel::onRttError(const QString &message)
+{
+    setLastError(message);
+    m_logModel.appendEntry(SerialLogEntry{ nowTimestamp(), QStringLiteral("ERR"), {}, message, false });
+    // Unsubscribe immediately on error so the shared hub cleans up and the user can retry cleanly
+    if (!m_connected && m_rttActive) {
+        m_rttActive = false;
+        m_rttSource.close();
+    }
+}
+
+void SerialViewModel::onRttInfo(const QString &message)
+{
+    if (!message.isEmpty())
+        m_logModel.appendEntry(SerialLogEntry{ nowTimestamp(), QStringLiteral("INFO"), {}, message, false });
+}
+
+void SerialViewModel::onRttFlushTick()
+{
+    if (m_rttRxBuffer.isEmpty())
+        return;
+    QByteArray rem = m_rttRxBuffer;
+    m_rttRxBuffer.clear();
+    while (rem.endsWith('\n') || rem.endsWith('\r'))
+        rem.chop(1);
+    if (!rem.isEmpty())
+        m_logModel.appendEntry(SerialLogEntry{ nowTimestamp(), QStringLiteral("RX"), rem, QString(), true });
+}
 
 void SerialViewModel::onWorkerEntriesReady(const QVector<SerialLogEntry> &entries, qint64 rxDelta, qint64 txDelta)
 {

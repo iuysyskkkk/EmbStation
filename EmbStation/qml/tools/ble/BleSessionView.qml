@@ -46,19 +46,19 @@ Page {
 
     ColumnLayout {
         anchors.fill: parent
-        anchors.margins: 16
-        spacing: 12
+        anchors.margins: AppleTheme.pageMargin
+        spacing: AppleTheme.sectionGap
 
-        // ── Session Header Card ──────────────────────────────
+        // ── Session Header Card (Compact) ────────────────────
         AppleCard {
             Layout.fillWidth: true
-            Layout.preferredHeight: 62
+            Layout.preferredHeight: 46
 
             RowLayout {
                 anchors.fill: parent
-                anchors.leftMargin: 14
-                anchors.rightMargin: 14
-                spacing: 10
+                anchors.leftMargin: 10
+                anchors.rightMargin: 10
+                spacing: 8
 
                 AppleButton {
                     variant: "secondary"

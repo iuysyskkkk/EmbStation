@@ -46,6 +46,10 @@ class JLinkSessionHub : public QObject
     Q_PROPERTY(QStringList recentDevices READ recentDevices NOTIFY recentConfigsChanged)
     Q_PROPERTY(QVariantList recentConfigs READ recentConfigs NOTIFY recentConfigsChanged)
     Q_PROPERTY(bool sessionConnected READ isSessionConnected NOTIFY sessionStateChanged)
+    Q_PROPERTY(QString activeDevice READ activeDevice NOTIFY sessionStateChanged)
+    Q_PROPERTY(QString activeInterface READ activeInterface NOTIFY sessionStateChanged)
+    Q_PROPERTY(int activeSpeedKhz READ activeSpeedKhz NOTIFY sessionStateChanged)
+    Q_PROPERTY(QString activeRttAddress READ activeRttAddress NOTIFY sessionStateChanged)
     Q_PROPERTY(QVariantList upChannelsInfo READ upChannelsInfo NOTIFY rttChannelsChanged)
     Q_PROPERTY(QVariantList downChannelsInfo READ downChannelsInfo NOTIFY rttChannelsChanged)
     Q_PROPERTY(QString rttSummaryText READ rttSummaryText NOTIFY rttChannelsChanged)
@@ -102,6 +106,9 @@ public:
     bool isSessionConnected() const { return m_connected.load(); }
     int activeSubscriberCount() const;
     QString activeDevice() const;
+    QString activeInterface() const;
+    int activeSpeedKhz() const;
+    QString activeRttAddress() const;
 
     QVariantList upChannelsInfo() const;
     QVariantList downChannelsInfo() const;

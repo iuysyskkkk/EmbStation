@@ -25,21 +25,41 @@ ComboBox {
         color: AppleTheme.textSecondary
     }
 
-    contentItem: TextInput {
-        leftPadding: 10
-        rightPadding: control.indicator.width + 16
-        text: control.editable ? control.editText : control.displayText
-        enabled: control.editable
-        readOnly: !control.editable
-        selectByMouse: true
-        font.family: control.font.family
-        font.pixelSize: control.font.pixelSize
-        color: AppleTheme.textPrimary
-        selectionColor: AppleTheme.accent
-        selectedTextColor: AppleTheme.accentOnFill
-        verticalAlignment: Text.AlignVCenter
-        clip: true
-        opacity: control.enabled ? 1.0 : 0.5
+    contentItem: Item {
+        implicitHeight: control.implicitHeight
+
+        Text {
+            visible: !control.editable
+            anchors.fill: parent
+            anchors.leftMargin: 9
+            anchors.rightMargin: control.indicator.width + 14
+            text: control.displayText
+            font.family: control.font.family
+            font.pixelSize: control.font.pixelSize
+            color: AppleTheme.textPrimary
+            verticalAlignment: Text.AlignVCenter
+            elide: Text.ElideRight
+            opacity: control.enabled ? 1.0 : 0.5
+        }
+
+        TextInput {
+            visible: control.editable
+            anchors.fill: parent
+            leftPadding: 9
+            rightPadding: control.indicator.width + 14
+            text: control.editText
+            enabled: control.editable
+            selectByMouse: true
+            font.family: control.font.family
+            font.pixelSize: control.font.pixelSize
+            color: AppleTheme.textPrimary
+            selectionColor: AppleTheme.accent
+            selectedTextColor: AppleTheme.accentOnFill
+            verticalAlignment: Text.AlignVCenter
+            clip: true
+            opacity: control.enabled ? 1.0 : 0.5
+            onTextEdited: control.editText = text
+        }
     }
 
     delegate: ItemDelegate {

@@ -49,19 +49,19 @@ Page {
 
     ColumnLayout {
         anchors.fill: parent
-        anchors.margins: 16
-        spacing: 12
+        anchors.margins: AppleTheme.pageMargin
+        spacing: AppleTheme.sectionGap
 
-        // ── 1. Dual File Drop Cards (File A ⇄ File B) ────────
+        // ── 1. Compact Single-Row Dual File Drop Bar (File A ⇄ File B, + Options Popovers) ─
         RowLayout {
             Layout.fillWidth: true
-            spacing: 10
+            spacing: AppleTheme.sectionGap
 
-            // File A Card
+            // File A Compact Drop Card
             AppleCard {
                 id: cardA
                 Layout.fillWidth: true
-                implicitHeight: colA.implicitHeight + 22
+                implicitHeight: (fwDiff && fwDiff.fileAError !== "") ? 60 : 42
                 border.color: dropA.containsDrag ? AppleTheme.accent : AppleTheme.hairline
                 border.width: dropA.containsDrag ? 2 : 1
                 color: dropA.containsDrag ? AppleTheme.accentTint : AppleTheme.cardBg
@@ -77,86 +77,131 @@ Page {
                 }
 
                 ColumnLayout {
-                    id: colA
                     anchors.fill: parent
-                    anchors.margins: 11
-                    spacing: 8
+                    anchors.topMargin: 6
+                    anchors.bottomMargin: 6
+                    anchors.leftMargin: 8
+                    anchors.rightMargin: 8
+                    spacing: 3
 
                     RowLayout {
                         Layout.fillWidth: true
-                        spacing: 8
+                        spacing: 6
 
-                        AppleBadge { tone: "accent"; text: "FILE A" }
+                        AppleBadge { tone: "accent"; text: "A" }
 
                         Label {
                             Layout.fillWidth: true
                             text: (fwDiff && fwDiff.fileAName !== "")
                                   ? fwDiff.fileAName
-                                  : "Drop .bin / .hex / .s19 here or click Open..."
+                                  : "Drop .bin / .hex / .s19 (File A)..."
                             font.family: AppleTheme.fontSans
-                            font.pixelSize: 13
+                            font.pixelSize: 12
                             font.weight: (fwDiff && fwDiff.fileALoaded) ? Font.DemiBold : Font.Normal
                             color: (fwDiff && fwDiff.fileALoaded) ? AppleTheme.textPrimary : AppleTheme.textTertiary
                             elide: Text.ElideMiddle
+                            ToolTip.visible: fileAMouse.containsMouse && fwDiff && fwDiff.fileASummary !== ""
+                            ToolTip.text: fwDiff ? fwDiff.fileASummary : ""
+                            MouseArea {
+                                id: fileAMouse
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                acceptedButtons: Qt.NoButton
+                            }
+                        }
+
+                        AppleButton {
+                            id: optABtn
+                            variant: "secondary"
+                            implicitHeight: AppleTheme.controlHeight
+                            font.pixelSize: 11
+                            text: "⚙ " + (fwDiff ? fwDiff.fileAFormat : "Auto") + " ▾"
+                            ToolTip.visible: hovered && !optAPopup.visible
+                            ToolTip.text: (fwDiff && fwDiff.fileASummary !== "")
+                                          ? fwDiff.fileASummary
+                                          : "File A format & BIN base address"
+                            onClicked: optAPopup.open()
+
+                            Popup {
+                                id: optAPopup
+                                x: parent.width - width
+                                y: parent.height + 6
+                                width: 290
+                                padding: 10
+                                closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent
+                                background: Rectangle {
+                                    radius: AppleTheme.radiusMd
+                                    color: AppleTheme.cardBg
+                                    border.width: 1
+                                    border.color: AppleTheme.border
+                                }
+                                contentItem: ColumnLayout {
+                                    spacing: 8
+                                    RowLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 6
+                                        Label { text: "Format"; font.pixelSize: 11; color: AppleTheme.textSecondary }
+                                        AppleComboBox {
+                                            width: 84
+                                            model: ["Auto", "BIN", "HEX", "S19"]
+                                            currentIndex: {
+                                                var f = fwDiff ? fwDiff.fileAFormat : "Auto"
+                                                var idx = model.indexOf(f)
+                                                return idx >= 0 ? idx : 0
+                                            }
+                                            onActivated: if (fwDiff) fwDiff.fileAFormat = currentText
+                                        }
+                                        Item { Layout.fillWidth: true }
+                                    }
+                                    RowLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 6
+                                        Label {
+                                            text: "Base Addr"
+                                            font.pixelSize: 11
+                                            color: (fwDiff && fwDiff.fileAIsBin) ? AppleTheme.textSecondary : AppleTheme.textTertiary
+                                        }
+                                        AppleTextField {
+                                            id: baseAddrA
+                                            Layout.fillWidth: true
+                                            font.family: AppleTheme.fontMono
+                                            font.pixelSize: 11
+                                            text: fwDiff ? fwDiff.fileABaseAddr : "0x00000000"
+                                            placeholderText: "0x00000000"
+                                            enabled: !fwDiff || fwDiff.fileAIsBin || !fwDiff.fileALoaded
+                                            onEditingFinished: if (fwDiff) fwDiff.fileABaseAddr = text
+                                        }
+                                    }
+                                    Label {
+                                        visible: fwDiff && fwDiff.fileASummary !== ""
+                                        Layout.fillWidth: true
+                                        font.family: AppleTheme.fontMono
+                                        font.pixelSize: 10
+                                        wrapMode: Text.Wrap
+                                        color: AppleTheme.textTertiary
+                                        text: fwDiff ? fwDiff.fileASummary : ""
+                                    }
+                                }
+                            }
                         }
 
                         AppleButton {
                             variant: "secondary"
-                            implicitHeight: 28
-                            text: "Open..."
+                            implicitHeight: AppleTheme.controlHeight
+                            font.pixelSize: 11
+                            text: "Open…"
                             onClicked: if (fwDiff) fwDiff.pickFileA()
                         }
                     }
 
-                    Flow {
-                        Layout.fillWidth: true
-                        spacing: 8
-
-                        AppleComboBox {
-                            width: 82
-                            model: ["Auto", "BIN", "HEX", "S19"]
-                            currentIndex: {
-                                var f = fwDiff ? fwDiff.fileAFormat : "Auto"
-                                var idx = model.indexOf(f)
-                                return idx >= 0 ? idx : 0
-                            }
-                            onActivated: if (fwDiff) fwDiff.fileAFormat = currentText
-                        }
-
-                        Row {
-                            spacing: 6
-                            Label {
-                                anchors.verticalCenter: parent.verticalCenter
-                                text: "Base Addr"
-                                font.pixelSize: 11
-                                color: (fwDiff && fwDiff.fileAIsBin) ? AppleTheme.textSecondary : AppleTheme.textTertiary
-                            }
-                            AppleTextField {
-                                id: baseAddrA
-                                width: 120
-                                implicitHeight: 28
-                                font.family: AppleTheme.fontMono
-                                font.pixelSize: 11
-                                text: fwDiff ? fwDiff.fileABaseAddr : "0x00000000"
-                                placeholderText: "0x00000000"
-                                enabled: !fwDiff || fwDiff.fileAIsBin || !fwDiff.fileALoaded
-                                onEditingFinished: if (fwDiff) fwDiff.fileABaseAddr = text
-                            }
-                        }
-                    }
-
                     Label {
+                        visible: fwDiff && fwDiff.fileAError !== ""
                         Layout.fillWidth: true
                         font.family: AppleTheme.fontMono
                         font.pixelSize: 10
                         elide: Text.ElideRight
-                        color: (fwDiff && fwDiff.fileAError !== "") ? AppleTheme.danger : AppleTheme.textSecondary
-                        text: {
-                            if (!fwDiff) return ""
-                            if (fwDiff.fileAError !== "") return fwDiff.fileAError
-                            if (fwDiff.fileASummary !== "") return fwDiff.fileASummary
-                            return "Supports BIN (custom base addr), Intel HEX, Motorola S19/S28/S37"
-                        }
+                        color: AppleTheme.danger
+                        text: fwDiff ? fwDiff.fileAError : ""
                     }
                 }
             }
@@ -165,8 +210,8 @@ Page {
             AppleButton {
                 variant: "secondary"
                 pill: false
-                implicitWidth: 34
-                implicitHeight: 34
+                implicitWidth: 30
+                implicitHeight: 30
                 text: "⇄"
                 ToolTip.visible: hovered
                 ToolTip.text: "Swap File A and File B"
@@ -174,11 +219,11 @@ Page {
                 onClicked: if (fwDiff) fwDiff.swapFiles()
             }
 
-            // File B Card
+            // File B Compact Drop Card
             AppleCard {
                 id: cardB
                 Layout.fillWidth: true
-                implicitHeight: colB.implicitHeight + 22
+                implicitHeight: (fwDiff && fwDiff.fileBError !== "") ? 60 : 42
                 border.color: dropB.containsDrag ? AppleTheme.accent : AppleTheme.hairline
                 border.width: dropB.containsDrag ? 2 : 1
                 color: dropB.containsDrag ? AppleTheme.accentTint : AppleTheme.cardBg
@@ -194,86 +239,131 @@ Page {
                 }
 
                 ColumnLayout {
-                    id: colB
                     anchors.fill: parent
-                    anchors.margins: 11
-                    spacing: 8
+                    anchors.topMargin: 6
+                    anchors.bottomMargin: 6
+                    anchors.leftMargin: 8
+                    anchors.rightMargin: 8
+                    spacing: 3
 
                     RowLayout {
                         Layout.fillWidth: true
-                        spacing: 8
+                        spacing: 6
 
-                        AppleBadge { tone: "success"; text: "FILE B" }
+                        AppleBadge { tone: "success"; text: "B" }
 
                         Label {
                             Layout.fillWidth: true
                             text: (fwDiff && fwDiff.fileBName !== "")
                                   ? fwDiff.fileBName
-                                  : "Drop .bin / .hex / .s19 here or click Open..."
+                                  : "Drop .bin / .hex / .s19 (File B)..."
                             font.family: AppleTheme.fontSans
-                            font.pixelSize: 13
+                            font.pixelSize: 12
                             font.weight: (fwDiff && fwDiff.fileBLoaded) ? Font.DemiBold : Font.Normal
                             color: (fwDiff && fwDiff.fileBLoaded) ? AppleTheme.textPrimary : AppleTheme.textTertiary
                             elide: Text.ElideMiddle
+                            ToolTip.visible: fileBMouse.containsMouse && fwDiff && fwDiff.fileBSummary !== ""
+                            ToolTip.text: fwDiff ? fwDiff.fileBSummary : ""
+                            MouseArea {
+                                id: fileBMouse
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                acceptedButtons: Qt.NoButton
+                            }
+                        }
+
+                        AppleButton {
+                            id: optBBtn
+                            variant: "secondary"
+                            implicitHeight: AppleTheme.controlHeight
+                            font.pixelSize: 11
+                            text: "⚙ " + (fwDiff ? fwDiff.fileBFormat : "Auto") + " ▾"
+                            ToolTip.visible: hovered && !optBPopup.visible
+                            ToolTip.text: (fwDiff && fwDiff.fileBSummary !== "")
+                                          ? fwDiff.fileBSummary
+                                          : "File B format & BIN base address"
+                            onClicked: optBPopup.open()
+
+                            Popup {
+                                id: optBPopup
+                                x: parent.width - width
+                                y: parent.height + 6
+                                width: 290
+                                padding: 10
+                                closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent
+                                background: Rectangle {
+                                    radius: AppleTheme.radiusMd
+                                    color: AppleTheme.cardBg
+                                    border.width: 1
+                                    border.color: AppleTheme.border
+                                }
+                                contentItem: ColumnLayout {
+                                    spacing: 8
+                                    RowLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 6
+                                        Label { text: "Format"; font.pixelSize: 11; color: AppleTheme.textSecondary }
+                                        AppleComboBox {
+                                            width: 84
+                                            model: ["Auto", "BIN", "HEX", "S19"]
+                                            currentIndex: {
+                                                var f = fwDiff ? fwDiff.fileBFormat : "Auto"
+                                                var idx = model.indexOf(f)
+                                                return idx >= 0 ? idx : 0
+                                            }
+                                            onActivated: if (fwDiff) fwDiff.fileBFormat = currentText
+                                        }
+                                        Item { Layout.fillWidth: true }
+                                    }
+                                    RowLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 6
+                                        Label {
+                                            text: "Base Addr"
+                                            font.pixelSize: 11
+                                            color: (fwDiff && fwDiff.fileBIsBin) ? AppleTheme.textSecondary : AppleTheme.textTertiary
+                                        }
+                                        AppleTextField {
+                                            id: baseAddrB
+                                            Layout.fillWidth: true
+                                            font.family: AppleTheme.fontMono
+                                            font.pixelSize: 11
+                                            text: fwDiff ? fwDiff.fileBBaseAddr : "0x00000000"
+                                            placeholderText: "0x00000000"
+                                            enabled: !fwDiff || fwDiff.fileBIsBin || !fwDiff.fileBLoaded
+                                            onEditingFinished: if (fwDiff) fwDiff.fileBBaseAddr = text
+                                        }
+                                    }
+                                    Label {
+                                        visible: fwDiff && fwDiff.fileBSummary !== ""
+                                        Layout.fillWidth: true
+                                        font.family: AppleTheme.fontMono
+                                        font.pixelSize: 10
+                                        wrapMode: Text.Wrap
+                                        color: AppleTheme.textTertiary
+                                        text: fwDiff ? fwDiff.fileBSummary : ""
+                                    }
+                                }
+                            }
                         }
 
                         AppleButton {
                             variant: "secondary"
-                            implicitHeight: 28
-                            text: "Open..."
+                            implicitHeight: AppleTheme.controlHeight
+                            font.pixelSize: 11
+                            text: "Open…"
                             onClicked: if (fwDiff) fwDiff.pickFileB()
                         }
                     }
 
-                    Flow {
-                        Layout.fillWidth: true
-                        spacing: 8
-
-                        AppleComboBox {
-                            width: 82
-                            model: ["Auto", "BIN", "HEX", "S19"]
-                            currentIndex: {
-                                var f = fwDiff ? fwDiff.fileBFormat : "Auto"
-                                var idx = model.indexOf(f)
-                                return idx >= 0 ? idx : 0
-                            }
-                            onActivated: if (fwDiff) fwDiff.fileBFormat = currentText
-                        }
-
-                        Row {
-                            spacing: 6
-                            Label {
-                                anchors.verticalCenter: parent.verticalCenter
-                                text: "Base Addr"
-                                font.pixelSize: 11
-                                color: (fwDiff && fwDiff.fileBIsBin) ? AppleTheme.textSecondary : AppleTheme.textTertiary
-                            }
-                            AppleTextField {
-                                id: baseAddrB
-                                width: 120
-                                implicitHeight: 28
-                                font.family: AppleTheme.fontMono
-                                font.pixelSize: 11
-                                text: fwDiff ? fwDiff.fileBBaseAddr : "0x00000000"
-                                placeholderText: "0x00000000"
-                                enabled: !fwDiff || fwDiff.fileBIsBin || !fwDiff.fileBLoaded
-                                onEditingFinished: if (fwDiff) fwDiff.fileBBaseAddr = text
-                            }
-                        }
-                    }
-
                     Label {
+                        visible: fwDiff && fwDiff.fileBError !== ""
                         Layout.fillWidth: true
                         font.family: AppleTheme.fontMono
                         font.pixelSize: 10
                         elide: Text.ElideRight
-                        color: (fwDiff && fwDiff.fileBError !== "") ? AppleTheme.danger : AppleTheme.textSecondary
-                        text: {
-                            if (!fwDiff) return ""
-                            if (fwDiff.fileBError !== "") return fwDiff.fileBError
-                            if (fwDiff.fileBSummary !== "") return fwDiff.fileBSummary
-                            return "Cross-format compare: HEX vs BIN, S19 vs HEX, BIN vs BIN"
-                        }
+                        color: AppleTheme.danger
+                        text: fwDiff ? fwDiff.fileBError : ""
                     }
                 }
             }

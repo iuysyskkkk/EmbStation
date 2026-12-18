@@ -102,21 +102,21 @@ Page {
         clip: true
 
         ColumnLayout {
-            x: 16
-            y: 16
-            width: parent.width - 32
-            spacing: 14
+            x: AppleTheme.pageMargin
+            y: AppleTheme.pageMargin
+            width: parent.width - AppleTheme.pageMargin * 2
+            spacing: AppleTheme.sectionGap
 
             // ── Input Payload Card ───────────────────────────
             AppleCard {
                 Layout.fillWidth: true
-                implicitHeight: inputCol.implicitHeight + 32
+                implicitHeight: inputCol.implicitHeight + 16
 
                 ColumnLayout {
                     id: inputCol
                     anchors.fill: parent
-                    anchors.margins: 16
-                    spacing: 10
+                    anchors.margins: AppleTheme.cardPadding
+                    spacing: AppleTheme.sectionGap
 
                     RowLayout {
                         Layout.fillWidth: true

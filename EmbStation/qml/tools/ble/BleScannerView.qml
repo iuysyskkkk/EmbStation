@@ -32,12 +32,21 @@ Item {
         nameFilter: "", macFilter: "", dataFilter: "", rssiMin: -100, rssiMax: 0, connectableOnly: false, bondedOnly: false
     })
 
-    readonly property bool hasActiveQuickFilter: localFilter.nameFilter !== ""
-                                                 || localFilter.dataFilter !== ""
-                                                 || localFilter.macFilter !== ""
-                                                 || localFilter.rssiMin > -100
-                                                 || localFilter.rssiMax < 0
-                                                 || localFilter.connectableOnly
+    readonly property bool hasAdvancedFilter: localFilter.dataFilter !== ""
+                                              || localFilter.macFilter !== ""
+                                              || localFilter.rssiMin > -100
+                                              || localFilter.rssiMax < 0
+                                              || localFilter.connectableOnly
+
+    readonly property bool hasActiveQuickFilter: localFilter.nameFilter !== "" || hasAdvancedFilter
+
+    readonly property string compactFilterLabel: {
+        var parts = []
+        if (localFilter.rssiMin > -100) parts.push("≥" + localFilter.rssiMin)
+        if (localFilter.dataFilter !== "") parts.push("HEX")
+        if (localFilter.connectableOnly) parts.push("Conn")
+        return parts.length > 0 ? ("Filter · " + parts.join(" ") + " ▾") : "Filter ▾"
+    }
 
     function applyFilter() {
         if (!bleManager) return
@@ -111,136 +120,217 @@ Item {
 
     ColumnLayout {
         anchors.fill: parent
-        anchors.margins: 16
-        spacing: 12
+        anchors.margins: AppleTheme.pageMargin
+        spacing: AppleTheme.sectionGap
 
-        // ── 2-Row Quick Filter & Control Card (Name + Data + RSSI) ──
+        // ── Single-Row Compact Control Bar (+ Filter Popover) ──
         AppleCard {
             Layout.fillWidth: true
-            implicitHeight: controlCol.implicitHeight + 24
+            implicitHeight: bleBarRow.implicitHeight + 12
 
-            ColumnLayout {
-                id: controlCol
+            RowLayout {
+                id: bleBarRow
                 anchors.fill: parent
-                anchors.margins: 12
-                spacing: 10
+                anchors.topMargin: 6
+                anchors.bottomMargin: 6
+                anchors.leftMargin: 8
+                anchors.rightMargin: 8
+                spacing: 6
 
-                // Row 1: Scan + Name/MAC Search + Raw Data Filter + Sort + Export
-                RowLayout {
+                AppleButton {
+                    variant: (bleManager && bleManager.isScanning) ? "danger" : "primary"
+                    text: (bleManager && bleManager.isScanning) ? "Stop Scan" : "Start Scan"
+                    Layout.preferredWidth: 94
+                    onClicked: bleManager.toggleScan()
+                }
+
+                BusyIndicator {
+                    running: bleManager && bleManager.isScanning
+                    visible: running
+                    Layout.preferredWidth: 18
+                    Layout.preferredHeight: 18
+                }
+
+                AppleTextField {
+                    id: quickSearchField
                     Layout.fillWidth: true
-                    spacing: 10
-
-                    AppleButton {
-                        variant: (bleManager && bleManager.isScanning) ? "danger" : "primary"
-                        text: (bleManager && bleManager.isScanning) ? "Stop Scan" : "Start Scan"
-                        Layout.preferredWidth: 102
-                        onClicked: bleManager.toggleScan()
+                    placeholderText: "Filter name, MAC, or vendor..."
+                    text: localFilter.nameFilter
+                    onTextChanged: {
+                        localFilter = Object.assign({}, localFilter, { nameFilter: text })
+                        applyFilter()
                     }
+                }
 
-                    BusyIndicator {
-                        running: bleManager && bleManager.isScanning
-                        visible: running
-                        Layout.preferredWidth: 20
-                        Layout.preferredHeight: 20
-                    }
+                // Advanced Filter Popover (RSSI slider, Adv Data / UUID HEX, Connectable only)
+                AppleButton {
+                    id: bleFilterBtn
+                    variant: hasAdvancedFilter ? "tinted" : "secondary"
+                    implicitHeight: AppleTheme.controlHeight
+                    font.pixelSize: 11
+                    text: scannerView.compactFilterLabel
+                    ToolTip.visible: hovered && !bleFilterPopup.visible
+                    ToolTip.text: "RSSI threshold, raw Adv Data / UUID HEX filter, and connectable filter"
+                    onClicked: bleFilterPopup.open()
 
-                    AppleTextField {
-                        id: quickSearchField
-                        Layout.fillWidth: true
-                        Layout.preferredWidth: 220
-                        placeholderText: "Name, MAC, or vendor..."
-                        text: localFilter.nameFilter
-                        onTextChanged: {
-                            localFilter = Object.assign({}, localFilter, { nameFilter: text })
-                            applyFilter()
+                    Popup {
+                        id: bleFilterPopup
+                        x: parent.width - width
+                        y: parent.height + 6
+                        width: 360
+                        padding: 12
+                        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent
+
+                        background: Rectangle {
+                            radius: AppleTheme.radiusMd
+                            color: AppleTheme.cardBg
+                            border.width: 1
+                            border.color: AppleTheme.border
                         }
-                    }
 
-                    AppleTextField {
-                        id: quickDataField
-                        Layout.preferredWidth: 190
-                        placeholderText: "Adv Data / UUID (HEX)..."
-                        text: localFilter.dataFilter
-                        onTextChanged: {
-                            localFilter = Object.assign({}, localFilter, { dataFilter: text })
-                            applyFilter()
-                        }
-                    }
+                        contentItem: ColumnLayout {
+                            spacing: 10
 
-                    AppleComboBox {
-                        Layout.preferredWidth: 118
-                        model: ["RSSI Strongest", "Name A–Z", "Interval"]
-                        onActivated: {
-                            if (currentIndex === 0) sortMode = "RSSI_DESC"
-                            else if (currentIndex === 1) sortMode = "NAME_ASC"
-                            else sortMode = "LAST_SEEN_ASC"
-                        }
-                    }
+                            RowLayout {
+                                Layout.fillWidth: true
+                                Label {
+                                    text: "Scan Filters"
+                                    font.family: AppleTheme.fontDisplay
+                                    font.pixelSize: 13
+                                    font.weight: Font.DemiBold
+                                    color: AppleTheme.textPrimary
+                                    Layout.fillWidth: true
+                                }
+                                AppleButton {
+                                    visible: hasActiveQuickFilter
+                                    variant: "ghost"
+                                    implicitHeight: 24
+                                    font.pixelSize: 11
+                                    text: "Reset All"
+                                    onClicked: resetAllFilters()
+                                }
+                            }
 
-                    AppleButton {
-                        id: scanExpBtn
-                        text: "Export ▾"
-                        enabled: sortedDeviceModel.count > 0
-                        onClicked: scanExpMenu.open()
-                        Menu {
-                            id: scanExpMenu
-                            y: scanExpBtn.height + 4
-                            MenuItem { text: "Export CSV..."; onTriggered: triggerExport("CSV") }
-                            MenuItem { text: "Export JSON..."; onTriggered: triggerExport("JSON") }
+                            // RSSI Threshold
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: 8
+                                Label {
+                                    text: "RSSI ≥"
+                                    font.pixelSize: 12
+                                    font.weight: Font.DemiBold
+                                    color: AppleTheme.textSecondary
+                                }
+                                AppleSlider {
+                                    id: inlineRssiSlider
+                                    Layout.fillWidth: true
+                                    from: -100
+                                    to: -20
+                                    stepSize: 1
+                                    value: localFilter.rssiMin
+                                    onMoved: {
+                                        var v = Math.round(value)
+                                        localFilter = Object.assign({}, localFilter, { rssiMin: v })
+                                        applyFilter()
+                                    }
+                                }
+                                AppleBadge {
+                                    tone: localFilter.rssiMin > -100 ? "accent" : "neutral"
+                                    text: Math.round(inlineRssiSlider.value) + " dBm"
+                                    Layout.preferredWidth: 72
+                                }
+                            }
+
+                            // Raw Adv Data / UUID HEX Filter
+                            AppleTextField {
+                                id: quickDataField
+                                Layout.fillWidth: true
+                                font.family: AppleTheme.fontMono
+                                placeholderText: "Adv Data / UUID (HEX), e.g. FFFF or 180D..."
+                                text: localFilter.dataFilter
+                                onTextChanged: {
+                                    localFilter = Object.assign({}, localFilter, { dataFilter: text })
+                                    applyFilter()
+                                }
+                            }
+
+                            AppleCheckBox {
+                                text: "Connectable devices only"
+                                checked: localFilter.connectableOnly
+                                onToggled: {
+                                    localFilter = Object.assign({}, localFilter, { connectableOnly: checked })
+                                    applyFilter()
+                                }
+                            }
                         }
                     }
                 }
 
-                // Row 2: Inline RSSI Signal Strength Slider + Connectable + Reset
-                RowLayout {
-                    Layout.fillWidth: true
-                    spacing: 10
-
-                    Label {
-                        text: "RSSI ≥"
-                        font.family: AppleTheme.fontSans
-                        font.pixelSize: 12
-                        font.weight: Font.DemiBold
-                        color: AppleTheme.textSecondary
+                AppleComboBox {
+                    Layout.preferredWidth: 116
+                    model: ["RSSI Strongest", "Name A–Z", "Interval"]
+                    onActivated: {
+                        if (currentIndex === 0) sortMode = "RSSI_DESC"
+                        else if (currentIndex === 1) sortMode = "NAME_ASC"
+                        else sortMode = "LAST_SEEN_ASC"
                     }
+                }
 
-                    AppleSlider {
-                        id: inlineRssiSlider
-                        Layout.fillWidth: true
-                        from: -100
-                        to: -20
-                        stepSize: 1
-                        value: localFilter.rssiMin
-                        onMoved: {
-                            var v = Math.round(value)
-                            localFilter = Object.assign({}, localFilter, { rssiMin: v })
-                            applyFilter()
+                AppleButton {
+                    id: scanExpBtn
+                    variant: "secondary"
+                    implicitHeight: AppleTheme.controlHeight
+                    font.pixelSize: 11
+                    text: "Export ▾"
+                    enabled: sortedDeviceModel.count > 0
+                    onClicked: scanExpPopup.open()
+
+                    Popup {
+                        id: scanExpPopup
+                        x: parent.width - width
+                        y: parent.height + 6
+                        width: 150
+                        padding: 6
+                        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent
+                        background: Rectangle {
+                            radius: AppleTheme.radiusMd
+                            color: AppleTheme.cardBg
+                            border.width: 1
+                            border.color: AppleTheme.border
                         }
-                    }
-
-                    AppleBadge {
-                        tone: localFilter.rssiMin > -100 ? "accent" : "neutral"
-                        text: Math.round(inlineRssiSlider.value) + " dBm"
-                        Layout.preferredWidth: 74
-                    }
-
-                    Rectangle { width: 1; height: 18; color: AppleTheme.hairline }
-
-                    AppleCheckBox {
-                        text: "Connectable only"
-                        checked: localFilter.connectableOnly
-                        onToggled: {
-                            localFilter = Object.assign({}, localFilter, { connectableOnly: checked })
-                            applyFilter()
+                        contentItem: ColumnLayout {
+                            spacing: 3
+                            Repeater {
+                                model: [
+                                    { label: "Export CSV…", fmt: "CSV" },
+                                    { label: "Export JSON…", fmt: "JSON" }
+                                ]
+                                delegate: Rectangle {
+                                    Layout.fillWidth: true
+                                    height: 28
+                                    radius: 6
+                                    color: bleExpMouse.containsMouse ? AppleTheme.surfaceHover : "transparent"
+                                    Label {
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        anchors.left: parent.left
+                                        anchors.leftMargin: 8
+                                        text: modelData.label
+                                        font.pixelSize: 12
+                                        color: AppleTheme.textPrimary
+                                    }
+                                    MouseArea {
+                                        id: bleExpMouse
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: {
+                                            scanExpPopup.close()
+                                            triggerExport(modelData.fmt)
+                                        }
+                                    }
+                                }
+                            }
                         }
-                    }
-
-                    AppleButton {
-                        visible: hasActiveQuickFilter
-                        variant: "ghost"
-                        implicitHeight: 26
-                        text: "Reset"
-                        onClicked: resetAllFilters()
                     }
                 }
             }

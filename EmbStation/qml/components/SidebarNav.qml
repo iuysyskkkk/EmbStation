@@ -10,11 +10,11 @@ Rectangle {
     property string secondaryToolId: ""
     property bool splitEnabled: false
     property bool collapsed: false
-    readonly property real collapsedWidth: 68
-    readonly property real expandedWidth: 228
+    readonly property real collapsedWidth: 58
+    readonly property real expandedWidth: 204
     property bool dragging: false
     property real dragWidth: expandedWidth
-    readonly property bool compactVisual: dragging ? (dragWidth < 140) : collapsed
+    readonly property bool compactVisual: dragging ? (dragWidth < 130) : collapsed
 
     signal toolSelected(string toolId)
     signal pinSecondaryRequested(string toolId)
@@ -37,8 +37,8 @@ Rectangle {
 
     ColumnLayout {
         anchors.fill: parent
-        anchors.margins: sidebar.compactVisual ? 10 : 14
-        spacing: 12
+        anchors.margins: sidebar.compactVisual ? 8 : 10
+        spacing: 8
 
         // ── Brand Header ─────────────────────────────────────
         RowLayout {

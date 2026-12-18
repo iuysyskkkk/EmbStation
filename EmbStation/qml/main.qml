@@ -10,8 +10,8 @@ ApplicationWindow {
     visible: true
     width: 1320
     height: 820
-    minimumWidth: 920
-    minimumHeight: 600
+    minimumWidth: splitEnabled ? 1160 : 960
+    minimumHeight: 640
     title: "EmbStation"
     color: AppleTheme.windowBg
 
@@ -299,33 +299,24 @@ ApplicationWindow {
             Layout.fillHeight: true
             spacing: 0
 
-            // Apple-Style Minimal Top Bar
+            // Apple-Style Ultra-Slim Top Bar (maximizes canvas space)
             Rectangle {
                 Layout.fillWidth: true
-                Layout.preferredHeight: 54
+                Layout.preferredHeight: AppleTheme.toolbarHeight
                 color: AppleTheme.headerBg
 
                 RowLayout {
                     anchors.fill: parent
-                    anchors.leftMargin: 20
-                    anchors.rightMargin: 20
-                    spacing: 12
+                    anchors.leftMargin: 12
+                    anchors.rightMargin: 12
+                    spacing: 8
 
-                    ColumnLayout {
-                        spacing: 0
-                        Label {
-                            text: activeToolInfo.name || "EmbStation"
-                            font.family: AppleTheme.fontDisplay
-                            font.pixelSize: 18
-                            font.weight: Font.DemiBold
-                            color: AppleTheme.textPrimary
-                        }
-                        Label {
-                            text: activeToolInfo.description || ""
-                            font.family: AppleTheme.fontSans
-                            font.pixelSize: 11
-                            color: AppleTheme.textSecondary
-                        }
+                    Label {
+                        text: activeToolInfo.name || "EmbStation"
+                        font.family: AppleTheme.fontDisplay
+                        font.pixelSize: 14
+                        font.weight: Font.DemiBold
+                        color: AppleTheme.textPrimary
                     }
 
                     Item { Layout.fillWidth: true }
@@ -420,7 +411,7 @@ ApplicationWindow {
                         SplitView.fillHeight: true
                         SplitView.fillWidth: !window.splitEnabled || isPrimaryPane
                         SplitView.preferredWidth: window.splitEnabled ? workspaceSplit.width * 0.5 : workspaceSplit.width
-                        SplitView.minimumWidth: 380
+                        SplitView.minimumWidth: 480
 
                         Loader {
                             id: pageLoader

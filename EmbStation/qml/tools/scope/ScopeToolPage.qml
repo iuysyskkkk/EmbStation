@@ -9,7 +9,7 @@ Page {
     id: scopePage
 
     property bool showChannelsPanel: true
-    property bool showCommandsPanel: true
+    property bool showCommandsPanel: false
 
     // Centralized drag state in top overlay so ScrollView / Repeater never breaks drag-and-drop
     property int draggingChannelIndex: -1
@@ -108,8 +108,8 @@ Page {
 
     ColumnLayout {
         anchors.fill: parent
-        anchors.margins: 14
-        spacing: 10
+        anchors.margins: AppleTheme.pageMargin
+        spacing: AppleTheme.sectionGap
 
         // ── 1. Multi-Source Port & Protocol Toolbar ───────────
         ScopeSourceBar {
@@ -226,13 +226,13 @@ Page {
         RowLayout {
             Layout.fillWidth: true
             Layout.fillHeight: true
-            spacing: 10
+            spacing: 6
 
             // Center Stacked Multi-Group Oscilloscope Canvas
             ColumnLayout {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                spacing: 8
+                spacing: 6
 
                 Repeater {
                     model: scopeapp ? scopeapp.groupsList : []
@@ -264,8 +264,8 @@ Page {
 
                         ColumnLayout {
                             anchors.fill: parent
-                            anchors.margins: 8
-                            spacing: 6
+                            anchors.margins: 6
+                            spacing: 4
 
                             // Group Plot Header + Channel Legend Chips
                             RowLayout {
@@ -402,7 +402,7 @@ Page {
                 id: channelPanel
                 visible: scopePage.showChannelsPanel
                 Layout.fillHeight: true
-                Layout.preferredWidth: 244
+                Layout.preferredWidth: 208
                 scope: scopeapp
                 dragOverlayParent: dragOverlay
                 draggingChannelIndex: scopePage.draggingChannelIndex
@@ -416,7 +416,7 @@ Page {
             ScopeCommandDrawer {
                 visible: scopePage.showCommandsPanel
                 Layout.fillHeight: true
-                Layout.preferredWidth: 256
+                Layout.preferredWidth: 236
                 scope: scopeapp
             }
         }
@@ -424,7 +424,7 @@ Page {
         // ── 3. Bottom Telemetry Status & Shortcut Bar ─────────
         Rectangle {
             Layout.fillWidth: true
-            Layout.preferredHeight: 28
+            Layout.preferredHeight: 24
             radius: AppleTheme.radiusSm
             color: AppleTheme.surfaceSubtle
 

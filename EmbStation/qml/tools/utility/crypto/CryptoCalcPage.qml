@@ -53,17 +53,15 @@ Page {
 
         ColumnLayout {
             width: parent.width
-            anchors.margins: 16
-            spacing: 14
-
-            Item { Layout.preferredHeight: 2 }
+            anchors.margins: AppleTheme.pageMargin
+            spacing: AppleTheme.sectionGap
 
             // ── Top Workspace Switcher ────────────────────────
             RowLayout {
                 Layout.fillWidth: true
-                Layout.leftMargin: 16
-                Layout.rightMargin: 16
-                spacing: 12
+                Layout.leftMargin: AppleTheme.pageMargin
+                Layout.rightMargin: AppleTheme.pageMargin
+                spacing: 8
 
                 AppleSegmentedControl {
                     id: tabSeg
@@ -90,9 +88,9 @@ Page {
             ColumnLayout {
                 visible: cryptoPage.activeTab === 0
                 Layout.fillWidth: true
-                Layout.leftMargin: 16
-                Layout.rightMargin: 16
-                spacing: 12
+                Layout.leftMargin: AppleTheme.pageMargin
+                Layout.rightMargin: AppleTheme.pageMargin
+                spacing: AppleTheme.sectionGap
 
                 AppleCard {
                     Layout.fillWidth: true
@@ -502,9 +500,9 @@ Page {
             ColumnLayout {
                 visible: cryptoPage.activeTab === 1
                 Layout.fillWidth: true
-                Layout.leftMargin: 16
-                Layout.rightMargin: 16
-                spacing: 12
+                Layout.leftMargin: AppleTheme.pageMargin
+                Layout.rightMargin: AppleTheme.pageMargin
+                spacing: AppleTheme.sectionGap
 
                 AppleCard {
                     Layout.fillWidth: true
@@ -787,9 +785,9 @@ Page {
             ColumnLayout {
                 visible: cryptoPage.activeTab === 2
                 Layout.fillWidth: true
-                Layout.leftMargin: 16
-                Layout.rightMargin: 16
-                spacing: 12
+                Layout.leftMargin: AppleTheme.pageMargin
+                Layout.rightMargin: AppleTheme.pageMargin
+                spacing: AppleTheme.sectionGap
 
                 AppleCard {
                     Layout.fillWidth: true

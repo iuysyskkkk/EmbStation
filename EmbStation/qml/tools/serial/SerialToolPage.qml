@@ -469,201 +469,286 @@ Page {
         }
     }
 
+    function toggleSerialConnect() {
+        if (connected) {
+            serialapp.closePort()
+        } else if (serialapp && serialapp.transportMode === "J-Link RTT") {
+            var dev = (serialRttBar.currentDeviceText || "").trim()
+            var spd = serialRttBar.currentSpeedKhz || 4000
+            var ifaceName = serialRttBar.currentIfaceText || "SWD"
+            var upCh = serialRttBar.currentUpChannel
+            var dnCh = serialRttBar.currentDownChannel
+            var addrStr = (serialRttBar.currentRttAddressText || "").trim()
+            if (dev === "") { setToast("Enter a J-Link target Device", true); connConfigPopup.open(); return }
+            serialUiSettings.lastRttDevice = dev
+            serialUiSettings.lastRttIfaceIdx = (ifaceName === "JTAG" ? 1 : 0)
+            serialUiSettings.lastRttSpeed = String(spd)
+            serialUiSettings.lastRttUpCh = upCh
+            serialUiSettings.lastRttDownCh = dnCh
+            serialUiSettings.lastRttAddr = addrStr
+            var ok = serialapp.openJLinkRtt(dev, ifaceName, spd, upCh, dnCh, addrStr)
+            if (!ok) setToast(serialapp.lastError || "J-Link RTT open failed", true)
+            else setToast("", false)
+        } else {
+            var pName = currentPortName()
+            var baud = Number(baudCombo.editText || baudCombo.currentText)
+            if (pName === "") { setToast("No port selected", true); connConfigPopup.open(); return }
+            if (!baud || baud <= 0) { setToast("Invalid baud rate", true); connConfigPopup.open(); return }
+            serialUiSettings.lastPort = pName
+            serialUiSettings.lastBaud = String(baud)
+            serialUiSettings.lastDataBitsIdx = dataBitsCombo.currentIndex
+            serialUiSettings.lastStopBitsIdx = stopBitsCombo.currentIndex
+            serialUiSettings.lastParityIdx = parityCombo.currentIndex
+            serialUiSettings.lastFlowIdx = flowCombo.currentIndex
+            serialapp.openPort(pName, baud, Number(dataBitsCombo.currentText),
+                               Number(stopBitsCombo.currentText),
+                               parityCombo.currentIndex, flowCombo.currentIndex)
+        }
+    }
+
+    readonly property string compactConnSummary: {
+        if (serialapp && serialapp.transportMode === "J-Link RTT") {
+            var dev = (serialRttBar.currentDeviceText || serialUiSettings.lastRttDevice || "Select MCU").trim()
+            return "RTT · " + dev + " · U" + serialUiSettings.lastRttUpCh + "/D" + serialUiSettings.lastRttDownCh
+        }
+        var p = connected ? serialapp.activePort : (currentPortName() || "Select Port")
+        var b = connected ? String(serialapp.activeBaudRate) : (baudCombo.editText || serialUiSettings.lastBaud || "115200")
+        return p + " · " + b
+    }
+
+    readonly property string compactTxOptSummary: {
+        var parts = []
+        if (txHexMode.checked) parts.push("HEX")
+        if (newlineCombo.currentText !== "None") parts.push(newlineCombo.currentText)
+        if (checksumCombo.currentText !== "None") parts.push(checksumCombo.currentText)
+        if (periodicSending) parts.push("Loop " + (intervalField.text || "200") + "ms")
+        return parts.length > 0 ? parts.join(" · ") : "TXT"
+    }
+
     background: Rectangle { color: AppleTheme.windowBg }
 
     ColumnLayout {
         anchors.fill: parent
-        anchors.margins: 16
-        spacing: 12
+        anchors.margins: AppleTheme.pageMargin
+        spacing: AppleTheme.sectionGap
 
-        // ── 1. Connection Bar Card (Responsive Flow) ─────────
-        AppleCard {
-            Layout.fillWidth: true
-            implicitHeight: portBarRow.implicitHeight + 20
-
-            RowLayout {
-                id: portBarRow
-                anchors.fill: parent
-                anchors.margins: 10
-                anchors.leftMargin: 14
-                anchors.rightMargin: 14
-                spacing: 10
-
-                Flow {
-                    Layout.fillWidth: true
-                    spacing: 8
-
-                    // Mode Switch: COM Serial vs Native SEGGER J-Link RTT Viewer
-                    AppleSegmentedControl {
-                        id: serialTransportSeg
-                        enabled: !connected
-                        model: ["Serial", "J-Link RTT"]
-                        currentIndex: (serialapp && serialapp.transportMode === "J-Link RTT") ? 1 : 0
-                        onSelected: function(idx, text) {
-                            var nextMode = (idx === 1) ? "J-Link RTT" : "Serial"
-                            if (serialapp) serialapp.transportMode = nextMode
-                            serialUiSettings.lastTransportMode = nextMode
-                        }
-                    }
-
-                    // ── COM / UART Serial Controls ───────────────────
-                    Row {
-                        visible: !serialapp || serialapp.transportMode !== "J-Link RTT"
-                        spacing: 6
-                        AppleComboBox {
-                            id: portCombo
-                            width: 215
-                            enabled: !connected
-                            model: serialapp ? serialapp.availablePortsDisplay : []
-                        }
-                        AppleButton {
-                            variant: "secondary"
-                            text: "Refresh"
-                            enabled: !connected
-                            onClicked: {
-                                serialapp.refreshPorts()
-                                setToast("Found " + serialapp.availablePorts.length + " port(s)", false)
-                            }
-                        }
-                    }
-
-                    Row {
-                        visible: !serialapp || serialapp.transportMode !== "J-Link RTT"
-                        spacing: 6
-                        AppleComboBox {
-                            id: baudCombo
-                            width: 98
-                            enabled: !connected
-                            editable: true
-                            model: ["9600", "19200", "38400", "57600", "115200", "230400", "460800", "921600", "1500000", "2000000"]
-                            currentIndex: 4
-                        }
-                        AppleComboBox { id: dataBitsCombo; width: 52; enabled: !connected; model: ["8", "7", "6", "5"] }
-                        AppleComboBox { id: stopBitsCombo; width: 52; enabled: !connected; model: ["1", "2"] }
-                        AppleComboBox { id: parityCombo; width: 74; enabled: !connected; model: ["None", "Even", "Odd", "Space", "Mark"] }
-                        AppleComboBox { id: flowCombo; width: 84; enabled: !connected; model: ["None", "Hardware", "Software"] }
-                    }
-
-                    Row {
-                        visible: !serialapp || serialapp.transportMode !== "J-Link RTT"
-                        spacing: 6
-                        AppleButton {
-                            text: "DTR"
-                            active: serialapp && serialapp.dtr
-                            onClicked: {
-                                var next = !serialapp.dtr
-                                serialapp.setDtr(next)
-                                serialUiSettings.lastDtr = next
-                            }
-                        }
-                        AppleButton {
-                            text: "RTS"
-                            active: serialapp && serialapp.rts
-                            onClicked: {
-                                var next = !serialapp.rts
-                                serialapp.setRts(next)
-                                serialUiSettings.lastRts = next
-                            }
-                        }
-                    }
-
-                    // ── Native SEGGER J-Link RTT Viewer Controls (Shared Component) ──
-                    JLinkRttConfigBar {
-                        id: serialRttBar
-                        visible: serialapp && serialapp.transportMode === "J-Link RTT"
-                        controlsEnabled: !connected
-                        channelsEnabled: true
-                        sessionConnected: connected
-                        device: serialUiSettings.lastRttDevice
-                        iface: serialUiSettings.lastRttIfaceIdx === 1 ? "JTAG" : "SWD"
-                        speedKhz: Number(serialUiSettings.lastRttSpeed) || 4000
-                        upChannel: Math.max(0, Math.min(15, serialUiSettings.lastRttUpCh))
-                        downChannel: Math.max(0, Math.min(15, serialUiSettings.lastRttDownCh))
-                        showDownChannel: true
-                        rttAddress: serialUiSettings.lastRttAddr
-                        dllDetected: serialapp && serialapp.rttDllDetected
-                        dllPath: serialapp ? serialapp.rttDllPath : ""
-                        onDeviceEdited: function(v) { serialUiSettings.lastRttDevice = v }
-                        onIfaceEdited: function(v) { serialUiSettings.lastRttIfaceIdx = (v === "JTAG" ? 1 : 0) }
-                        onSpeedKhzEdited: function(v) { serialUiSettings.lastRttSpeed = String(v) }
-                        onUpChannelEdited: function(v) {
-                            serialUiSettings.lastRttUpCh = v
-                            if (connected && serialapp)
-                                serialapp.setRttChannels(v, serialUiSettings.lastRttDownCh)
-                        }
-                        onDownChannelEdited: function(v) {
-                            serialUiSettings.lastRttDownCh = v
-                            if (connected && serialapp)
-                                serialapp.setRttChannels(serialUiSettings.lastRttUpCh, v)
-                        }
-                        onRttAddressEdited: function(v) { serialUiSettings.lastRttAddr = v }
-                        onLocateDllClicked: if (serialapp) serialapp.pickJLinkDll()
-                    }
-                }
-
-                AppleButton {
-                    Layout.alignment: Qt.AlignTop
-                    variant: connected ? "danger" : "primary"
-                    text: connected ? "Disconnect" : "Connect"
-                    Layout.preferredWidth: 104
-                    onClicked: {
-                        if (connected) {
-                            serialapp.closePort()
-                        } else if (serialapp && serialapp.transportMode === "J-Link RTT") {
-                            var dev = (serialRttBar.currentDeviceText || "").trim()
-                            var spd = serialRttBar.currentSpeedKhz || 4000
-                            var ifaceName = serialRttBar.currentIfaceText || "SWD"
-                            var upCh = serialRttBar.currentUpChannel
-                            var dnCh = serialRttBar.currentDownChannel
-                            var addrStr = (serialRttBar.currentRttAddressText || "").trim()
-                            if (dev === "") { setToast("Enter a J-Link target Device", true); return }
-                            serialUiSettings.lastRttDevice = dev
-                            serialUiSettings.lastRttIfaceIdx = (ifaceName === "JTAG" ? 1 : 0)
-                            serialUiSettings.lastRttSpeed = String(spd)
-                            serialUiSettings.lastRttUpCh = upCh
-                            serialUiSettings.lastRttDownCh = dnCh
-                            serialUiSettings.lastRttAddr = addrStr
-                            var ok = serialapp.openJLinkRtt(dev, ifaceName, spd, upCh, dnCh, addrStr)
-                            if (!ok) setToast(serialapp.lastError || "J-Link RTT open failed", true)
-                            else setToast("", false)
-                        } else {
-                            var pName = currentPortName()
-                            var baud = Number(baudCombo.editText || baudCombo.currentText)
-                            if (pName === "") { setToast("No port selected", true); return }
-                            if (!baud || baud <= 0) { setToast("Invalid baud rate", true); return }
-                            serialUiSettings.lastPort = pName
-                            serialUiSettings.lastBaud = String(baud)
-                            serialUiSettings.lastDataBitsIdx = dataBitsCombo.currentIndex
-                            serialUiSettings.lastStopBitsIdx = stopBitsCombo.currentIndex
-                            serialUiSettings.lastParityIdx = parityCombo.currentIndex
-                            serialUiSettings.lastFlowIdx = flowCombo.currentIndex
-                            serialapp.openPort(pName, baud, Number(dataBitsCombo.currentText),
-                                               Number(stopBitsCombo.currentText),
-                                               parityCombo.currentIndex, flowCombo.currentIndex)
-                        }
-                    }
-                }
-            }
-        }
-
-        // ── 2. Console Log Card ──────────────────────────────
+        // ── 1. Unified Primary Console Card (Connection Pill + Tools + Log + Status) ─
         AppleCard {
             Layout.fillWidth: true
             Layout.fillHeight: true
 
             ColumnLayout {
                 anchors.fill: parent
-                anchors.margins: 14
-                spacing: 10
+                anchors.margins: AppleTheme.cardPadding
+                spacing: AppleTheme.sectionGap
 
-                // Console Top Bar: Display Mode, On-Demand Search & Compact Tag Filters
+                // Single Unified Top Bar: Connection Pill + Connect + View Mode + Search + Tag Filters
                 Flow {
                     Layout.fillWidth: true
-                    spacing: 8
+                    spacing: 5
+
+                    // Group 0: Connection Config Pill + Connect/Disconnect CTA (mirrors Wave Scope!)
+                    Row {
+                        spacing: 5
+
+                        AppleButton {
+                            id: connConfigBtn
+                            variant: connected ? "tinted" : "secondary"
+                            implicitHeight: AppleTheme.controlHeight
+                            font.pixelSize: 11
+                            text: (connected ? "● " : "⚙ ") + serialPage.compactConnSummary + " ▾"
+                            ToolTip.visible: hovered && !connConfigPopup.visible
+                            ToolTip.text: "Configure Serial / J-Link RTT target, speed, channels & lines"
+                            onClicked: connConfigPopup.open()
+
+                            Popup {
+                                id: connConfigPopup
+                                x: 0
+                                y: parent.height + 6
+                                width: Math.min(560, Math.max(430, serialPage.width - 28))
+                                padding: 12
+                                closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent
+
+                                background: Rectangle {
+                                    radius: AppleTheme.radiusMd
+                                    color: AppleTheme.cardBg
+                                    border.width: 1
+                                    border.color: AppleTheme.border
+                                }
+
+                                contentItem: ColumnLayout {
+                                    spacing: 10
+
+                                    RowLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 8
+                                        AppleSegmentedControl {
+                                            id: serialTransportSeg
+                                            enabled: !connected
+                                            model: ["Serial", "J-Link RTT"]
+                                            currentIndex: (serialapp && serialapp.transportMode === "J-Link RTT") ? 1 : 0
+                                            onSelected: function(idx, text) {
+                                                var nextMode = (idx === 1) ? "J-Link RTT" : "Serial"
+                                                if (serialapp) serialapp.transportMode = nextMode
+                                                serialUiSettings.lastTransportMode = nextMode
+                                            }
+                                        }
+                                        Item { Layout.fillWidth: true }
+                                        AppleButton {
+                                            variant: "ghost"
+                                            pill: false
+                                            implicitWidth: 24
+                                            implicitHeight: 24
+                                            text: "×"
+                                            onClicked: connConfigPopup.close()
+                                        }
+                                    }
+
+                                    Rectangle { Layout.fillWidth: true; height: 1; color: AppleTheme.hairline }
+
+                                    // COM / UART Serial Settings
+                                    Flow {
+                                        visible: !serialapp || serialapp.transportMode !== "J-Link RTT"
+                                        Layout.fillWidth: true
+                                        spacing: 6
+
+                                        Row {
+                                            spacing: 5
+                                            AppleComboBox {
+                                                id: portCombo
+                                                width: 220
+                                                enabled: !connected
+                                                model: serialapp ? serialapp.availablePortsDisplay : []
+                                            }
+                                            AppleButton {
+                                                variant: "secondary"
+                                                text: "Refresh"
+                                                enabled: !connected
+                                                onClicked: {
+                                                    serialapp.refreshPorts()
+                                                    setToast("Found " + serialapp.availablePorts.length + " port(s)", false)
+                                                }
+                                            }
+                                        }
+
+                                        Row {
+                                            spacing: 5
+                                            AppleComboBox {
+                                                id: baudCombo
+                                                width: 96
+                                                enabled: !connected
+                                                editable: true
+                                                model: ["9600", "19200", "38400", "57600", "115200", "230400", "460800", "921600", "1500000", "2000000"]
+                                                currentIndex: 4
+                                            }
+                                            AppleComboBox { id: dataBitsCombo; width: 50; enabled: !connected; model: ["8", "7", "6", "5"] }
+                                            AppleComboBox { id: stopBitsCombo; width: 50; enabled: !connected; model: ["1", "2"] }
+                                            AppleComboBox { id: parityCombo; width: 72; enabled: !connected; model: ["None", "Even", "Odd", "Space", "Mark"] }
+                                            AppleComboBox { id: flowCombo; width: 84; enabled: !connected; model: ["None", "Hardware", "Software"] }
+                                        }
+
+                                        Row {
+                                            spacing: 5
+                                            AppleButton {
+                                                text: "DTR"
+                                                active: serialapp && serialapp.dtr
+                                                onClicked: {
+                                                    var next = !serialapp.dtr
+                                                    serialapp.setDtr(next)
+                                                    serialUiSettings.lastDtr = next
+                                                }
+                                            }
+                                            AppleButton {
+                                                text: "RTS"
+                                                active: serialapp && serialapp.rts
+                                                onClicked: {
+                                                    var next = !serialapp.rts
+                                                    serialapp.setRts(next)
+                                                    serialUiSettings.lastRts = next
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    // Native SEGGER J-Link RTT Settings (Up/Down channels live-switchable while connected!)
+                                    JLinkRttConfigBar {
+                                        id: serialRttBar
+                                        visible: serialapp && serialapp.transportMode === "J-Link RTT"
+                                        Layout.fillWidth: true
+                                        allowSharedReuse: connected
+                                        controlsEnabled: !connected
+                                        channelsEnabled: true
+                                        sessionConnected: connected
+                                        device: serialUiSettings.lastRttDevice
+                                        iface: serialUiSettings.lastRttIfaceIdx === 1 ? "JTAG" : "SWD"
+                                        speedKhz: Number(serialUiSettings.lastRttSpeed) || 4000
+                                        upChannel: Math.max(0, Math.min(15, serialUiSettings.lastRttUpCh))
+                                        downChannel: Math.max(0, Math.min(15, serialUiSettings.lastRttDownCh))
+                                        showDownChannel: true
+                                        rttAddress: serialUiSettings.lastRttAddr
+                                        dllDetected: serialapp && serialapp.rttDllDetected
+                                        dllPath: serialapp ? serialapp.rttDllPath : ""
+                                        onDeviceEdited: function(v) { serialUiSettings.lastRttDevice = v }
+                                        onIfaceEdited: function(v) { serialUiSettings.lastRttIfaceIdx = (v === "JTAG" ? 1 : 0) }
+                                        onSpeedKhzEdited: function(v) { serialUiSettings.lastRttSpeed = String(v) }
+                                        onUpChannelEdited: function(v) {
+                                            serialUiSettings.lastRttUpCh = v
+                                            if (connected && serialapp)
+                                                serialapp.setRttChannels(v, serialUiSettings.lastRttDownCh)
+                                        }
+                                        onDownChannelEdited: function(v) {
+                                            serialUiSettings.lastRttDownCh = v
+                                            if (connected && serialapp)
+                                                serialapp.setRttChannels(serialUiSettings.lastRttUpCh, v)
+                                        }
+                                        onRttAddressEdited: function(v) { serialUiSettings.lastRttAddr = v }
+                                        onLocateDllClicked: if (serialapp) serialapp.pickJLinkDll()
+                                    }
+
+                                    RowLayout {
+                                        Layout.fillWidth: true
+                                        Label {
+                                            Layout.fillWidth: true
+                                            text: connected
+                                                  ? "Connected (RTT Up/Down channels switch live without reconnect)"
+                                                  : "Configure target and click Connect"
+                                            font.pixelSize: 11
+                                            color: AppleTheme.textTertiary
+                                            elide: Text.ElideRight
+                                        }
+                                        AppleButton {
+                                            variant: connected ? "danger" : "primary"
+                                            implicitWidth: 96
+                                            text: connected ? "Disconnect" : "Connect"
+                                            onClicked: {
+                                                toggleSerialConnect()
+                                                connConfigPopup.close()
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        AppleButton {
+                            variant: connected ? "danger" : "primary"
+                            implicitHeight: AppleTheme.controlHeight
+                            implicitWidth: connected ? 82 : 74
+                            font.pixelSize: 11
+                            text: connected ? "Disconnect" : "Connect"
+                            onClicked: toggleSerialConnect()
+                        }
+
+                        Rectangle {
+                            width: 1; height: 18
+                            anchors.verticalCenter: parent.verticalCenter
+                            color: AppleTheme.hairline
+                        }
+                    }
 
                     // Group 1: Display Mode & Search
                     Row {
-                        spacing: 6
+                        spacing: 5
                         AppleSegmentedControl {
                             model: ["HEX", "ASCII", "BOTH"]
                             currentIndex: logModel ? (logModel.viewMode === "ASCII" ? 1 : (logModel.viewMode === "BOTH" ? 2 : 0)) : 1
@@ -1013,25 +1098,15 @@ Page {
                     }
                 }
 
-                // Console Bottom Bar: Clean Telemetry on Left + 4 Core Action Pills on Right
-                Flow {
+                // Console Bottom Bar: Compact Telemetry on Left + 4 Core Action Pills on Right
+                RowLayout {
                     Layout.fillWidth: true
-                    spacing: 10
+                    spacing: 8
 
                     Row {
                         spacing: 8
                         height: AppleTheme.controlHeight
 
-                        AppleBadge {
-                            anchors.verticalCenter: parent.verticalCenter
-                            tone: connected ? "success" : "neutral"
-                            showDot: true
-                            text: connected
-                                  ? (serialapp.activeBaudRate > 0
-                                     ? (serialapp.activePort + " · " + serialapp.activeBaudRate)
-                                     : serialapp.activePort)
-                                  : "Disconnected"
-                        }
                         Label {
                             anchors.verticalCenter: parent.verticalCenter
                             text: "RX " + (serialapp ? serialapp.rxBytes : 0) + " B (" + (serialapp ? serialapp.rxRateText : "0 B/s") + ")"
@@ -1089,8 +1164,10 @@ Page {
                         }
                     }
 
+                    Item { Layout.fillWidth: true }
+
                     Row {
-                        spacing: 6
+                        spacing: 5
 
                         AppleButton {
                             variant: "secondary"
@@ -1138,12 +1215,17 @@ Page {
                             variant: (serialapp && serialapp.capturing) ? "danger" : "secondary"
                             text: (serialapp && serialapp.capturing)
                                   ? "● Stop Capture"
-                                  : ((serialapp && serialapp.exporting) ? "Exporting..." : "Save ▾")
+                                  : ((serialapp && serialapp.exporting)
+                                     ? "Exporting..."
+                                     : ((serialapp && serialapp.autoSaveFilePath !== "") ? "Save ● ▾" : "Save ▾"))
                             enabled: !serialapp || !serialapp.exporting
                             ToolTip.visible: hovered
                             ToolTip.text: (serialapp && serialapp.capturing)
                                           ? ("Recording to: " + serialapp.capturePath)
-                                          : "Export log snapshot or stream capture to file"
+                                          : ((serialapp && serialapp.autoSaveFilePath !== "")
+                                             ? ("Auto-saving to: " + serialapp.autoSaveFilePath)
+                                             : ("Auto-Save " + (serialapp && serialapp.autoSaveEnabled ? "ON" : "OFF")
+                                                + " (" + (serialapp ? serialapp.autoSaveDir : "") + ")"))
                             onClicked: {
                                 if (serialapp && serialapp.capturing) {
                                     serialapp.stopCapture()
@@ -1157,7 +1239,7 @@ Page {
                                 id: savePopup
                                 x: parent.width - width
                                 y: -height - 6
-                                width: 224
+                                width: 256
                                 padding: 6
                                 closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent
                                 background: Rectangle {
@@ -1168,6 +1250,126 @@ Page {
                                 }
                                 contentItem: ColumnLayout {
                                     spacing: 4
+
+                                    // Auto-Save Toggle Row
+                                    Rectangle {
+                                        Layout.fillWidth: true
+                                        height: 32
+                                        radius: 6
+                                        color: autoSaveItemMouse.containsMouse ? AppleTheme.surfaceHover : "transparent"
+                                        RowLayout {
+                                            anchors.fill: parent
+                                            anchors.leftMargin: 10
+                                            anchors.rightMargin: 10
+                                            spacing: 8
+                                            Label {
+                                                text: "Auto-Save Logs"
+                                                font.pixelSize: 12
+                                                font.bold: true
+                                                color: AppleTheme.textPrimary
+                                                Layout.fillWidth: true
+                                            }
+                                            Rectangle {
+                                                implicitWidth: 34
+                                                implicitHeight: 18
+                                                radius: 9
+                                                color: (serialapp && serialapp.autoSaveEnabled)
+                                                       ? AppleTheme.successTint : AppleTheme.surfaceSubtle
+                                                border.width: 1
+                                                border.color: (serialapp && serialapp.autoSaveEnabled)
+                                                              ? AppleTheme.success : AppleTheme.hairline
+                                                Label {
+                                                    anchors.centerIn: parent
+                                                    text: (serialapp && serialapp.autoSaveEnabled) ? "ON" : "OFF"
+                                                    font.family: AppleTheme.fontMono
+                                                    font.pixelSize: 9
+                                                    font.bold: true
+                                                    color: (serialapp && serialapp.autoSaveEnabled)
+                                                           ? AppleTheme.success : AppleTheme.textTertiary
+                                                }
+                                            }
+                                        }
+                                        MouseArea {
+                                            id: autoSaveItemMouse
+                                            anchors.fill: parent
+                                            hoverEnabled: true
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: {
+                                                if (serialapp)
+                                                    serialapp.autoSaveEnabled = !serialapp.autoSaveEnabled
+                                            }
+                                        }
+                                    }
+
+                                    // Active file or folder path hint
+                                    Label {
+                                        Layout.fillWidth: true
+                                        Layout.leftMargin: 10
+                                        Layout.rightMargin: 10
+                                        text: (serialapp && serialapp.autoSaveFilePath !== "")
+                                              ? ("Saving: " + serialapp.autoSaveFilePath)
+                                              : ("Folder: " + (serialapp ? serialapp.autoSaveDir : ""))
+                                        font.family: AppleTheme.fontMono
+                                        font.pixelSize: 10
+                                        color: AppleTheme.textTertiary
+                                        elide: Text.ElideMiddle
+                                    }
+
+                                    Rectangle {
+                                        Layout.fillWidth: true
+                                        height: 30
+                                        radius: 6
+                                        color: openDirMouse.containsMouse ? AppleTheme.surfaceHover : "transparent"
+                                        Label {
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            anchors.left: parent.left
+                                            anchors.leftMargin: 10
+                                            text: "Open Log Folder…"
+                                            font.pixelSize: 12
+                                            color: AppleTheme.textPrimary
+                                        }
+                                        MouseArea {
+                                            id: openDirMouse
+                                            anchors.fill: parent
+                                            hoverEnabled: true
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: {
+                                                savePopup.close()
+                                                if (serialapp) serialapp.openAutoSaveFolder()
+                                            }
+                                        }
+                                    }
+
+                                    Rectangle {
+                                        Layout.fillWidth: true
+                                        height: 30
+                                        radius: 6
+                                        color: changeDirMouse.containsMouse ? AppleTheme.surfaceHover : "transparent"
+                                        Label {
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            anchors.left: parent.left
+                                            anchors.leftMargin: 10
+                                            text: "Change Log Folder…"
+                                            font.pixelSize: 12
+                                            color: AppleTheme.textPrimary
+                                        }
+                                        MouseArea {
+                                            id: changeDirMouse
+                                            anchors.fill: parent
+                                            hoverEnabled: true
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: {
+                                                savePopup.close()
+                                                if (serialapp) serialapp.pickAutoSaveDir()
+                                            }
+                                        }
+                                    }
+
+                                    Rectangle {
+                                        Layout.fillWidth: true
+                                        height: 1
+                                        color: AppleTheme.hairline
+                                    }
 
                                     Rectangle {
                                         Layout.fillWidth: true
@@ -1226,92 +1428,117 @@ Page {
             }
         }
 
-        // ── 3. Composer & Quick Send Card (Compact Single-Line Input) ─
+        // ── 2. Ultra-Compact Single-Row TX Bar (+ On-Demand Options Popover & Quick Drawer) ─
         AppleCard {
             Layout.fillWidth: true
             Layout.preferredHeight: quickToolsVisible
-                                    ? Math.max(310, composerCol.implicitHeight + 22)
-                                    : (sendOptFlow.implicitHeight + 60)
+                                    ? Math.max(260, composerCol.implicitHeight + 14)
+                                    : 44
 
             ColumnLayout {
                 id: composerCol
                 anchors.fill: parent
-                anchors.leftMargin: 14
-                anchors.rightMargin: 14
-                anchors.topMargin: 10
-                anchors.bottomMargin: 10
-                spacing: 8
+                anchors.leftMargin: 8
+                anchors.rightMargin: 8
+                anchors.topMargin: 6
+                anchors.bottomMargin: 6
+                spacing: 6
 
-                // Send Options (Responsive Flow)
-                Flow {
-                    id: sendOptFlow
-                    Layout.fillWidth: true
-                    spacing: 8
-
-                    Row {
-                        spacing: 6
-                        AppleCheckBox {
-                            id: txHexMode
-                            text: "HEX"
-                            onToggled: serialUiSettings.lastTxHex = checked
-                        }
-                        AppleComboBox {
-                            id: newlineCombo
-                            width: 78
-                            model: ["None", "CR", "LF", "CRLF"]
-                            onActivated: serialUiSettings.lastNewlineIdx = currentIndex
-                        }
-                        AppleComboBox {
-                            id: checksumCombo
-                            width: 136
-                            model: ["None", "CRC16-Modbus", "CRC16-Modbus-BE", "CRC16-CCITT", "Sum8", "XOR8"]
-                            onActivated: serialUiSettings.lastChecksumIdx = currentIndex
-                        }
-                        AppleBadge {
-                            visible: previewChecksum !== ""
-                            tone: "accent"
-                            text: "+" + previewChecksum
-                        }
-                        Label {
-                            height: AppleTheme.controlHeight
-                            verticalAlignment: Text.AlignVCenter
-                            text: hexValid ? (Math.max(0, previewBytes) + " B") : "Invalid HEX"
-                            font.family: AppleTheme.fontMono
-                            font.pixelSize: 11
-                            font.bold: !hexValid
-                            color: hexValid ? AppleTheme.textTertiary : AppleTheme.danger
-                        }
-                    }
-
-                    Row {
-                        spacing: 6
-                        AppleTextField {
-                            id: intervalField
-                            text: "200"
-                            validator: IntValidator { bottom: 20; top: 600000 }
-                            width: 66
-                            horizontalAlignment: Text.AlignHCenter
-                            onEditingFinished: serialUiSettings.lastLoopMs = Math.max(20, Number(text) || 200)
-                        }
-                        AppleButton {
-                            variant: periodicSending ? "danger" : "secondary"
-                            text: periodicSending ? "Stop Loop" : "Loop ms"
-                            enabled: connected
-                            onClicked: periodicSending = !periodicSending
-                        }
-                        AppleButton {
-                            active: quickToolsVisible
-                            text: quickToolsVisible ? "Hide Quick" : ("Quick Send (" + quickSendModel.count + ")")
-                            onClicked: quickToolsVisible = !quickToolsVisible
-                        }
-                    }
-                }
-
-                // Single-Line Terminal Command Input + Send
+                // Single-Line TX Command Row: [Options Pill ▾] [ › Command Input × ] [Quick] [Send]
                 RowLayout {
                     Layout.fillWidth: true
                     Layout.preferredHeight: 32
-                    spacing: 8
+                    spacing: 6
+
+                    AppleButton {
+                        id: txOptBtn
+                        variant: periodicSending ? "danger" : ((txHexMode.checked || checksumCombo.currentIndex > 0) ? "tinted" : "secondary")
+                        implicitHeight: 30
+                        font.pixelSize: 11
+                        text: "⚙ " + serialPage.compactTxOptSummary + " ▾"
+                        ToolTip.visible: hovered && !txOptPopup.visible
+                        ToolTip.text: "TX options: HEX mode, line ending, checksum & periodic loop"
+                        onClicked: txOptPopup.open()
+
+                        Popup {
+                            id: txOptPopup
+                            x: 0
+                            y: -height - 6
+                            width: 390
+                            padding: 10
+                            closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent
+
+                            background: Rectangle {
+                                radius: AppleTheme.radiusMd
+                                color: AppleTheme.cardBg
+                                border.width: 1
+                                border.color: AppleTheme.border
+                            }
+
+                            contentItem: ColumnLayout {
+                                spacing: 8
+
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 6
+                                    AppleCheckBox {
+                                        id: txHexMode
+                                        text: "HEX"
+                                        onToggled: serialUiSettings.lastTxHex = checked
+                                    }
+                                    AppleComboBox {
+                                        id: newlineCombo
+                                        width: 78
+                                        model: ["None", "CR", "LF", "CRLF"]
+                                        onActivated: serialUiSettings.lastNewlineIdx = currentIndex
+                                    }
+                                    AppleComboBox {
+                                        id: checksumCombo
+                                        Layout.fillWidth: true
+                                        model: ["None", "CRC16-Modbus", "CRC16-Modbus-BE", "CRC16-CCITT", "Sum8", "XOR8"]
+                                        onActivated: serialUiSettings.lastChecksumIdx = currentIndex
+                                    }
+                                    AppleBadge {
+                                        visible: previewChecksum !== ""
+                                        tone: "accent"
+                                        text: "+" + previewChecksum
+                                    }
+                                }
+
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 6
+                                    Label {
+                                        text: "Loop (ms)"
+                                        font.pixelSize: 11
+                                        color: AppleTheme.textSecondary
+                                    }
+                                    AppleTextField {
+                                        id: intervalField
+                                        text: "200"
+                                        validator: IntValidator { bottom: 20; top: 600000 }
+                                        width: 72
+                                        horizontalAlignment: Text.AlignHCenter
+                                        onEditingFinished: serialUiSettings.lastLoopMs = Math.max(20, Number(text) || 200)
+                                    }
+                                    AppleButton {
+                                        variant: periodicSending ? "danger" : "secondary"
+                                        text: periodicSending ? "Stop Loop" : "Start Loop"
+                                        enabled: connected
+                                        onClicked: periodicSending = !periodicSending
+                                    }
+                                    Item { Layout.fillWidth: true }
+                                    Label {
+                                        text: hexValid ? (Math.max(0, previewBytes) + " B") : "Invalid HEX"
+                                        font.family: AppleTheme.fontMono
+                                        font.pixelSize: 11
+                                        font.bold: !hexValid
+                                        color: hexValid ? AppleTheme.textTertiary : AppleTheme.danger
+                                    }
+                                }
+                            }
+                        }
+                    }
 
                     Rectangle {
                         Layout.fillWidth: true
@@ -1411,9 +1638,19 @@ Page {
                     }
 
                     AppleButton {
+                        variant: "secondary"
+                        active: quickToolsVisible
+                        implicitHeight: 30
+                        font.pixelSize: 11
+                        text: quickToolsVisible ? "Hide Quick" : ("Quick (" + quickSendModel.count + ")")
+                        onClicked: quickToolsVisible = !quickToolsVisible
+                    }
+
+                    AppleButton {
                         variant: "primary"
+                        implicitHeight: 30
                         text: "Send"
-                        Layout.preferredWidth: 82
+                        Layout.preferredWidth: 74
                         Layout.alignment: Qt.AlignVCenter
                         enabled: connected && hexValid
                         onClicked: sendCurrentPayload(true, false)

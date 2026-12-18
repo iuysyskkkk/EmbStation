@@ -5,13 +5,17 @@ import AppleTheme 1.0
 
 // Reusable SEGGER J-Link RTT configuration bar shared between Serial / RTT and Wave Scope.
 // Single unified MCU input with inline real-time filtering over 14,000+ J-Link MCUs + MRU history.
-Row {
+Flow {
     id: rttBar
-    spacing: 6
+    spacing: 5
 
     property bool controlsEnabled: true
     property bool channelsEnabled: true
     property bool sessionConnected: false
+    property bool allowSharedReuse: false
+    readonly property bool usingSharedSession: allowSharedReuse
+                                               && typeof jlinkHub !== "undefined" && jlinkHub
+                                               && jlinkHub.sessionConnected
     property string device: ""
     property string iface: "SWD"
     property int speedKhz: 4000
@@ -84,10 +88,36 @@ Row {
             suggestPopup.open()
     }
 
+    // Compact Shared Session Badge (when another tool like Serial/RTT already opened the J-Link probe)
+    AppleBadge {
+        visible: rttBar.usingSharedSession
+        height: AppleTheme.controlHeight
+        tone: "success"
+        showDot: true
+        text: {
+            if (typeof jlinkHub === "undefined" || !jlinkHub)
+                return "Shared J-Link"
+            return "Shared · " + (jlinkHub.activeDevice || rttBar.device || "J-Link")
+        }
+        ToolTip.visible: sharedBadgeMouse.containsMouse
+        ToolTip.text: (typeof jlinkHub !== "undefined" && jlinkHub)
+                      ? ("Reusing active J-Link probe: " + jlinkHub.activeDevice
+                         + " (" + jlinkHub.activeInterface + " " + jlinkHub.activeSpeedKhz + " kHz"
+                         + (jlinkHub.activeRttAddress ? (" · " + jlinkHub.activeRttAddress) : "") + ")")
+                      : "Reusing active J-Link probe"
+        MouseArea {
+            id: sharedBadgeMouse
+            anchors.fill: parent
+            hoverEnabled: true
+            acceptedButtons: Qt.NoButton
+        }
+    }
+
     // ── Unified Autocomplete MCU Input (History + Live SEGGER DB Filter) ─
     AppleTextField {
         id: devField
-        width: 176
+        visible: !rttBar.usingSharedSession
+        width: 162
         rightPadding: devField.text.length > 0 ? 40 : 24
         enabled: rttBar.controlsEnabled
         font.family: AppleTheme.fontMono
@@ -453,32 +483,37 @@ Row {
         }
     }
 
-    AppleComboBox {
-        id: ifaceCombo
-        width: 68
-        enabled: rttBar.controlsEnabled
-        model: ["SWD", "JTAG"]
-        currentIndex: rttBar.iface === "JTAG" ? 1 : 0
-        onActivated: rttBar.ifaceEdited(currentText)
-    }
+    Row {
+        visible: !rttBar.usingSharedSession
+        spacing: 4
 
-    AppleTextField {
-        id: spdField
-        width: 64
-        enabled: rttBar.controlsEnabled
-        font.family: AppleTheme.fontMono
-        text: String(rttBar.speedKhz)
-        validator: IntValidator { bottom: 10; top: 50000 }
-        ToolTip.visible: hovered
-        ToolTip.text: "SWD/JTAG clock speed (kHz)"
-        onTextChanged: {
-            if (activeFocus) {
-                var v = Number(text)
-                if (v >= 10 && v <= 50000)
-                    rttBar.speedKhzEdited(v)
-            }
+        AppleComboBox {
+            id: ifaceCombo
+            width: 64
+            enabled: rttBar.controlsEnabled
+            model: ["SWD", "JTAG"]
+            currentIndex: rttBar.iface === "JTAG" ? 1 : 0
+            onActivated: rttBar.ifaceEdited(currentText)
         }
-        onEditingFinished: rttBar.speedKhzEdited(Number(text) || 4000)
+
+        AppleTextField {
+            id: spdField
+            width: 56
+            enabled: rttBar.controlsEnabled
+            font.family: AppleTheme.fontMono
+            text: String(rttBar.speedKhz)
+            validator: IntValidator { bottom: 10; top: 50000 }
+            ToolTip.visible: hovered
+            ToolTip.text: "SWD/JTAG clock speed (kHz)"
+            onTextChanged: {
+                if (activeFocus) {
+                    var v = Number(text)
+                    if (v >= 10 && v <= 50000)
+                        rttBar.speedKhzEdited(v)
+                }
+            }
+            onEditingFinished: rttBar.speedKhzEdited(Number(text) || 4000)
+        }
     }
 
     readonly property var defaultChModel: ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15"]
@@ -503,56 +538,67 @@ Row {
         return out
     }
 
-    Label {
-        anchors.verticalCenter: parent.verticalCenter
-        text: rttBar.showDownChannel ? "Up" : "Ch"
-        font.pixelSize: 11
-        color: AppleTheme.textSecondary
-    }
+    // Atomic Up Channel pair (Label + ComboBox never split across lines)
+    Row {
+        spacing: 4
 
-    AppleComboBox {
-        id: upChCombo
-        width: (rttBar.liveUpInfo && rttBar.liveUpInfo.length > 0) ? 136 : 54
-        enabled: rttBar.channelsEnabled
-        model: rttBar.upChannelModel
-        currentIndex: Math.max(0, Math.min(model.length - 1, rttBar.upChannel))
-        ToolTip.visible: hovered
-        ToolTip.text: {
-            if (rttBar.liveUpInfo && rttBar.upChannel >= 0 && rttBar.upChannel < rttBar.liveUpInfo.length) {
-                var c = rttBar.liveUpInfo[rttBar.upChannel]
-                return "Up Ch" + c.index + (c.name ? (" · " + c.name) : "")
-                       + " · " + c.size + " B · " + c.mode + " (live switchable)"
-            }
-            return "SEGGER RTT Up Channel (live switchable while connected)"
+        Label {
+            height: AppleTheme.controlHeight
+            verticalAlignment: Text.AlignVCenter
+            text: rttBar.showDownChannel ? "Up" : "Ch"
+            font.pixelSize: 11
+            color: AppleTheme.textSecondary
         }
-        onActivated: rttBar.upChannelEdited(currentIndex)
-    }
 
-    Label {
-        visible: rttBar.showDownChannel
-        anchors.verticalCenter: parent.verticalCenter
-        text: "Down"
-        font.pixelSize: 11
-        color: AppleTheme.textSecondary
-    }
-
-    AppleComboBox {
-        id: downChCombo
-        visible: rttBar.showDownChannel
-        width: (rttBar.liveDownInfo && rttBar.liveDownInfo.length > 0) ? 128 : 54
-        enabled: rttBar.channelsEnabled
-        model: rttBar.downChannelModel
-        currentIndex: Math.max(0, Math.min(model.length - 1, rttBar.downChannel))
-        ToolTip.visible: hovered
-        ToolTip.text: {
-            if (rttBar.liveDownInfo && rttBar.downChannel >= 0 && rttBar.downChannel < rttBar.liveDownInfo.length) {
-                var c = rttBar.liveDownInfo[rttBar.downChannel]
-                return "Down Ch" + c.index + (c.name ? (" · " + c.name) : "")
-                       + " · " + c.size + " B · " + c.mode + " (live switchable)"
+        AppleComboBox {
+            id: upChCombo
+            width: (rttBar.liveUpInfo && rttBar.liveUpInfo.length > 0) ? 124 : 52
+            enabled: rttBar.channelsEnabled
+            model: rttBar.upChannelModel
+            currentIndex: Math.max(0, Math.min(model.length - 1, rttBar.upChannel))
+            ToolTip.visible: hovered
+            ToolTip.text: {
+                if (rttBar.liveUpInfo && rttBar.upChannel >= 0 && rttBar.upChannel < rttBar.liveUpInfo.length) {
+                    var c = rttBar.liveUpInfo[rttBar.upChannel]
+                    return "Up Ch" + c.index + (c.name ? (" · " + c.name) : "")
+                           + " · " + c.size + " B · " + c.mode + " (live switchable)"
+                }
+                return "SEGGER RTT Up Channel (live switchable while connected)"
             }
-            return "SEGGER RTT Down Channel (live switchable while connected)"
+            onActivated: rttBar.upChannelEdited(currentIndex)
         }
-        onActivated: rttBar.downChannelEdited(currentIndex)
+    }
+
+    // Atomic Down Channel pair (Label + ComboBox never split across lines)
+    Row {
+        visible: rttBar.showDownChannel
+        spacing: 4
+
+        Label {
+            height: AppleTheme.controlHeight
+            verticalAlignment: Text.AlignVCenter
+            text: "Down"
+            font.pixelSize: 11
+            color: AppleTheme.textSecondary
+        }
+
+        AppleComboBox {
+            id: downChCombo
+            width: (rttBar.liveDownInfo && rttBar.liveDownInfo.length > 0) ? 120 : 52
+            enabled: rttBar.channelsEnabled
+            model: rttBar.downChannelModel
+            currentIndex: Math.max(0, Math.min(model.length - 1, rttBar.downChannel))
+            ToolTip.visible: hovered
+            ToolTip.text: {
+                if (rttBar.liveDownInfo && rttBar.downChannel >= 0 && rttBar.downChannel < rttBar.liveDownInfo.length) {
+                    var c = rttBar.liveDownInfo[rttBar.downChannel]
+                    return "Down Ch" + c.index + (c.name ? (" · " + c.name) : "")
+                           + " · " + c.size + " B · " + c.mode + " (live switchable)"
+                }
+                return "SEGGER RTT Down Channel (live switchable while connected)"
+            }
+            onActivated: rttBar.downChannelEdited(currentIndex)
+        }
     }
 
     // Live RTT Control Block Info button (shows all discovered Up/Down buffers & modes)
@@ -755,32 +801,37 @@ Row {
         }
     }
 
-    AppleTextField {
-        id: addrField
-        width: 120
-        enabled: rttBar.controlsEnabled
-        font.family: AppleTheme.fontMono
-        text: rttBar.rttAddress
-        placeholderText: "RTT Addr (Auto)"
-        ToolTip.visible: hovered
-        ToolTip.text: "Optional: blank = Auto RAM search, or 0x9fec0, or range 0x20000000 0x20000"
-        onTextChanged: {
-            if (activeFocus)
-                rttBar.rttAddressEdited(text)
-        }
-        onEditingFinished: rttBar.rttAddressEdited(text)
-    }
+    Row {
+        visible: !rttBar.usingSharedSession
+        spacing: 4
 
-    AppleButton {
-        variant: rttBar.dllDetected ? "secondary" : "tinted"
-        implicitHeight: 28
-        font.pixelSize: 11
-        enabled: rttBar.controlsEnabled
-        text: rttBar.dllDetected ? "DLL ✓" : "DLL…"
-        ToolTip.visible: hovered
-        ToolTip.text: rttBar.dllPath !== ""
-                      ? ("SEGGER DLL: " + rttBar.dllPath + " (click to change)")
-                      : "Locate SEGGER JLink_x64.dll"
-        onClicked: rttBar.locateDllClicked()
+        AppleTextField {
+            id: addrField
+            width: 108
+            enabled: rttBar.controlsEnabled
+            font.family: AppleTheme.fontMono
+            text: rttBar.rttAddress
+            placeholderText: "RTT Addr (Auto)"
+            ToolTip.visible: hovered
+            ToolTip.text: "Optional: blank = Auto RAM search, or 0x9fec0, or range 0x20000000 0x20000"
+            onTextChanged: {
+                if (activeFocus)
+                    rttBar.rttAddressEdited(text)
+            }
+            onEditingFinished: rttBar.rttAddressEdited(text)
+        }
+
+        AppleButton {
+            variant: rttBar.dllDetected ? "secondary" : "tinted"
+            implicitHeight: AppleTheme.controlHeight
+            font.pixelSize: 11
+            enabled: rttBar.controlsEnabled
+            text: rttBar.dllDetected ? "DLL ✓" : "DLL…"
+            ToolTip.visible: hovered
+            ToolTip.text: rttBar.dllPath !== ""
+                          ? ("SEGGER DLL: " + rttBar.dllPath + " (click to change)")
+                          : "Locate SEGGER JLink_x64.dll"
+            onClicked: rttBar.locateDllClicked()
+        }
     }
 }

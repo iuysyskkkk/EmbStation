@@ -184,6 +184,24 @@ QString JLinkSessionHub::activeDevice() const
     return m_config.device;
 }
 
+QString JLinkSessionHub::activeInterface() const
+{
+    QMutexLocker lk(&m_mutex);
+    return m_config.iface;
+}
+
+int JLinkSessionHub::activeSpeedKhz() const
+{
+    QMutexLocker lk(&m_mutex);
+    return m_config.speedKhz;
+}
+
+QString JLinkSessionHub::activeRttAddress() const
+{
+    QMutexLocker lk(&m_mutex);
+    return m_config.rttAddress;
+}
+
 int JLinkSessionHub::catalogCount() const
 {
     QMutexLocker lk(&m_catalogMutex);

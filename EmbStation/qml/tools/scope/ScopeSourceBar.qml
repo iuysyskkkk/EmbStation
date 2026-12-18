@@ -9,465 +9,666 @@ AppleCard {
 
     property var scope
     property bool showChannelsPanel: true
-    property bool showCommandsPanel: true
+    property bool showCommandsPanel: false
 
     signal toggleChannelsRequested()
     signal toggleCommandsRequested()
     signal protocolHelpRequested()
 
-    implicitHeight: barCol.implicitHeight + 20
+    readonly property bool rttSharedActive: scope && scope.sourceType === "J-Link RTT (Native)"
+                                            && typeof jlinkHub !== "undefined" && jlinkHub
+                                            && jlinkHub.sessionConnected
 
-    ColumnLayout {
-        id: barCol
+    readonly property string compactSourceSummary: {
+        if (!scope) return "Source"
+        var st = scope.sourceType
+        if (st === "J-Link RTT (Native)") {
+            var dev = rttSharedActive ? (jlinkHub.activeDevice || scope.rttDevice) : scope.rttDevice
+            return (rttSharedActive ? "RTT Shared · " : "RTT · ")
+                   + (dev || "Select MCU")
+                   + " · U" + scope.rttUpChannel + "/D" + scope.rttDownChannel
+        }
+        if (st === "Serial (COM / CDC)")
+            return (scope.serialPortName || "Serial") + " · " + scope.serialBaudRate
+        if (st === "TCP / RTT Bridge")
+            return "TCP · " + scope.tcpHost + ":" + scope.tcpPort
+        if (st === "USB HID")
+            return "USB HID"
+        if (st === "USB Bulk (WinUSB)")
+            return "WinUSB"
+        if (st === "UDP")
+            return "UDP :" + scope.udpListenPort
+        if (st === "Local Feeder")
+            return "Feeder :" + scope.feederUdpPort
+        return "Motor FOC Sim"
+    }
+
+    implicitHeight: mainBarRow.implicitHeight + 12
+
+    RowLayout {
+        id: mainBarRow
         anchors.fill: parent
-        anchors.margins: 10
-        anchors.leftMargin: 12
-        anchors.rightMargin: 12
-        spacing: 8
+        anchors.topMargin: 6
+        anchors.bottomMargin: 6
+        anchors.leftMargin: 8
+        anchors.rightMargin: 8
+        spacing: 6
 
-        // Row 1: Source Type + Port Settings + Protocol + Connect CTA
-        RowLayout {
+        // Left & Center: Single-Row Compact Toolbar (wraps gracefully only on very narrow split panes)
+        Flow {
             Layout.fillWidth: true
-            spacing: 10
+            spacing: 5
 
-            Flow {
-                Layout.fillWidth: true
-                spacing: 8
+            // 1. Source & Protocol Config Pill (opens clean spacious popover — zero vertical bloat!)
+            AppleButton {
+                id: sourceConfigBtn
+                variant: (scope && scope.connected) ? "tinted" : "secondary"
+                implicitHeight: AppleTheme.controlHeight
+                font.pixelSize: 11
+                text: ((scope && scope.connected) ? "● " : (rttSharedActive ? "● " : "⚙ "))
+                      + sourceBar.compactSourceSummary + " ▾"
+                ToolTip.visible: hovered && !sourceConfigPopup.visible
+                ToolTip.text: "Configure data source, RTT Up/Down channels, and protocol ("
+                              + (scope ? scope.protocolName : "EmbPlot") + ")"
+                onClicked: sourceConfigPopup.open()
 
-                // Transport Type Picker
-                AppleComboBox {
-                    id: sourceTypeCombo
-                    width: 168
-                    enabled: !scope || (!scope.connected && !scope.connecting)
-                    model: [
-                        "Serial (COM / CDC)",
-                        "J-Link RTT (Native)",
-                        "TCP / RTT Bridge",
-                        "USB HID",
-                        "USB Bulk (WinUSB)",
-                        "UDP",
-                        "Local Feeder",
-                        "Motor FOC Sim"
-                    ]
-                    currentIndex: {
-                        var idx = scope ? model.indexOf(scope.sourceType) : 7
-                        return idx >= 0 ? idx : 7
+                Popup {
+                    id: sourceConfigPopup
+                    x: 0
+                    y: parent.height + 6
+                    width: Math.min(540, Math.max(420, sourceBar.width - 16))
+                    padding: 12
+                    closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent
+
+                    background: Rectangle {
+                        radius: AppleTheme.radiusMd
+                        color: AppleTheme.cardBg
+                        border.width: 1
+                        border.color: AppleTheme.border
                     }
-                    onActivated: if (scope) scope.sourceType = currentText
-                }
 
-                // ── Serial (COM / CDC) Port Controls ──────────
-                Row {
-                    visible: scope && scope.sourceType === "Serial (COM / CDC)"
-                    spacing: 6
-                    AppleComboBox {
-                        id: serPortCombo
-                        width: 210
-                        enabled: !scope.connected && !scope.connecting
-                        model: scope ? scope.availableSerialPortsDisplay : []
-                        currentIndex: {
-                            if (!scope || scope.availableSerialPorts.length === 0) return -1
-                            var i = scope.availableSerialPorts.indexOf(scope.serialPortName)
-                            return i >= 0 ? i : 0
+                    contentItem: ColumnLayout {
+                        spacing: 10
+
+                        // Header
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 6
+                            Label {
+                                text: "Source & Protocol"
+                                font.family: AppleTheme.fontDisplay
+                                font.pixelSize: 13
+                                font.weight: Font.DemiBold
+                                color: AppleTheme.textPrimary
+                                Layout.fillWidth: true
+                            }
+                            AppleButton {
+                                variant: "ghost"
+                                pill: false
+                                implicitWidth: 24
+                                implicitHeight: 24
+                                text: "×"
+                                onClicked: sourceConfigPopup.close()
+                            }
                         }
-                        onActivated: {
-                            if (scope && currentIndex >= 0 && currentIndex < scope.availableSerialPorts.length)
-                                scope.serialPortName = scope.availableSerialPorts[currentIndex]
+
+                        // Source Type + Protocol Row
+                        Flow {
+                            Layout.fillWidth: true
+                            spacing: 6
+
+                            AppleComboBox {
+                                id: sourceTypeCombo
+                                width: 162
+                                enabled: !scope || (!scope.connected && !scope.connecting)
+                                model: [
+                                    "Serial (COM / CDC)",
+                                    "J-Link RTT (Native)",
+                                    "TCP / RTT Bridge",
+                                    "USB HID",
+                                    "USB Bulk (WinUSB)",
+                                    "UDP",
+                                    "Local Feeder",
+                                    "Motor FOC Sim"
+                                ]
+                                currentIndex: {
+                                    var idx = scope ? model.indexOf(scope.sourceType) : 7
+                                    return idx >= 0 ? idx : 7
+                                }
+                                onActivated: if (scope) scope.sourceType = currentText
+                            }
+
+                            Row {
+                                spacing: 4
+                                AppleComboBox {
+                                    id: protoCombo
+                                    width: 152
+                                    model: scope ? scope.availableProtocols : ["EmbPlot (Standard)", "CSV / Key:Val", "JustFloat"]
+                                    currentIndex: {
+                                        var idx = scope ? model.indexOf(scope.protocolName) : 0
+                                        return idx >= 0 ? idx : 0
+                                    }
+                                    onActivated: if (scope) scope.protocolName = currentText
+                                }
+                                AppleButton {
+                                    variant: "secondary"
+                                    pill: false
+                                    implicitWidth: 26
+                                    implicitHeight: AppleTheme.controlHeight
+                                    text: "?"
+                                    ToolTip.visible: hovered
+                                    ToolTip.text: scope ? scope.protocolSpecHint : "Protocol specification"
+                                    onClicked: {
+                                        sourceConfigPopup.close()
+                                        sourceBar.protocolHelpRequested()
+                                    }
+                                }
+                                AppleButton {
+                                    variant: "tinted"
+                                    implicitHeight: AppleTheme.controlHeight
+                                    font.pixelSize: 11
+                                    text: "+ Codec"
+                                    ToolTip.visible: hovered
+                                    ToolTip.text: "Load external JSON declarative protocol or pure C-ABI .dll codec"
+                                    onClicked: if (scope) scope.pickAndLoadExternalCodec()
+                                }
+                            }
                         }
-                    }
-                    AppleButton {
-                        variant: "secondary"
-                        text: "Refresh"
-                        enabled: !scope.connected && !scope.connecting
-                        onClicked: if (scope) scope.refreshSerialPorts()
-                    }
-                    AppleComboBox {
-                        id: serBaudCombo
-                        width: 102
-                        editable: true
-                        enabled: !scope.connected && !scope.connecting
-                        model: ["115200", "230400", "460800", "921600", "1000000", "2000000", "57600", "9600"]
-                        Component.onCompleted: editText = scope ? String(scope.serialBaudRate) : "115200"
-                        onActivated: if (scope) scope.serialBaudRate = Number(currentText) || 115200
-                        onEditTextChanged: {
-                            var v = Number(editText)
-                            if (scope && v > 0) scope.serialBaudRate = v
+
+                        Rectangle { Layout.fillWidth: true; height: 1; color: AppleTheme.hairline }
+
+                        // ── Source-Specific Parameters ────────────────────
+                        // 1) Native SEGGER J-Link RTT
+                        JLinkRttConfigBar {
+                            id: scopeRttBar
+                            visible: scope && scope.sourceType === "J-Link RTT (Native)"
+                            Layout.fillWidth: true
+                            allowSharedReuse: true
+                            controlsEnabled: !scope || (!scope.connected && !scope.connecting)
+                            channelsEnabled: true
+                            sessionConnected: scope && scope.connected
+                            device: scope ? scope.rttDevice : "STM32F407VG"
+                            iface: scope ? scope.rttInterface : "SWD"
+                            speedKhz: scope ? scope.rttSpeedKhz : 4000
+                            upChannel: scope ? scope.rttUpChannel : 1
+                            downChannel: scope ? scope.rttDownChannel : 0
+                            showDownChannel: true
+                            rttAddress: scope ? scope.rttAddress : ""
+                            dllDetected: scope && scope.rttDllDetected
+                            dllPath: scope ? scope.rttDllPath : ""
+                            onDeviceEdited: function(v) { if (scope) scope.rttDevice = v }
+                            onIfaceEdited: function(v) { if (scope) scope.rttInterface = v }
+                            onSpeedKhzEdited: function(v) { if (scope) scope.rttSpeedKhz = v }
+                            onUpChannelEdited: function(v) { if (scope) scope.rttUpChannel = v }
+                            onDownChannelEdited: function(v) { if (scope) scope.rttDownChannel = v }
+                            onRttAddressEdited: function(v) { if (scope) scope.rttAddress = v }
+                            onLocateDllClicked: if (scope) scope.pickJLinkDll()
                         }
-                    }
-                }
 
-                // ── Native SEGGER J-Link RTT Controls (Shared Component) ─
-                JLinkRttConfigBar {
-                    visible: scope && scope.sourceType === "J-Link RTT (Native)"
-                    controlsEnabled: !scope || (!scope.connected && !scope.connecting)
-                    channelsEnabled: true
-                    sessionConnected: scope && scope.connected
-                    device: scope ? scope.rttDevice : "STM32F407VG"
-                    iface: scope ? scope.rttInterface : "SWD"
-                    speedKhz: scope ? scope.rttSpeedKhz : 4000
-                    upChannel: scope ? scope.rttUpChannel : 1
-                    showDownChannel: false
-                    rttAddress: scope ? scope.rttAddress : ""
-                    dllDetected: scope && scope.rttDllDetected
-                    dllPath: scope ? scope.rttDllPath : ""
-                    onDeviceEdited: function(v) { if (scope) scope.rttDevice = v }
-                    onIfaceEdited: function(v) { if (scope) scope.rttInterface = v }
-                    onSpeedKhzEdited: function(v) { if (scope) scope.rttSpeedKhz = v }
-                    onUpChannelEdited: function(v) { if (scope) scope.rttUpChannel = v }
-                    onRttAddressEdited: function(v) { if (scope) scope.rttAddress = v }
-                    onLocateDllClicked: if (scope) scope.pickJLinkDll()
-                }
-
-                // ── TCP / RTT Bridge Controls ─────────────────
-                Row {
-                    visible: scope && scope.sourceType === "TCP / RTT Bridge"
-                    spacing: 6
-                    AppleTextField {
-                        width: 118
-                        enabled: !scope.connected && !scope.connecting
-                        font.family: AppleTheme.fontMono
-                        text: scope ? scope.tcpHost : "127.0.0.1"
-                        placeholderText: "Host IP"
-                        onEditingFinished: if (scope) scope.tcpHost = text
-                    }
-                    Label { anchors.verticalCenter: parent.verticalCenter; text: ":"; color: AppleTheme.textTertiary }
-                    AppleTextField {
-                        width: 68
-                        enabled: !scope.connected && !scope.connecting
-                        font.family: AppleTheme.fontMono
-                        text: scope ? String(scope.tcpPort) : "19021"
-                        validator: IntValidator { bottom: 1; top: 65535 }
-                        onEditingFinished: if (scope) scope.tcpPort = Number(text) || 19021
-                    }
-                    AppleButton {
-                        variant: "secondary"
-                        implicitHeight: 28
-                        font.pixelSize: 11
-                        text: "J-Link 19021"
-                        enabled: !scope.connected && !scope.connecting
-                        ToolTip.visible: hovered
-                        ToolTip.text: "127.0.0.1:19021 (SEGGER Ozone / JLinkGDBServer RTT Bridge)"
-                        onClicked: if (scope) scope.applyTcpPreset("J-Link")
-                    }
-                    AppleButton {
-                        variant: "secondary"
-                        implicitHeight: 28
-                        font.pixelSize: 11
-                        text: "OpenOCD"
-                        enabled: !scope.connected && !scope.connecting
-                        ToolTip.visible: hovered
-                        ToolTip.text: "127.0.0.1:9090 (OpenOCD RTT Server)"
-                        onClicked: if (scope) scope.applyTcpPreset("OpenOCD")
-                    }
-                }
-
-                // ── Native USB HID Controls ───────────────────
-                Row {
-                    visible: scope && scope.sourceType === "USB HID"
-                    spacing: 6
-                    AppleComboBox {
-                        width: 248
-                        enabled: !scope.connected && !scope.connecting
-                        model: scope ? scope.availableHidDevicesDisplay : []
-                        currentIndex: {
-                            if (!scope || scope.availableHidDevices.length === 0) return -1
-                            var i = scope.availableHidDevices.indexOf(scope.hidDevicePath)
-                            return i >= 0 ? i : 0
+                        // 2) Serial (COM / CDC)
+                        Flow {
+                            visible: scope && scope.sourceType === "Serial (COM / CDC)"
+                            Layout.fillWidth: true
+                            spacing: 6
+                            AppleComboBox {
+                                width: 220
+                                enabled: !scope.connected && !scope.connecting
+                                model: scope ? scope.availableSerialPortsDisplay : []
+                                currentIndex: {
+                                    if (!scope || scope.availableSerialPorts.length === 0) return -1
+                                    var i = scope.availableSerialPorts.indexOf(scope.serialPortName)
+                                    return i >= 0 ? i : 0
+                                }
+                                onActivated: {
+                                    if (scope && currentIndex >= 0 && currentIndex < scope.availableSerialPorts.length)
+                                        scope.serialPortName = scope.availableSerialPorts[currentIndex]
+                                }
+                            }
+                            AppleButton {
+                                variant: "secondary"
+                                text: "Refresh"
+                                enabled: !scope.connected && !scope.connecting
+                                onClicked: if (scope) scope.refreshSerialPorts()
+                            }
+                            AppleComboBox {
+                                width: 102
+                                editable: true
+                                enabled: !scope.connected && !scope.connecting
+                                model: ["115200", "230400", "460800", "921600", "1000000", "2000000", "57600", "9600"]
+                                Component.onCompleted: editText = scope ? String(scope.serialBaudRate) : "115200"
+                                onActivated: if (scope) scope.serialBaudRate = Number(currentText) || 115200
+                                onEditTextChanged: {
+                                    var v = Number(editText)
+                                    if (scope && v > 0) scope.serialBaudRate = v
+                                }
+                            }
                         }
-                        onActivated: {
-                            if (scope && currentIndex >= 0 && currentIndex < scope.availableHidDevices.length)
-                                scope.hidDevicePath = scope.availableHidDevices[currentIndex]
+
+                        // 3) TCP / RTT Bridge
+                        Flow {
+                            visible: scope && scope.sourceType === "TCP / RTT Bridge"
+                            Layout.fillWidth: true
+                            spacing: 6
+                            Row {
+                                spacing: 4
+                                AppleTextField {
+                                    width: 120
+                                    enabled: !scope.connected && !scope.connecting
+                                    font.family: AppleTheme.fontMono
+                                    text: scope ? scope.tcpHost : "127.0.0.1"
+                                    placeholderText: "Host IP"
+                                    onEditingFinished: if (scope) scope.tcpHost = text
+                                }
+                                Label { height: AppleTheme.controlHeight; verticalAlignment: Text.AlignVCenter; text: ":"; color: AppleTheme.textTertiary }
+                                AppleTextField {
+                                    width: 68
+                                    enabled: !scope.connected && !scope.connecting
+                                    font.family: AppleTheme.fontMono
+                                    text: scope ? String(scope.tcpPort) : "19021"
+                                    validator: IntValidator { bottom: 1; top: 65535 }
+                                    onEditingFinished: if (scope) scope.tcpPort = Number(text) || 19021
+                                }
+                            }
+                            AppleButton {
+                                variant: "secondary"
+                                text: "J-Link 19021"
+                                enabled: !scope.connected && !scope.connecting
+                                onClicked: if (scope) scope.applyTcpPreset("J-Link")
+                            }
+                            AppleButton {
+                                variant: "secondary"
+                                text: "OpenOCD"
+                                enabled: !scope.connected && !scope.connecting
+                                onClicked: if (scope) scope.applyTcpPreset("OpenOCD")
+                            }
                         }
-                    }
-                    AppleButton {
-                        variant: "secondary"
-                        text: "Refresh"
-                        enabled: !scope.connected && !scope.connecting
-                        onClicked: if (scope) scope.refreshUsbHidDevices()
-                    }
-                    AppleCheckBox {
-                        anchors.verticalCenter: parent.verticalCenter
-                        enabled: !scope.connected && !scope.connecting
-                        text: "Strip ID"
-                        checked: !scope || scope.hidStripReportId
-                        ToolTip.visible: hovered
-                        ToolTip.text: "Strip Windows 1-byte HID Report ID prefix from received reports"
-                        onToggled: if (scope) scope.hidStripReportId = checked
-                    }
-                }
 
-                // ── Native USB Bulk (WinUSB) Controls ─────────
-                Row {
-                    visible: scope && scope.sourceType === "USB Bulk (WinUSB)"
-                    spacing: 6
-                    AppleComboBox {
-                        width: 224
-                        enabled: !scope.connected && !scope.connecting
-                        model: scope ? scope.availableWinUsbDevicesDisplay : []
-                        currentIndex: {
-                            if (!scope || scope.availableWinUsbDevices.length === 0) return -1
-                            var i = scope.availableWinUsbDevices.indexOf(scope.winUsbDevicePath)
-                            return i >= 0 ? i : 0
+                        // 4) Native USB HID
+                        Flow {
+                            visible: scope && scope.sourceType === "USB HID"
+                            Layout.fillWidth: true
+                            spacing: 6
+                            AppleComboBox {
+                                width: 256
+                                enabled: !scope.connected && !scope.connecting
+                                model: scope ? scope.availableHidDevicesDisplay : []
+                                currentIndex: {
+                                    if (!scope || scope.availableHidDevices.length === 0) return -1
+                                    var i = scope.availableHidDevices.indexOf(scope.hidDevicePath)
+                                    return i >= 0 ? i : 0
+                                }
+                                onActivated: {
+                                    if (scope && currentIndex >= 0 && currentIndex < scope.availableHidDevices.length)
+                                        scope.hidDevicePath = scope.availableHidDevices[currentIndex]
+                                }
+                            }
+                            AppleButton {
+                                variant: "secondary"
+                                text: "Refresh"
+                                enabled: !scope.connected && !scope.connecting
+                                onClicked: if (scope) scope.refreshUsbHidDevices()
+                            }
+                            AppleCheckBox {
+                                height: AppleTheme.controlHeight
+                                enabled: !scope.connected && !scope.connecting
+                                text: "Strip Report ID"
+                                checked: !scope || scope.hidStripReportId
+                                onToggled: if (scope) scope.hidStripReportId = checked
+                            }
                         }
-                        onActivated: {
-                            if (scope && currentIndex >= 0 && currentIndex < scope.availableWinUsbDevices.length)
-                                scope.winUsbDevicePath = scope.availableWinUsbDevices[currentIndex]
+
+                        // 5) Native USB Bulk (WinUSB)
+                        Flow {
+                            visible: scope && scope.sourceType === "USB Bulk (WinUSB)"
+                            Layout.fillWidth: true
+                            spacing: 6
+                            AppleComboBox {
+                                width: 236
+                                enabled: !scope.connected && !scope.connecting
+                                model: scope ? scope.availableWinUsbDevicesDisplay : []
+                                currentIndex: {
+                                    if (!scope || scope.availableWinUsbDevices.length === 0) return -1
+                                    var i = scope.availableWinUsbDevices.indexOf(scope.winUsbDevicePath)
+                                    return i >= 0 ? i : 0
+                                }
+                                onActivated: {
+                                    if (scope && currentIndex >= 0 && currentIndex < scope.availableWinUsbDevices.length)
+                                        scope.winUsbDevicePath = scope.availableWinUsbDevices[currentIndex]
+                                }
+                            }
+                            AppleButton {
+                                variant: "secondary"
+                                text: "Refresh"
+                                enabled: !scope.connected && !scope.connecting
+                                onClicked: if (scope) scope.refreshWinUsbDevices()
+                            }
+                            AppleTextField {
+                                width: 64
+                                enabled: !scope.connected && !scope.connecting
+                                font.family: AppleTheme.fontMono
+                                text: scope ? scope.winUsbInEpHex : ""
+                                placeholderText: "IN Auto"
+                                onEditingFinished: if (scope) scope.winUsbInEpHex = text
+                            }
+                            AppleTextField {
+                                width: 68
+                                enabled: !scope.connected && !scope.connecting
+                                font.family: AppleTheme.fontMono
+                                text: scope ? scope.winUsbOutEpHex : ""
+                                placeholderText: "OUT Auto"
+                                onEditingFinished: if (scope) scope.winUsbOutEpHex = text
+                            }
                         }
-                    }
-                    AppleButton {
-                        variant: "secondary"
-                        text: "Refresh"
-                        enabled: !scope.connected && !scope.connecting
-                        onClicked: if (scope) scope.refreshWinUsbDevices()
-                    }
-                    AppleTextField {
-                        width: 58
-                        enabled: !scope.connected && !scope.connecting
-                        font.family: AppleTheme.fontMono
-                        text: scope ? scope.winUsbInEpHex : ""
-                        placeholderText: "IN Auto"
-                        ToolTip.visible: hovered
-                        ToolTip.text: "Optional Bulk IN endpoint hex (e.g. 0x81). Leave empty for Auto."
-                        onEditingFinished: if (scope) scope.winUsbInEpHex = text
-                    }
-                    AppleTextField {
-                        width: 62
-                        enabled: !scope.connected && !scope.connecting
-                        font.family: AppleTheme.fontMono
-                        text: scope ? scope.winUsbOutEpHex : ""
-                        placeholderText: "OUT Auto"
-                        ToolTip.visible: hovered
-                        ToolTip.text: "Optional Bulk OUT endpoint hex (e.g. 0x01). Leave empty for Auto."
-                        onEditingFinished: if (scope) scope.winUsbOutEpHex = text
-                    }
-                }
 
-                // ── UDP Controls ──────────────────────────────
-                Row {
-                    visible: scope && scope.sourceType === "UDP"
-                    spacing: 6
-                    Label { anchors.verticalCenter: parent.verticalCenter; text: "Listen"; font.pixelSize: 11; color: AppleTheme.textSecondary }
-                    AppleTextField {
-                        width: 66
-                        enabled: !scope.connected
-                        font.family: AppleTheme.fontMono
-                        text: scope ? String(scope.udpListenPort) : "9000"
-                        validator: IntValidator { bottom: 1; top: 65535 }
-                        onEditingFinished: if (scope) scope.udpListenPort = Number(text) || 9000
-                    }
-                    Label { anchors.verticalCenter: parent.verticalCenter; text: "TX"; font.pixelSize: 11; color: AppleTheme.textSecondary }
-                    AppleTextField {
-                        width: 108
-                        enabled: !scope.connected
-                        font.family: AppleTheme.fontMono
-                        text: scope ? scope.udpRemoteHost : "127.0.0.1"
-                        onEditingFinished: if (scope) scope.udpRemoteHost = text
-                    }
-                    AppleTextField {
-                        width: 66
-                        enabled: !scope.connected
-                        font.family: AppleTheme.fontMono
-                        text: scope ? String(scope.udpRemotePort) : "9001"
-                        validator: IntValidator { bottom: 1; top: 65535 }
-                        onEditingFinished: if (scope) scope.udpRemotePort = Number(text) || 9001
-                    }
-                }
-
-                // ── Local External Feeder Controls (Pipe + UDP) ─
-                Row {
-                    visible: scope && scope.sourceType === "Local Feeder"
-                    spacing: 6
-                    Label { anchors.verticalCenter: parent.verticalCenter; text: "Pipe"; font.pixelSize: 11; color: AppleTheme.textSecondary }
-                    AppleTextField {
-                        width: 132
-                        enabled: !scope.connected
-                        font.family: AppleTheme.fontMono
-                        text: scope ? scope.feederPipeName : "EmbStation.Scope"
-                        onEditingFinished: if (scope) scope.feederPipeName = text
-                    }
-                    Label { anchors.verticalCenter: parent.verticalCenter; text: "UDP"; font.pixelSize: 11; color: AppleTheme.textSecondary }
-                    AppleTextField {
-                        width: 66
-                        enabled: !scope.connected
-                        font.family: AppleTheme.fontMono
-                        text: scope ? String(scope.feederUdpPort) : "19520"
-                        validator: IntValidator { bottom: 1; top: 65535 }
-                        onEditingFinished: if (scope) scope.feederUdpPort = Number(text) || 19520
-                    }
-                    AppleButton {
-                        variant: "secondary"
-                        implicitHeight: 28
-                        font.pixelSize: 11
-                        text: "Copy Py Demo"
-                        ToolTip.visible: hovered
-                        ToolTip.text: "Copy command to push multi-stream EmbPlot data via sdk/embplot_py/embplot.py"
-                        onClicked: if (scope) scope.copyFeederSnippet()
-                    }
-                }
-
-                // ── Built-in Motor FOC Simulator Controls ─────
-                Row {
-                    visible: scope && scope.sourceType === "Motor FOC Sim"
-                    spacing: 6
-                    AppleBadge {
-                        anchors.verticalCenter: parent.verticalCenter
-                        tone: "accent"
-                        text: "Analog 250 Hz + Logic/FSM"
-                    }
-                    AppleButton {
-                        variant: "secondary"
-                        implicitHeight: 28
-                        text: "Smart Layout"
-                        ToolTip.visible: hovered
-                        ToolTip.text: "Auto-group channels into Current / Speed / Bus & Temp / Logic"
-                        onClicked: if (scope) scope.applySmartMotorGrouping()
-                    }
-                }
-
-                // ── Protocol Selector + Spec Button ───────────
-                Row {
-                    spacing: 4
-                    AppleComboBox {
-                        id: protoCombo
-                        width: 158
-                        model: scope ? scope.availableProtocols : ["EmbPlot (Standard)", "CSV / Key:Val", "JustFloat"]
-                        currentIndex: {
-                            var idx = scope ? model.indexOf(scope.protocolName) : 0
-                            return idx >= 0 ? idx : 0
+                        // 6) UDP
+                        Flow {
+                            visible: scope && scope.sourceType === "UDP"
+                            Layout.fillWidth: true
+                            spacing: 6
+                            Row {
+                                spacing: 4
+                                Label { height: AppleTheme.controlHeight; verticalAlignment: Text.AlignVCenter; text: "Listen"; font.pixelSize: 11; color: AppleTheme.textSecondary }
+                                AppleTextField {
+                                    width: 68
+                                    enabled: !scope.connected
+                                    font.family: AppleTheme.fontMono
+                                    text: scope ? String(scope.udpListenPort) : "9000"
+                                    validator: IntValidator { bottom: 1; top: 65535 }
+                                    onEditingFinished: if (scope) scope.udpListenPort = Number(text) || 9000
+                                }
+                            }
+                            Row {
+                                spacing: 4
+                                Label { height: AppleTheme.controlHeight; verticalAlignment: Text.AlignVCenter; text: "TX"; font.pixelSize: 11; color: AppleTheme.textSecondary }
+                                AppleTextField {
+                                    width: 110
+                                    enabled: !scope.connected
+                                    font.family: AppleTheme.fontMono
+                                    text: scope ? scope.udpRemoteHost : "127.0.0.1"
+                                    onEditingFinished: if (scope) scope.udpRemoteHost = text
+                                }
+                                AppleTextField {
+                                    width: 68
+                                    enabled: !scope.connected
+                                    font.family: AppleTheme.fontMono
+                                    text: scope ? String(scope.udpRemotePort) : "9001"
+                                    validator: IntValidator { bottom: 1; top: 65535 }
+                                    onEditingFinished: if (scope) scope.udpRemotePort = Number(text) || 9001
+                                }
+                            }
                         }
-                        onActivated: if (scope) scope.protocolName = currentText
-                    }
-                    AppleButton {
-                        variant: "secondary"
-                        pill: false
-                        implicitWidth: 28
-                        implicitHeight: 30
-                        text: "?"
-                        ToolTip.visible: hovered
-                        ToolTip.text: scope ? scope.protocolSpecHint : "Protocol specification"
-                        onClicked: sourceBar.protocolHelpRequested()
-                    }
-                    AppleButton {
-                        variant: "tinted"
-                        implicitHeight: 30
-                        font.pixelSize: 11
-                        text: "+ Codec"
-                        ToolTip.visible: hovered
-                        ToolTip.text: "Load external JSON declarative protocol or pure C-ABI .dll codec"
-                        onClicked: if (scope) scope.pickAndLoadExternalCodec()
+
+                        // 7) Local External Feeder
+                        Flow {
+                            visible: scope && scope.sourceType === "Local Feeder"
+                            Layout.fillWidth: true
+                            spacing: 6
+                            Row {
+                                spacing: 4
+                                Label { height: AppleTheme.controlHeight; verticalAlignment: Text.AlignVCenter; text: "Pipe"; font.pixelSize: 11; color: AppleTheme.textSecondary }
+                                AppleTextField {
+                                    width: 132
+                                    enabled: !scope.connected
+                                    font.family: AppleTheme.fontMono
+                                    text: scope ? scope.feederPipeName : "EmbStation.Scope"
+                                    onEditingFinished: if (scope) scope.feederPipeName = text
+                                }
+                            }
+                            Row {
+                                spacing: 4
+                                Label { height: AppleTheme.controlHeight; verticalAlignment: Text.AlignVCenter; text: "UDP"; font.pixelSize: 11; color: AppleTheme.textSecondary }
+                                AppleTextField {
+                                    width: 68
+                                    enabled: !scope.connected
+                                    font.family: AppleTheme.fontMono
+                                    text: scope ? String(scope.feederUdpPort) : "19520"
+                                    validator: IntValidator { bottom: 1; top: 65535 }
+                                    onEditingFinished: if (scope) scope.feederUdpPort = Number(text) || 19520
+                                }
+                            }
+                            AppleButton {
+                                variant: "secondary"
+                                text: "Copy Py Demo"
+                                onClicked: if (scope) scope.copyFeederSnippet()
+                            }
+                        }
+
+                        // 8) Built-in Motor FOC Simulator
+                        RowLayout {
+                            visible: scope && scope.sourceType === "Motor FOC Sim"
+                            Layout.fillWidth: true
+                            spacing: 8
+                            AppleBadge {
+                                tone: "accent"
+                                text: "Analog 250 Hz + Logic/FSM"
+                            }
+                            Item { Layout.fillWidth: true }
+                            AppleButton {
+                                variant: "secondary"
+                                text: "Smart Motor Layout"
+                                onClicked: {
+                                    if (scope) scope.applySmartMotorGrouping()
+                                    sourceConfigPopup.close()
+                                }
+                            }
+                        }
+
+                        // Footer
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 6
+                            Label {
+                                Layout.fillWidth: true
+                                text: "Protocol: " + (scope ? scope.protocolName : "EmbPlot")
+                                font.pixelSize: 11
+                                color: AppleTheme.textTertiary
+                                elide: Text.ElideRight
+                            }
+                            AppleButton {
+                                variant: (scope && (scope.connected || scope.connecting)) ? "danger" : "primary"
+                                implicitWidth: 88
+                                text: (scope && scope.connected) ? "Stop" : ((scope && scope.connecting) ? "Cancel" : "Start")
+                                onClicked: {
+                                    if (scope) scope.toggleConnection()
+                                    sourceConfigPopup.close()
+                                }
+                            }
+                        }
                     }
                 }
             }
 
-            // Primary Start / Stop CTA pinned on right
+            // 2. Primary Start / Stop CTA
             AppleButton {
-                Layout.alignment: Qt.AlignTop
-                Layout.preferredWidth: 96
+                implicitWidth: 68
+                implicitHeight: AppleTheme.controlHeight
+                font.pixelSize: 11
                 variant: (scope && (scope.connected || scope.connecting)) ? "danger" : "primary"
                 text: (scope && scope.connected) ? "Stop" : ((scope && scope.connecting) ? "Cancel" : "Start")
                 onClicked: if (scope) scope.toggleConnection()
             }
-        }
 
-        // Row 2: Acquisition, Profile Import/Export & Panel Toggles
-        Flow {
-            Layout.fillWidth: true
-            spacing: 8
+            Rectangle { width: 1; height: 18; y: 5; color: AppleTheme.hairline }
 
+            // 3. Live Waveform Controls (inline on the same single bar!)
             AppleButton {
                 variant: "secondary"
                 active: scope && scope.paused
-                implicitHeight: 28
+                implicitHeight: AppleTheme.controlHeight
+                font.pixelSize: 11
                 text: (scope && scope.paused) ? "Resume" : "Pause"
                 onClicked: if (scope) scope.paused = !scope.paused
             }
             AppleButton {
                 variant: "secondary"
                 active: scope && scope.followLive
-                implicitHeight: 28
+                implicitHeight: AppleTheme.controlHeight
+                font.pixelSize: 11
                 text: "Live"
                 onClicked: if (scope) scope.followLive = !scope.followLive
             }
             AppleButton {
                 variant: "secondary"
-                implicitHeight: 28
-                text: "Fit Axes"
+                implicitHeight: AppleTheme.controlHeight
+                font.pixelSize: 11
+                text: "Fit"
+                ToolTip.visible: hovered
+                ToolTip.text: "Reset all axes to fit current waveforms"
                 onClicked: if (scope) scope.resetAllAxes()
             }
             AppleButton {
                 variant: "tinted"
-                implicitHeight: 28
-                text: "Auto Group"
+                implicitHeight: AppleTheme.controlHeight
+                font.pixelSize: 11
+                text: (scope && scope.autoGroupMode) ? "Auto Group ●" : "Auto Group"
                 ToolTip.visible: hovered
-                ToolTip.text: "Automatically cluster channels into plot groups by their numeric value range"
+                ToolTip.text: "Cluster channels by value magnitude (toggle Auto mode in Data ▾)"
                 onClicked: if (scope) scope.autoGroupByValueRange()
-            }
-            AppleCheckBox {
-                text: "Auto"
-                checked: scope && scope.autoGroupMode
-                ToolTip.visible: hovered
-                ToolTip.text: "Auto-group mode: automatically group newly arrived channels by value magnitude"
-                onToggled: if (scope) scope.autoGroupMode = checked
             }
             AppleButton {
                 variant: "secondary"
-                implicitHeight: 28
+                implicitHeight: AppleTheme.controlHeight
+                font.pixelSize: 11
                 text: "Clear"
                 onClicked: if (scope) scope.clearWaveforms()
             }
             AppleButton {
-                variant: "tinted"
-                implicitHeight: 28
-                text: "Save Data"
-                enabled: scope && scope.sampleCount > 0
+                id: dataMenuBtn
+                variant: "secondary"
+                implicitHeight: AppleTheme.controlHeight
+                font.pixelSize: 11
+                text: "Data ▾"
                 ToolTip.visible: hovered
-                ToolTip.text: "Save lossless multi-stream capture (.embcap) or CSV for offline replay"
-                onClicked: if (scope) scope.saveCapture()
-            }
-            AppleButton {
-                variant: "secondary"
-                implicitHeight: 28
-                text: "Load / Replay"
-                ToolTip.visible: hovered
-                ToolTip.text: "Import a saved .embcap or .csv waveform capture and play it back"
-                onClicked: if (scope) scope.loadCapture()
-            }
-            AppleButton {
-                variant: "secondary"
-                implicitHeight: 28
-                text: "Export CSV"
-                enabled: scope && scope.sampleCount > 0
-                onClicked: if (scope) scope.exportCsv()
-            }
+                ToolTip.text: "Save/Load waveform captures, CSV export, profiles & auto-group mode"
+                onClicked: dataPopup.open()
 
-            Rectangle { width: 1; height: 20; color: AppleTheme.hairline }
+                Popup {
+                    id: dataPopup
+                    y: parent.height + 4
+                    x: 0
+                    width: 224
+                    padding: 6
+                    closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent
+                    background: Rectangle {
+                        radius: AppleTheme.radiusMd
+                        color: AppleTheme.cardBg
+                        border.width: 1
+                        border.color: AppleTheme.border
+                    }
+                    contentItem: ColumnLayout {
+                        spacing: 3
 
-            AppleButton {
-                variant: "secondary"
-                implicitHeight: 28
-                text: "Import Profile"
-                onClicked: if (scope) scope.importProfile()
+                        // Auto-Group Mode Toggle
+                        Rectangle {
+                            Layout.fillWidth: true
+                            height: 28
+                            radius: 6
+                            color: autoGrpMouse.containsMouse ? AppleTheme.surfaceHover : "transparent"
+                            RowLayout {
+                                anchors.fill: parent
+                                anchors.leftMargin: 8
+                                anchors.rightMargin: 8
+                                Label {
+                                    text: "Auto-Group New Channels"
+                                    font.pixelSize: 12
+                                    color: AppleTheme.textPrimary
+                                    Layout.fillWidth: true
+                                }
+                                Label {
+                                    text: (scope && scope.autoGroupMode) ? "ON" : "OFF"
+                                    font.family: AppleTheme.fontMono
+                                    font.pixelSize: 10
+                                    font.bold: true
+                                    color: (scope && scope.autoGroupMode) ? AppleTheme.accent : AppleTheme.textTertiary
+                                }
+                            }
+                            MouseArea {
+                                id: autoGrpMouse
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: if (scope) scope.autoGroupMode = !scope.autoGroupMode
+                            }
+                        }
+
+                        Rectangle { Layout.fillWidth: true; height: 1; color: AppleTheme.hairline }
+
+                        Repeater {
+                            model: [
+                                { label: "Save Capture (.embcap)…", action: "saveData", needSamples: true },
+                                { label: "Load / Replay Capture…",  action: "loadData", needSamples: false },
+                                { label: "Export CSV…",             action: "exportCsv", needSamples: true },
+                                { label: "---",                     action: "", needSamples: false },
+                                { label: "Import Layout Profile…",  action: "impProf", needSamples: false },
+                                { label: "Save Layout Profile…",    action: "expProf", needSamples: false }
+                            ]
+                            delegate: Item {
+                                Layout.fillWidth: true
+                                implicitHeight: modelData.label === "---" ? 5 : 28
+
+                                Rectangle {
+                                    visible: modelData.label === "---"
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    width: parent.width
+                                    height: 1
+                                    color: AppleTheme.hairline
+                                }
+                                Rectangle {
+                                    visible: modelData.label !== "---"
+                                    readonly property bool itemEnabled: !modelData.needSamples || (scope && scope.sampleCount > 0)
+                                    anchors.fill: parent
+                                    radius: 6
+                                    color: (itemEnabled && dmMouse.containsMouse) ? AppleTheme.surfaceHover : "transparent"
+                                    opacity: itemEnabled ? 1.0 : 0.45
+                                    Label {
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        anchors.left: parent.left
+                                        anchors.leftMargin: 8
+                                        text: modelData.label
+                                        font.pixelSize: 12
+                                        color: AppleTheme.textPrimary
+                                    }
+                                    MouseArea {
+                                        id: dmMouse
+                                        anchors.fill: parent
+                                        enabled: parent.itemEnabled
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: {
+                                            dataPopup.close()
+                                            if (!scope) return
+                                            if (modelData.action === "saveData") scope.saveCapture()
+                                            else if (modelData.action === "loadData") scope.loadCapture()
+                                            else if (modelData.action === "exportCsv") scope.exportCsv()
+                                            else if (modelData.action === "impProf") scope.importProfile()
+                                            else if (modelData.action === "expProf") scope.exportProfile()
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
-            AppleButton {
-                variant: "secondary"
-                implicitHeight: 28
-                text: "Save Profile"
-                onClicked: if (scope) scope.exportProfile()
-            }
+        }
 
-            Rectangle { width: 1; height: 20; color: AppleTheme.hairline }
-
+        // Right-aligned Drawer Toggles
+        Row {
+            Layout.alignment: Qt.AlignTop
+            spacing: 5
             AppleButton {
                 variant: "secondary"
                 active: sourceBar.showChannelsPanel
-                implicitHeight: 28
+                implicitHeight: AppleTheme.controlHeight
+                font.pixelSize: 11
                 text: "Groups"
                 onClicked: sourceBar.toggleChannelsRequested()
             }
             AppleButton {
                 variant: "secondary"
                 active: sourceBar.showCommandsPanel
-                implicitHeight: 28
+                implicitHeight: AppleTheme.controlHeight
+                font.pixelSize: 11
                 text: "Commands"
                 onClicked: sourceBar.toggleCommandsRequested()
             }

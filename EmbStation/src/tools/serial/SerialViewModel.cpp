@@ -4,6 +4,7 @@
 #include "core/ProtocolUtils.h"
 
 #include <QDateTime>
+#include <QDesktopServices>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -11,8 +12,11 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QMetaObject>
+#include <QRegularExpression>
 #include <QSerialPortInfo>
+#include <QSettings>
 #include <QStandardPaths>
+#include <QUrl>
 
 namespace {
 QString nowTimestamp()
@@ -60,6 +64,7 @@ SerialViewModel::SerialViewModel(ExportService *exportService,
     connect(&m_hotplugTimer, &QTimer::timeout, this, &SerialViewModel::onHotplugTick);
     m_hotplugTimer.start();
 
+    loadAutoSaveSettings();
     refreshPorts();
 }
 
@@ -68,6 +73,7 @@ SerialViewModel::~SerialViewModel()
     m_rateTimer.stop();
     m_hotplugTimer.stop();
     m_rttFlushTimer.stop();
+    stopAutoSaveSession();
     if (m_rttCaptureFile.isOpen())
         m_rttCaptureFile.close();
     m_rttSource.close();
@@ -254,7 +260,7 @@ void SerialViewModel::setRttChannels(int upChannel, int downChannel)
         m_activePort = m_rttSessionLabel;
         emit activePortChanged();
     }
-    m_logModel.appendEntry(SerialLogEntry{
+    recordLogEntry(SerialLogEntry{
         nowTimestamp(),
         QStringLiteral("INFO"),
         {},
@@ -282,7 +288,8 @@ void SerialViewModel::closePort()
             emit connectedChanged();
             emit activePortChanged();
         }
-        m_logModel.appendEntry(SerialLogEntry{ nowTimestamp(), QStringLiteral("INFO"), {}, QStringLiteral("J-Link RTT disconnected"), false });
+        recordLogEntry(SerialLogEntry{ nowTimestamp(), QStringLiteral("INFO"), {}, QStringLiteral("J-Link RTT disconnected"), false });
+        stopAutoSaveSession();
         return;
     }
     QMetaObject::invokeMethod(m_worker, "closePort", Qt::QueuedConnection);
@@ -338,7 +345,7 @@ bool SerialViewModel::sendText(const QString &text,
         m_txBytes += payload.size();
         m_txWindowBytes += payload.size();
         emit statsChanged();
-        m_logModel.appendEntry(SerialLogEntry{ nowTimestamp(), QStringLiteral("TX"), payload, QString(), true });
+        recordLogEntry(SerialLogEntry{ nowTimestamp(), QStringLiteral("TX"), payload, QString(), true });
         return true;
     }
     QMetaObject::invokeMethod(m_worker, "sendBytes", Qt::QueuedConnection, Q_ARG(QByteArray, payload));
@@ -440,6 +447,172 @@ void SerialViewModel::stopCapture()
         return;
     }
     QMetaObject::invokeMethod(m_worker, "stopCapture", Qt::QueuedConnection);
+}
+
+QString SerialViewModel::defaultAutoSaveDir() const
+{
+    const QString docs = QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation);
+    const QString base = docs.isEmpty() ? QDir::homePath() : docs;
+    return QDir::cleanPath(base + QStringLiteral("/EmbStation/logs"));
+}
+
+void SerialViewModel::loadAutoSaveSettings()
+{
+    QSettings s;
+    s.beginGroup(QStringLiteral("SerialTools"));
+    m_autoSaveEnabled = s.value(QStringLiteral("autoSaveEnabled"), true).toBool();
+    m_autoSaveDir = s.value(QStringLiteral("autoSaveDir"), defaultAutoSaveDir()).toString().trimmed();
+    if (m_autoSaveDir.isEmpty())
+        m_autoSaveDir = defaultAutoSaveDir();
+    s.endGroup();
+}
+
+void SerialViewModel::saveAutoSaveSettings() const
+{
+    QSettings s;
+    s.beginGroup(QStringLiteral("SerialTools"));
+    s.setValue(QStringLiteral("autoSaveEnabled"), m_autoSaveEnabled);
+    s.setValue(QStringLiteral("autoSaveDir"), m_autoSaveDir);
+    s.endGroup();
+}
+
+void SerialViewModel::setAutoSaveEnabled(bool enabled)
+{
+    if (m_autoSaveEnabled == enabled)
+        return;
+    m_autoSaveEnabled = enabled;
+    saveAutoSaveSettings();
+    if (m_autoSaveEnabled) {
+        if (m_connected && !m_autoSaveFile.isOpen()) {
+            const QString tag = m_rttActive
+                ? QStringLiteral("RTT_%1_Ch%2").arg(m_rttDeviceName).arg(m_rttSource.upChannel())
+                : QStringLiteral("%1_%2").arg(m_activePort).arg(m_activeBaudRate);
+            startAutoSaveSession(tag);
+        }
+    } else {
+        stopAutoSaveSession();
+    }
+    emit autoSaveChanged();
+}
+
+void SerialViewModel::setAutoSaveDir(const QString &dir)
+{
+    const QString cleaned = QDir::cleanPath(dir.trimmed());
+    if (cleaned.isEmpty() || cleaned == m_autoSaveDir)
+        return;
+    m_autoSaveDir = cleaned;
+    saveAutoSaveSettings();
+    emit autoSaveChanged();
+}
+
+void SerialViewModel::pickAutoSaveDir()
+{
+    if (!m_exportService)
+        return;
+    const QString chosen = m_exportService->pickDirectory(
+        QStringLiteral("Select Auto-Save Log Folder"), m_autoSaveDir);
+    if (!chosen.isEmpty()) {
+        setAutoSaveDir(chosen);
+        if (m_autoSaveEnabled && m_connected) {
+            stopAutoSaveSession();
+            const QString tag = m_rttActive
+                ? QStringLiteral("RTT_%1_Ch%2").arg(m_rttDeviceName).arg(m_rttSource.upChannel())
+                : QStringLiteral("%1_%2").arg(m_activePort).arg(m_activeBaudRate);
+            startAutoSaveSession(tag);
+        }
+    }
+}
+
+void SerialViewModel::openAutoSaveFolder() const
+{
+    const QString dirPath = m_autoSaveDir.isEmpty() ? defaultAutoSaveDir() : m_autoSaveDir;
+    QDir dir(dirPath);
+    if (!dir.exists())
+        dir.mkpath(QStringLiteral("."));
+    QDesktopServices::openUrl(QUrl::fromLocalFile(dir.absolutePath()));
+}
+
+void SerialViewModel::startAutoSaveSession(const QString &sessionTag)
+{
+    stopAutoSaveSession();
+    if (!m_autoSaveEnabled)
+        return;
+
+    const QString dirPath = m_autoSaveDir.isEmpty() ? defaultAutoSaveDir() : m_autoSaveDir;
+    QDir dir(dirPath);
+    if (!dir.exists() && !dir.mkpath(QStringLiteral("."))) {
+        setLastError(QStringLiteral("Failed to create auto-save log folder: %1").arg(dirPath));
+        return;
+    }
+
+    QString safeTag = sessionTag.trimmed();
+    safeTag.replace(QRegularExpression(QStringLiteral("[^A-Za-z0-9._-]+")), QStringLiteral("_"));
+    safeTag.remove(QRegularExpression(QStringLiteral("^_+|_+$")));
+    if (safeTag.isEmpty())
+        safeTag = QStringLiteral("session");
+
+    const QString stamp = QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd_HHmmss"));
+    const QString fullPath = dir.filePath(QStringLiteral("%1_%2.log").arg(safeTag, stamp));
+
+    m_autoSaveFile.setFileName(fullPath);
+    if (!m_autoSaveFile.open(QIODevice::WriteOnly | QIODevice::Append | QIODevice::Text)) {
+        setLastError(QStringLiteral("Auto-save open failed: %1").arg(m_autoSaveFile.errorString()));
+        return;
+    }
+
+    m_autoSaveFilePath = QDir::toNativeSeparators(fullPath);
+    m_autoSaveDirty = false;
+    emit autoSaveChanged();
+
+    const QString header = QStringLiteral("# EmbStation Session Log — %1 (%2)\n")
+                               .arg(sessionTag, QDateTime::currentDateTime().toString(Qt::ISODate));
+    m_autoSaveFile.write(header.toUtf8());
+    m_autoSaveFile.flush();
+
+    m_logModel.appendEntry(SerialLogEntry{
+        nowTimestamp(),
+        QStringLiteral("INFO"),
+        {},
+        QStringLiteral("Auto-saving log: %1").arg(m_autoSaveFilePath),
+        false
+    });
+}
+
+void SerialViewModel::stopAutoSaveSession()
+{
+    const bool hadPath = !m_autoSaveFilePath.isEmpty();
+    if (m_autoSaveFile.isOpen()) {
+        m_autoSaveFile.flush();
+        m_autoSaveFile.close();
+    }
+    m_autoSaveDirty = false;
+    m_autoSaveFilePath.clear();
+    if (hadPath)
+        emit autoSaveChanged();
+}
+
+void SerialViewModel::writeAutoSaveEntry(const SerialLogEntry &entry)
+{
+    if (!m_autoSaveFile.isOpen())
+        return;
+    const QString line = SerialLogModel::formatFullLine(entry, QStringLiteral("ASCII"), true) + QLatin1Char('\n');
+    m_autoSaveFile.write(line.toUtf8());
+    m_autoSaveDirty = true;
+}
+
+void SerialViewModel::recordLogEntry(const SerialLogEntry &entry)
+{
+    m_logModel.appendEntry(entry);
+    writeAutoSaveEntry(entry);
+}
+
+void SerialViewModel::recordLogEntries(const QVector<SerialLogEntry> &entries)
+{
+    if (entries.isEmpty())
+        return;
+    m_logModel.appendEntries(entries);
+    for (const auto &entry : entries)
+        writeAutoSaveEntry(entry);
 }
 
 void SerialViewModel::clearLog() { m_logModel.clear(); }
@@ -611,11 +784,13 @@ void SerialViewModel::onWorkerOpened(const QString &portName, int baudRate)
     setLastError(QString());
     emit connectedChanged();
     emit activePortChanged();
+    startAutoSaveSession(QStringLiteral("%1_%2").arg(portName).arg(baudRate));
 }
 
 void SerialViewModel::onWorkerClosed(const QString &portName, const QString &reason)
 {
     Q_UNUSED(portName)
+    stopAutoSaveSession();
     m_connected = false;
     m_activePort.clear();
     if (!reason.isEmpty())
@@ -634,11 +809,13 @@ void SerialViewModel::onRttConnectedChanged(bool isConn)
         m_activePort = m_rttSessionLabel;
         m_activeBaudRate = 0;
         setLastError(QString());
-        m_logModel.appendEntry(SerialLogEntry{ nowTimestamp(), QStringLiteral("INFO"), {},
-                                               QStringLiteral("Connected: %1").arg(m_rttSource.endpointSummary()), false });
+        startAutoSaveSession(QStringLiteral("RTT_%1_Ch%2").arg(m_rttDeviceName).arg(m_rttSource.upChannel()));
+        recordLogEntry(SerialLogEntry{ nowTimestamp(), QStringLiteral("INFO"), {},
+                                       QStringLiteral("Connected: %1").arg(m_rttSource.endpointSummary()), false });
     } else {
         m_rttFlushTimer.stop();
         onRttFlushTick();
+        stopAutoSaveSession();
         m_rttActive = false;
         m_activePort.clear();
     }
@@ -686,7 +863,7 @@ void SerialViewModel::onRttBytesReceived(const QByteArray &chunk)
     }
 
     if (!entries.isEmpty())
-        m_logModel.appendEntries(entries);
+        recordLogEntries(entries);
 
     if (!m_rttRxBuffer.isEmpty())
         m_rttFlushTimer.start(qMax(15, m_frameTimeoutMs));
@@ -695,7 +872,7 @@ void SerialViewModel::onRttBytesReceived(const QByteArray &chunk)
 void SerialViewModel::onRttError(const QString &message)
 {
     setLastError(message);
-    m_logModel.appendEntry(SerialLogEntry{ nowTimestamp(), QStringLiteral("ERR"), {}, message, false });
+    recordLogEntry(SerialLogEntry{ nowTimestamp(), QStringLiteral("ERR"), {}, message, false });
     // Unsubscribe immediately on error so the shared hub cleans up and the user can retry cleanly
     if (!m_connected && m_rttActive) {
         m_rttActive = false;
@@ -706,7 +883,7 @@ void SerialViewModel::onRttError(const QString &message)
 void SerialViewModel::onRttInfo(const QString &message)
 {
     if (!message.isEmpty())
-        m_logModel.appendEntry(SerialLogEntry{ nowTimestamp(), QStringLiteral("INFO"), {}, message, false });
+        recordLogEntry(SerialLogEntry{ nowTimestamp(), QStringLiteral("INFO"), {}, message, false });
 }
 
 void SerialViewModel::onRttFlushTick()
@@ -718,7 +895,7 @@ void SerialViewModel::onRttFlushTick()
     while (rem.endsWith('\n') || rem.endsWith('\r'))
         rem.chop(1);
     if (!rem.isEmpty())
-        m_logModel.appendEntry(SerialLogEntry{ nowTimestamp(), QStringLiteral("RX"), rem, QString(), true });
+        recordLogEntry(SerialLogEntry{ nowTimestamp(), QStringLiteral("RX"), rem, QString(), true });
 }
 
 void SerialViewModel::onWorkerEntriesReady(const QVector<SerialLogEntry> &entries, qint64 rxDelta, qint64 txDelta)
@@ -731,7 +908,7 @@ void SerialViewModel::onWorkerEntriesReady(const QVector<SerialLogEntry> &entrie
         emit statsChanged();
     }
     if (!entries.isEmpty())
-        m_logModel.appendEntries(entries);
+        recordLogEntries(entries);
 }
 
 void SerialViewModel::onWorkerCaptureChanged(bool active, const QString &path, const QString &error)
@@ -745,6 +922,11 @@ void SerialViewModel::onWorkerCaptureChanged(bool active, const QString &path, c
 
 void SerialViewModel::onRateTick()
 {
+    if (m_autoSaveFile.isOpen() && m_autoSaveDirty) {
+        m_autoSaveFile.flush();
+        m_autoSaveDirty = false;
+    }
+
     const QString nextRx = ProtocolUtils::formatByteRate(static_cast<double>(m_rxWindowBytes));
     const QString nextTx = ProtocolUtils::formatByteRate(static_cast<double>(m_txWindowBytes));
     m_rxWindowBytes = 0;

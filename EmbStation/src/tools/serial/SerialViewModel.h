@@ -33,6 +33,9 @@ class SerialViewModel : public QObject
     Q_PROPERTY(int batchFlushMs READ batchFlushMs WRITE setBatchFlushMs NOTIFY settingsChanged)
     Q_PROPERTY(bool capturing READ capturing NOTIFY captureChanged)
     Q_PROPERTY(QString capturePath READ capturePath NOTIFY captureChanged)
+    Q_PROPERTY(bool autoSaveEnabled READ autoSaveEnabled WRITE setAutoSaveEnabled NOTIFY autoSaveChanged)
+    Q_PROPERTY(QString autoSaveDir READ autoSaveDir WRITE setAutoSaveDir NOTIFY autoSaveChanged)
+    Q_PROPERTY(QString autoSaveFilePath READ autoSaveFilePath NOTIFY autoSaveChanged)
     Q_PROPERTY(bool exporting READ exporting NOTIFY exportingChanged)
     Q_PROPERTY(QString lastError READ lastError NOTIFY lastErrorChanged)
     Q_PROPERTY(SerialLogModel* logModel READ logModel CONSTANT)
@@ -61,6 +64,11 @@ public:
     int batchFlushMs() const { return m_batchFlushMs; }
     bool capturing() const { return m_capturing; }
     QString capturePath() const { return m_capturePath; }
+    bool autoSaveEnabled() const { return m_autoSaveEnabled; }
+    void setAutoSaveEnabled(bool enabled);
+    QString autoSaveDir() const { return m_autoSaveDir; }
+    void setAutoSaveDir(const QString &dir);
+    QString autoSaveFilePath() const { return m_autoSaveFilePath; }
     bool exporting() const { return m_exporting; }
     QString lastError() const { return m_lastError; }
     SerialLogModel *logModel() { return &m_logModel; }
@@ -109,6 +117,8 @@ public:
     Q_INVOKABLE void setBatchFlushMs(int ms);
     Q_INVOKABLE void startCapture(const QString &filePath);
     Q_INVOKABLE void stopCapture();
+    Q_INVOKABLE void pickAutoSaveDir();
+    Q_INVOKABLE void openAutoSaveFolder() const;
     Q_INVOKABLE void clearLog();
     Q_INVOKABLE void resetStats();
     Q_INVOKABLE void exportLogAsync(const QString &format, const QString &targetPath = QString());
@@ -125,6 +135,7 @@ signals:
     void lineControlChanged();
     void settingsChanged();
     void captureChanged();
+    void autoSaveChanged();
     void exportingChanged();
     void lastErrorChanged();
     void transportModeChanged();
@@ -147,6 +158,14 @@ private slots:
 
 private:
     void setLastError(const QString &error);
+    void loadAutoSaveSettings();
+    void saveAutoSaveSettings() const;
+    QString defaultAutoSaveDir() const;
+    void startAutoSaveSession(const QString &sessionTag);
+    void stopAutoSaveSession();
+    void writeAutoSaveEntry(const SerialLogEntry &entry);
+    void recordLogEntry(const SerialLogEntry &entry);
+    void recordLogEntries(const QVector<SerialLogEntry> &entries);
     QByteArray buildPayload(const QString &text,
                             bool asHex,
                             const QString &newlineMode,
@@ -181,6 +200,11 @@ private:
 
     bool m_capturing = false;
     QString m_capturePath;
+    bool m_autoSaveEnabled = true;
+    QString m_autoSaveDir;
+    QString m_autoSaveFilePath;
+    QFile m_autoSaveFile;
+    bool m_autoSaveDirty = false;
     bool m_exporting = false;
     QString m_lastError;
 

@@ -539,6 +539,22 @@ void ScopeViewModel::connectSource()
     params.insert(QStringLiteral("remotePort"), m_udpRemotePort);
     params.insert(QStringLiteral("feederPipeName"), m_feederPipeName);
     params.insert(QStringLiteral("feederUdpPort"), m_feederUdpPort);
+    // If another tool (e.g. Serial / RTT console) already opened the shared J-Link probe,
+    // inherit its active MCU / Interface / Speed / RTT Address seamlessly so the user only picks the RTT channel!
+    bool attachingSharedRtt = false;
+    if (m_sourceType == QStringLiteral("J-Link RTT (Native)") && JLinkSessionHub::instance().isSessionConnected()) {
+        attachingSharedRtt = true;
+        const QString hubDev = JLinkSessionHub::instance().activeDevice();
+        const QString hubIf = JLinkSessionHub::instance().activeInterface();
+        const int hubSpd = JLinkSessionHub::instance().activeSpeedKhz();
+        const QString hubAddr = JLinkSessionHub::instance().activeRttAddress();
+        if (!hubDev.isEmpty()) m_rttDevice = hubDev;
+        if (!hubIf.isEmpty()) m_rttInterface = hubIf;
+        if (hubSpd >= 10) m_rttSpeedKhz = hubSpd;
+        m_rttAddress = hubAddr;
+        emit sourceConfigChanged();
+    }
+
     // Native J-Link RTT params
     params.insert(QStringLiteral("device"), m_rttDevice);
     params.insert(QStringLiteral("interface"), m_rttInterface);
@@ -559,7 +575,7 @@ void ScopeViewModel::connectSource()
     params.insert(QStringLiteral("protocol"), m_activeCodec ? m_activeCodec->id() : QStringLiteral("embplot"));
 
     const bool isAsyncSource = (m_sourceType == QStringLiteral("TCP / RTT Bridge")
-                                || m_sourceType == QStringLiteral("J-Link RTT (Native)"));
+                                || (m_sourceType == QStringLiteral("J-Link RTT (Native)") && !attachingSharedRtt));
     if (isAsyncSource) {
         m_connecting = true;
         emit runtimeStateChanged();
@@ -576,8 +592,10 @@ void ScopeViewModel::connectSource()
     if (m_sourceType == QStringLiteral("TCP / RTT Bridge"))
         setStatus(QStringLiteral("Connecting to %1:%2...").arg(m_tcpHost).arg(m_tcpPort), false);
     else if (m_sourceType == QStringLiteral("J-Link RTT (Native)"))
-        setStatus(QStringLiteral("Connecting J-Link RTT (%1 · %2 %3kHz · Ch%4)...")
-                      .arg(m_rttDevice, m_rttInterface).arg(m_rttSpeedKhz).arg(m_rttUpChannel), false);
+        setStatus(attachingSharedRtt
+                      ? QStringLiteral("Shared J-Link RTT · %1 · Ch%2").arg(m_rttDevice).arg(m_rttUpChannel)
+                      : QStringLiteral("Connecting J-Link RTT (%1 · %2 %3kHz · Ch%4)...")
+                            .arg(m_rttDevice, m_rttInterface).arg(m_rttSpeedKhz).arg(m_rttUpChannel), false);
     else if (m_sourceType == QStringLiteral("Local Feeder"))
         setStatus(QStringLiteral("Listening on \\\\.\\pipe\\%1 & UDP 127.0.0.1:%2").arg(m_feederPipeName).arg(m_feederUdpPort), false);
     else

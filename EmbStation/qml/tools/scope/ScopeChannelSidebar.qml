@@ -28,43 +28,43 @@ AppleCard {
 
     ColumnLayout {
         anchors.fill: parent
-        anchors.margins: 10
-        spacing: 8
+        anchors.margins: 8
+        spacing: 6
 
         // Header
         RowLayout {
             Layout.fillWidth: true
-            spacing: 6
+            spacing: 4
             Label {
-                text: "Groups & Channels"
+                text: "Groups"
                 font.family: AppleTheme.fontDisplay
-                font.pixelSize: 13
+                font.pixelSize: 12
                 font.weight: Font.DemiBold
                 color: AppleTheme.textPrimary
                 Layout.fillWidth: true
+                ToolTip.visible: grpHintMouse.containsMouse
+                ToolTip.text: "Drag any channel into a group or plot pane to stack"
+                MouseArea {
+                    id: grpHintMouse
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    acceptedButtons: Qt.NoButton
+                }
             }
             AppleButton {
                 variant: "tinted"
-                implicitHeight: 24
-                font.pixelSize: 11
+                implicitHeight: 22
+                font.pixelSize: 10
                 text: "+ Group"
                 onClicked: if (scope) scope.addGroup("", false)
             }
             AppleButton {
                 variant: "secondary"
-                implicitHeight: 24
-                font.pixelSize: 11
+                implicitHeight: 22
+                font.pixelSize: 10
                 text: "+ Logic"
                 onClicked: if (scope) scope.addGroup("", true)
             }
-        }
-
-        Label {
-            Layout.fillWidth: true
-            text: "Drag any channel into a group or plot pane to stack"
-            font.pixelSize: 10
-            color: AppleTheme.textTertiary
-            wrapMode: Text.Wrap
         }
 
         // Scrollable Group Drop Cards

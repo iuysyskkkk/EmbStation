@@ -34,15 +34,15 @@ Item {
 
     readonly property bool hasAdvancedFilter: localFilter.dataFilter !== ""
                                               || localFilter.macFilter !== ""
-                                              || localFilter.rssiMin > -100
-                                              || localFilter.rssiMax < 0
                                               || localFilter.connectableOnly
 
-    readonly property bool hasActiveQuickFilter: localFilter.nameFilter !== "" || hasAdvancedFilter
+    readonly property bool hasActiveQuickFilter: localFilter.nameFilter !== ""
+                                                 || localFilter.rssiMin > -100
+                                                 || localFilter.rssiMax < 0
+                                                 || hasAdvancedFilter
 
     readonly property string compactFilterLabel: {
         var parts = []
-        if (localFilter.rssiMin > -100) parts.push("≥" + localFilter.rssiMin)
         if (localFilter.dataFilter !== "") parts.push("HEX")
         if (localFilter.connectableOnly) parts.push("Conn")
         return parts.length > 0 ? ("Filter · " + parts.join(" ") + " ▾") : "Filter ▾"
@@ -154,7 +154,8 @@ Item {
                 AppleTextField {
                     id: quickSearchField
                     Layout.fillWidth: true
-                    placeholderText: "Filter name, MAC, or vendor..."
+                    Layout.minimumWidth: 140
+                    placeholderText: "Name, MAC, or vendor..."
                     text: localFilter.nameFilter
                     onTextChanged: {
                         localFilter = Object.assign({}, localFilter, { nameFilter: text })
@@ -162,7 +163,39 @@ Item {
                     }
                 }
 
-                // Advanced Filter Popover (RSSI slider, Adv Data / UUID HEX, Connectable only)
+                // Inline Always-Visible RSSI Quick Slider (high-frequency live filtering!)
+                RowLayout {
+                    spacing: 5
+                    Layout.preferredWidth: 236
+                    Layout.minimumWidth: 184
+
+                    Label {
+                        text: "RSSI"
+                        font.pixelSize: 11
+                        font.weight: Font.DemiBold
+                        color: AppleTheme.textSecondary
+                    }
+                    AppleSlider {
+                        id: inlineRssiSlider
+                        Layout.fillWidth: true
+                        from: -100
+                        to: -20
+                        stepSize: 1
+                        value: localFilter.rssiMin
+                        onMoved: {
+                            var v = Math.round(value)
+                            localFilter = Object.assign({}, localFilter, { rssiMin: v })
+                            applyFilter()
+                        }
+                    }
+                    AppleBadge {
+                        tone: localFilter.rssiMin > -100 ? "accent" : "neutral"
+                        text: Math.round(inlineRssiSlider.value) + " dBm"
+                        Layout.preferredWidth: 64
+                    }
+                }
+
+                // Secondary Filter Popover (Adv Data / UUID HEX + Connectable only)
                 AppleButton {
                     id: bleFilterBtn
                     variant: hasAdvancedFilter ? "tinted" : "secondary"
@@ -170,14 +203,14 @@ Item {
                     font.pixelSize: 11
                     text: scannerView.compactFilterLabel
                     ToolTip.visible: hovered && !bleFilterPopup.visible
-                    ToolTip.text: "RSSI threshold, raw Adv Data / UUID HEX filter, and connectable filter"
+                    ToolTip.text: "Raw Adv Data / UUID HEX filter & connectable-only toggle"
                     onClicked: bleFilterPopup.open()
 
                     Popup {
                         id: bleFilterPopup
                         x: parent.width - width
                         y: parent.height + 6
-                        width: 360
+                        width: 320
                         padding: 12
                         closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent
 
@@ -194,7 +227,7 @@ Item {
                             RowLayout {
                                 Layout.fillWidth: true
                                 Label {
-                                    text: "Scan Filters"
+                                    text: "More Filters"
                                     font.family: AppleTheme.fontDisplay
                                     font.pixelSize: 13
                                     font.weight: Font.DemiBold
@@ -208,36 +241,6 @@ Item {
                                     font.pixelSize: 11
                                     text: "Reset All"
                                     onClicked: resetAllFilters()
-                                }
-                            }
-
-                            // RSSI Threshold
-                            RowLayout {
-                                Layout.fillWidth: true
-                                spacing: 8
-                                Label {
-                                    text: "RSSI ≥"
-                                    font.pixelSize: 12
-                                    font.weight: Font.DemiBold
-                                    color: AppleTheme.textSecondary
-                                }
-                                AppleSlider {
-                                    id: inlineRssiSlider
-                                    Layout.fillWidth: true
-                                    from: -100
-                                    to: -20
-                                    stepSize: 1
-                                    value: localFilter.rssiMin
-                                    onMoved: {
-                                        var v = Math.round(value)
-                                        localFilter = Object.assign({}, localFilter, { rssiMin: v })
-                                        applyFilter()
-                                    }
-                                }
-                                AppleBadge {
-                                    tone: localFilter.rssiMin > -100 ? "accent" : "neutral"
-                                    text: Math.round(inlineRssiSlider.value) + " dBm"
-                                    Layout.preferredWidth: 72
                                 }
                             }
 

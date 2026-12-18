@@ -1,17 +1,30 @@
-﻿param(
-    [Parameter(Mandatory=$true)]
+param(
+    [Parameter(Mandatory = $true)]
     [string]$Version,
-    [string]$StaticExePath = "dist\EmbStation-static\EmbStation.exe",
+    [string]$StaticExePath = "releases\static\EmbStation.exe",
+    [string]$BuildInfo = "",
     [switch]$PublishGitHub
 )
 
 $ErrorActionPreference = "Stop"
-$RepoRoot = Resolve-Path (Join-Path $PSScriptRoot "..")
-$Tag = if ($Version.StartsWith("v")) { $Version } else { "v$Version" }
-$SrcExe = Join-Path $RepoRoot $StaticExePath
+. (Join-Path $PSScriptRoot "common-env.ps1")
+
+$RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
+$Tag      = if ($Version.StartsWith("v")) { $Version } else { "v$Version" }
+$SrcExe   = Resolve-RepoPath -RepoRoot $RepoRoot -Path $StaticExePath
 
 if (-not (Test-Path $SrcExe)) {
     throw "Static executable not found at $SrcExe. Run scripts\build-app-static.ps1 first."
+}
+
+if ([string]::IsNullOrWhiteSpace($BuildInfo)) {
+    $detectedVer = $null
+    try {
+        $staticBin = Find-QtBin -Kit "static"
+        $detectedVer = Get-QtVersionFromQmake (Join-Path $staticBin "qmake.exe")
+    } catch {}
+    $qtLabel = if ($detectedVer) { "Qt $detectedVer" } else { "Qt 6" }
+    $BuildInfo = "Built with $qtLabel Static MSVC 64-bit (``-static -static-runtime``)."
 }
 
 $ReleaseDir = Join-Path $RepoRoot "dist\release-$Tag"
@@ -22,8 +35,8 @@ $AssetName = "EmbStation-$Tag-win64-static.exe"
 $AssetPath = Join-Path $ReleaseDir $AssetName
 Copy-Item $SrcExe $AssetPath -Force
 
-$Hash = (Get-FileHash $AssetPath -Algorithm SHA256).Hash
-$SizeMb = [math]::Round(((Get-Item $AssetPath).Length / 1MB), 2)
+$Hash    = (Get-FileHash $AssetPath -Algorithm SHA256).Hash
+$SizeMb  = [math]::Round(((Get-Item $AssetPath).Length / 1MB), 2)
 $ShaPath = Join-Path $ReleaseDir "SHA256SUMS.txt"
 "$Hash  $AssetName" | Out-File -FilePath $ShaPath -Encoding ascii -NoNewline
 
@@ -46,7 +59,7 @@ Single-file standalone Windows x64 executable — **zero Qt or MSVC runtime DLLs
 | :--- | ---: | :--- |
 | ``$AssetName`` | $SizeMb MB | ``$Hash`` |
 
-> Built with Qt 6.9.0 Static MSVC 2022 64-bit (`-static -static-runtime`), verified with 14/14 automated unit tests and clean-PATH standalone launch.
+> $BuildInfo
 "@ | Out-File -FilePath $NotesPath -Encoding utf8
 
 Write-Host "Release bundle staged in: $ReleaseDir"

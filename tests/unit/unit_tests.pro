@@ -33,4 +33,4 @@ HEADERS += \
     ../../EmbStation/src/tools/utility/firmware_diff/FirmwareDiffModel.h \
     ../../EmbStation/src/tools/utility/crypto/CryptoEngine.h
 
-win32: LIBS += -lcomdlg32 -lole32 -lshell32
+win32: LIBS += -lcomdlg32 -lole32 -lshell32 -luuid

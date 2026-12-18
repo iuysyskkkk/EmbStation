@@ -34,7 +34,9 @@ EmbStation/
 │   │           ├── firmware_diff/  # FirmwareDiffPage.qml
 │   │           └── crypto/         # CryptoCalcPage.qml
 │   └── resources/              # qml.qrc & app icons
-├── scripts/                    # package-win64.ps1, build-qt-static.ps1, build-app-static.ps1
+├── scripts/                    # common-env.ps1, build.ps1, package-win64.ps1, build-qt-static.ps1, build-app-static.ps1, prepare-release.ps1
+├── releases/                   # Prebuilt single-file static executables tracked in Git
+│   └── static/                 # EmbStation.exe + SHA256SUMS.txt (zero DLL dependencies)
 ├── docs/
 └── tests/unit/                 # Qt Test automated suite (12 cases)
 ```
@@ -52,28 +54,46 @@ EmbStation/
 
 ## Build & Test
 
-> **Windows BLE Note**: Use **Qt 6.9 MSVC 2022 64-bit** for native Windows WinRT Bluetooth LE support. (Qt's MinGW kit uses a dummy Bluetooth backend, though Serial & Protocol Lab work on both.)
+> **Windows BLE Note**: Use **Qt 6.x MSVC 64-bit** (Qt 6.9+ recommended) for native Windows WinRT Bluetooth LE support. (Qt's MinGW kit uses a dummy Bluetooth backend, though Serial & Protocol Lab work on both.)
 
-### Build with Qt 6.9 MSVC 2022 64-bit (Recommended)
+### Quick Start (Auto-Detect Qt 6 & Visual Studio)
+All scripts in `scripts/` automatically detect installed Qt 6 (`C:\Qt`, `D:\Qt`, `C:\Qt6`, `QTDIR`, `PATH`) and Visual Studio (via `vswhere.exe`, supporting VS 2019 / 2022 / 2026+ and Build Tools), and prefer `jom` for parallel MSVC builds when available:
+
 ```powershell
+# Build Release (auto-selects MSVC if available, otherwise MinGW)
+.\scripts\build.ps1
+
+# Build + run unit tests
+.\scripts\build.ps1 -Test
+
+# Run unit tests only, or build with MinGW / Debug / Launch app
+.\scripts\build.ps1 -TestOnly
+.\scripts\build.ps1 -Kit mingw -Config debug
+.\scripts\build.ps1 -Run
+
+# Create portable standalone folder (+ optional .zip archive) under dist/portable/
+.\scripts\package-win64.ps1
+.\scripts\package-win64.ps1 -Zip
+
+# Static single-file EXE (zero Qt/MSVC DLL dependencies -> outputs to releases/static/)
+.\scripts\build-qt-static.ps1             # One-time per machine: auto-downloads 5 Qt 6 submodules (~88 MB) & builds static Qt
+.\scripts\build-app-static.ps1            # Builds & verifies releases/static/EmbStation.exe + SHA256SUMS.txt
+# Or build & run tests with static kit directly:
+.\scripts\build.ps1 -Kit static -Test
+```
+
+If a machine uses non-standard install locations or multiple Qt versions, override via parameters (`-QtVersion 6.9.0`, `-QtBin`, `-QtMsvcBin`, `-VsVarsBat`, `-MirrorUrl`) or environment variables (`EMBSTATION_QT_ROOT`, `EMBSTATION_QT_MSVC_BIN`, `EMBSTATION_QT_MINGW_BIN`, `EMBSTATION_QT_STATIC_BIN`, `EMBSTATION_VSVARS_BAT`).
+
+### Manual Build Commands (Reference)
+```powershell
+# MSVC 64-bit (from Visual Studio x64 Developer Command Prompt)
 mkdir build-msvc && cd build-msvc
-C:\Qt6\6.9.0\msvc2022_64\bin\qmake.exe ..\EmbStation\EmbStation.pro
+<Qt6Dir>\msvc2022_64\bin\qmake.exe ..\EmbStation\EmbStation.pro
 nmake release
-```
 
-### Build with Qt 6.9 MinGW 64-bit
-```powershell
-$env:PATH = "C:\Qt6\6.9.0\mingw_64\bin;C:\Qt6\Tools\mingw1310_64\bin;" + $env:PATH
-cd EmbStation
-qmake EmbStation.pro -spec win32-g++
+# MinGW 64-bit
+$env:PATH = "<Qt6Dir>\mingw_64\bin;<QtRoot>\Tools\mingw1310_64\bin;" + $env:PATH
+mkdir build-mingw; cd build-mingw
+qmake ..\EmbStation\EmbStation.pro -spec win32-g++
 mingw32-make -f Makefile.Release -j4
-```
-
-### Run Unit Tests
-```powershell
-$env:PATH = "C:\Qt6\6.9.0\mingw_64\bin;C:\Qt6\Tools\mingw1310_64\bin;" + $env:PATH
-cd tests\unit
-qmake unit_tests.pro -spec win32-g++
-mingw32-make -f Makefile.Release -j4
-.\release\tst_workbench.exe -o -,txt
 ```

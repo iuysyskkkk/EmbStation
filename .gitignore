@@ -36,6 +36,13 @@
 *.x86_64
 *.hex
 
+# Allow standalone static executables tracked in releases/static/
+!releases/
+!releases/README.md
+!releases/static/
+!releases/static/EmbStation*.exe
+!releases/static/SHA256SUMS.txt
+
 # Debug files
 *.dSYM/
 *.su

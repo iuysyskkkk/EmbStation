@@ -9,7 +9,7 @@ lessThan(QT_MAJOR_VERSION, 6) {
 
 DEFINES += QT_DEPRECATED_WARNINGS
 
-win32: LIBS += -ldwmapi -luser32 -lcomdlg32 -lole32 -lshell32
+win32: LIBS += -ldwmapi -luser32 -lcomdlg32 -lole32 -lshell32 -luuid
 
 INCLUDEPATH += $$PWD/src
 

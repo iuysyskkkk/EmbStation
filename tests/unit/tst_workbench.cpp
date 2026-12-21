@@ -21,7 +21,10 @@
 #include "tools/scope/TelemetryProtocol.h"
 #include "tools/scope/TelemetrySource.h"
 #include "transport/JLinkSessionHub.h"
+#include "transport/SftpClient.h"
+#include "transport/SshTransport.h"
 #include "transport/StreamTransports.h"
+#include "transport/TerminalSessionStore.h"
 #include "transport/UsbTransports.h"
 #include "embplot_c/embplot.h"
 #include "tools/serial/SerialLogModel.h"
@@ -55,6 +58,7 @@ private slots:
     void testScopeCaptureSaveLoadAndCsvImport();
     void testScopeTransportsAndLogicLoopback();
     void testAnsiTerminalRenderingAndSearch();
+    void testSshTransportAndSavedSessions();
 };
 
 void TestWorkbench::testParseHexPayload()
@@ -1454,6 +1458,237 @@ void TestWorkbench::testAnsiTerminalRenderingAndSearch()
     model.setSearchKeyword(QStringLiteral("1B 5B"));
     QCOMPARE(model.searchHitCount(), 1);
     QVERIFY(model.data(model.index(0), SerialLogModel::StyledTextRole).toString().contains(QStringLiteral(">1B 5B</span>")));
+}
+
+void TestWorkbench::testSshTransportAndSavedSessions()
+{
+    // 1. OpenSSH client discovery & argument / command-line construction
+    const QString sshExe = SshPtyTelemetrySource::detectSshExecutable();
+#ifdef Q_OS_WIN
+    QVERIFY2(!sshExe.isEmpty(), "Expected Windows OpenSSH ssh.exe to be detected");
+#endif
+
+    QVariantMap sshParams;
+    sshParams.insert(QStringLiteral("host"), QStringLiteral("192.168.1.50"));
+    sshParams.insert(QStringLiteral("port"), 2222);
+    sshParams.insert(QStringLiteral("username"), QStringLiteral("root"));
+    sshParams.insert(QStringLiteral("keyPath"), QStringLiteral("C:/Users/demo/.ssh/id_ed25519"));
+    sshParams.insert(QStringLiteral("extraArgs"), QStringLiteral("-J jump@10.0.0.1"));
+
+    const QStringList args = SshPtyTelemetrySource::buildSshArguments(sshParams);
+    QVERIFY(args.contains(QStringLiteral("-tt")));
+    QCOMPARE(args.at(args.indexOf(QStringLiteral("-p")) + 1), QStringLiteral("2222"));
+    QVERIFY(args.contains(QStringLiteral("StrictHostKeyChecking=accept-new")));
+    QVERIFY(args.contains(QStringLiteral("-i")));
+    QVERIFY(args.contains(QStringLiteral("-J")));
+    QCOMPARE(args.last(), QStringLiteral("root@192.168.1.50"));
+
+    const QString cmdLine = SshPtyTelemetrySource::buildWindowsCommandLine(
+        QStringLiteral("C:\\Program Files\\OpenSSH\\ssh.exe"), args);
+    QVERIFY(cmdLine.startsWith(QStringLiteral("\"C:\\Program Files\\OpenSSH\\ssh.exe\" ")));
+
+    // 2. Windows DPAPI secret protection round-trip (no plaintext exposure)
+#ifdef Q_OS_WIN
+    const QString secret = QStringLiteral("EmbStation#SSH_2026!中文");
+    const QString cipher = SshPtyTelemetrySource::protectSecretBase64(secret);
+    QVERIFY(cipher.startsWith(QStringLiteral("dpapi:")));
+    QVERIFY(!cipher.contains(QStringLiteral("EmbStation")));
+    QCOMPARE(SshPtyTelemetrySource::unprotectSecretBase64(cipher), secret);
+    QCOMPARE(SshPtyTelemetrySource::unprotectSecretBase64(QStringLiteral("plain:invalid")), QString());
+#endif
+
+    // 3. Real Windows ConPTY open & clean teardown smoke test
+    SshPtyTelemetrySource sshSrc;
+    QString err;
+    QVERIFY(!sshSrc.open(QVariantMap{}, &err));
+    QVERIFY(!err.isEmpty());
+#ifdef Q_OS_WIN
+    if (!sshExe.isEmpty()) {
+        // Reserve & release a localhost port so ssh connects and fails quickly without touching external networks
+        QTcpServer probe;
+        QVERIFY(probe.listen(QHostAddress::LocalHost, 0));
+        const int closedPort = static_cast<int>(probe.serverPort());
+        probe.close();
+
+        QVariantMap smoke;
+        smoke.insert(QStringLiteral("host"), QStringLiteral("127.0.0.1"));
+        smoke.insert(QStringLiteral("port"), closedPort);
+        smoke.insert(QStringLiteral("username"), QStringLiteral("embtest"));
+        smoke.insert(QStringLiteral("sshPath"), sshExe);
+
+        QByteArray sshRx;
+        QString sshErrMsg;
+        QObject::connect(&sshSrc, &ITelemetrySource::bytesReceived, &sshSrc, [&](const QByteArray &b) {
+            sshRx.append(b);
+        });
+        QObject::connect(&sshSrc, &ITelemetrySource::errorOccurred, &sshSrc, [&](const QString &m) {
+            sshErrMsg = m;
+        });
+
+        QVERIFY2(sshSrc.open(smoke, &err), qPrintable(err));
+        QVERIFY(sshSrc.isConnected());
+        QCOMPARE(sshSrc.endpointSummary(), QStringLiteral("SSH · embtest@127.0.0.1:%1").arg(closedPort));
+
+        // Wait for real ConPTY output from ssh.exe (e.g. "Connection refused") and clean exit
+        QTRY_VERIFY_WITH_TIMEOUT(!sshSrc.isConnected(), 6000);
+        const QString plainOut = ProtocolUtils::formatTerminalPlainText(sshRx);
+        QVERIFY2(!sshRx.isEmpty(), "Expected real ConPTY bytes from ssh.exe");
+        QVERIFY2(plainOut.contains(QStringLiteral("Connection refused"), Qt::CaseInsensitive)
+                     || plainOut.contains(QStringLiteral("banner exchange"), Qt::CaseInsensitive)
+                     || plainOut.contains(QStringLiteral("127.0.0.1")),
+                 qPrintable(QStringLiteral("Unexpected ConPTY output: ") + plainOut));
+        QTRY_VERIFY_WITH_TIMEOUT(!sshErrMsg.isEmpty(), 2000);
+        sshSrc.close();
+        QVERIFY(!sshSrc.isConnected());
+    }
+#endif
+
+    // 3b. ConPTY CUP (ESC[row;colH) multi-line normalization preserves all lines cleanly
+    {
+        int row = 1;
+        const QByteArray rawConPty =
+            "\x1b[2J\x1b[1;1HWelcome to Linux\x1b[2;1HLast login: Mon\x1b[3;1Hroot@board:~# ";
+        const QByteArray norm = SshPtyTelemetrySource::normalizeConPtyChunk(rawConPty, &row);
+        const QList<QByteArray> lines = norm.split('\n');
+        QCOMPARE(lines.size(), 3);
+        QCOMPARE(ProtocolUtils::formatTerminalPlainText(lines.at(0)), QStringLiteral("Welcome to Linux"));
+        QCOMPARE(ProtocolUtils::formatTerminalPlainText(lines.at(1)), QStringLiteral("Last login: Mon"));
+        QCOMPARE(ProtocolUtils::formatTerminalPlainText(lines.at(2)), QStringLiteral("root@board:~# "));
+    }
+
+    // 3c. Live in-place terminal line updates (direct console typing + backspace)
+    {
+        SerialLogModel liveModel;
+        liveModel.setViewMode(QStringLiteral("ASCII"));
+        liveModel.appendEntry(SerialLogEntry{ QStringLiteral("10:00:00.000"), QStringLiteral("RX"),
+                                              QByteArray("root@board:~# "), {}, true });
+        QCOMPARE(liveModel.rowCount(), 1);
+        QVERIFY(liveModel.updateLastRawEntry(QStringLiteral("RX"), QByteArray("root@board:~# ls\b \ba")));
+        QCOMPARE(liveModel.rowCount(), 1);
+        QCOMPARE(liveModel.data(liveModel.index(0), SerialLogModel::DisplayTextRole).toString(),
+                 QStringLiteral("root@board:~# la"));
+    }
+
+    // 3d. SFTP client discovery, quoting, argument construction & ls -la parser
+    {
+#ifdef Q_OS_WIN
+        QVERIFY2(!SftpClient::detectSftpExecutable().isEmpty(), "Expected Windows OpenSSH sftp.exe");
+#endif
+        const QStringList sftpArgs = SftpClient::buildSftpArguments(sshParams);
+        QCOMPARE(sftpArgs.at(sftpArgs.indexOf(QStringLiteral("-P")) + 1), QStringLiteral("2222"));
+        QCOMPARE(sftpArgs.last(), QStringLiteral("root@192.168.1.50"));
+        QCOMPARE(SftpClient::quoteSftpPath(QStringLiteral("C:\\Users\\my dir\\app.bin"), true),
+                 QStringLiteral("\"C:/Users/my dir/app.bin\""));
+
+        const QString sampleLs = QStringLiteral(
+            "sftp> ls -la\n"
+            "drwxr-xr-x    4 root     root         4096 Dec 21 10:00 .\n"
+            "drwxr-xr-x   18 root     root         4096 Dec 21 09:00 ..\n"
+            "-rw-r--r--    1 root     root        12345 Jan  5  2025 my config.yaml\n"
+            "drwxr-xr-x    2 root     root         4096 Dec 21 10:01 logs\n"
+            "lrwxrwxrwx    1 root     root           12 Dec 21 10:02 latest -> app.bin\n"
+            "drwxr-xr-x    2 root     root         4096 Dec 21 09:50 bin\n");
+        const QVariantList entries = SftpClient::parseLsOutput(sampleLs);
+        QCOMPARE(entries.size(), 4);
+        // Directories sorted first alphabetically: bin, logs
+        QCOMPARE(entries.at(0).toMap().value(QStringLiteral("name")).toString(), QStringLiteral("bin"));
+        QCOMPARE(entries.at(0).toMap().value(QStringLiteral("isDir")).toBool(), true);
+        QCOMPARE(entries.at(1).toMap().value(QStringLiteral("name")).toString(), QStringLiteral("logs"));
+        // Symlink preserves target
+        QCOMPARE(entries.at(2).toMap().value(QStringLiteral("name")).toString(), QStringLiteral("latest"));
+        QCOMPARE(entries.at(2).toMap().value(QStringLiteral("isSymlink")).toBool(), true);
+        QCOMPARE(entries.at(2).toMap().value(QStringLiteral("linkTarget")).toString(), QStringLiteral("app.bin"));
+        // Filename with space preserved
+        QCOMPARE(entries.at(3).toMap().value(QStringLiteral("name")).toString(), QStringLiteral("my config.yaml"));
+        QCOMPARE(entries.at(3).toMap().value(QStringLiteral("size")).toLongLong(), 12345LL);
+    }
+
+    // 4. Unified Saved / Recent Sessions store across Serial, J-Link RTT & SSH
+    const QString testGroup = QStringLiteral("UnitTestTerminalSessions");
+    TerminalSessionStore store(testGroup);
+    store.clear();
+
+    const QString serialId = store.upsertSession(QVariantMap{
+        { QStringLiteral("type"), QStringLiteral("Serial") },
+        { QStringLiteral("config"), QVariantMap{
+            { QStringLiteral("portName"), QStringLiteral("COM7") },
+            { QStringLiteral("baudRate"), 921600 },
+            { QStringLiteral("dataBits"), 8 },
+            { QStringLiteral("stopBits"), 1 },
+            { QStringLiteral("parity"), 0 },
+            { QStringLiteral("flowControl"), 0 }
+        } }
+    });
+    QCOMPARE(serialId, QStringLiteral("serial:COM7"));
+
+    const QString rttId = store.upsertSession(QVariantMap{
+        { QStringLiteral("type"), QStringLiteral("J-Link RTT") },
+        { QStringLiteral("config"), QVariantMap{
+            { QStringLiteral("device"), QStringLiteral("HPM6264xEPx") },
+            { QStringLiteral("iface"), QStringLiteral("JTAG") },
+            { QStringLiteral("speedKhz"), 4000 },
+            { QStringLiteral("upChannel"), 0 },
+            { QStringLiteral("downChannel"), 0 },
+            { QStringLiteral("rttAddress"), QStringLiteral("0x9fec0") }
+        } }
+    });
+    QCOMPARE(rttId, QStringLiteral("rtt:HPM6264XEPX:JTAG"));
+
+    const QString sshId = store.upsertSession(QVariantMap{
+        { QStringLiteral("type"), QStringLiteral("SSH") },
+        { QStringLiteral("alias"), QStringLiteral("Lab Linux Board") },
+        { QStringLiteral("config"), QVariantMap{
+            { QStringLiteral("host"), QStringLiteral("192.168.1.50") },
+            { QStringLiteral("port"), 22 },
+            { QStringLiteral("username"), QStringLiteral("root") },
+            { QStringLiteral("rememberPassword"), true }
+        } }
+    }, QStringLiteral("S3cr3t!P@ss"), true);
+    QCOMPARE(sshId, QStringLiteral("ssh:root@192.168.1.50:22"));
+    QCOMPARE(store.count(), 3);
+
+    // Pin Serial -> moves to top ahead of newer SSH / RTT entries
+    QVERIFY(store.togglePin(serialId));
+    const QVariantList list1 = store.sessions();
+    QCOMPARE(list1.size(), 3);
+    QCOMPARE(list1.first().toMap().value(QStringLiteral("id")).toString(), serialId);
+    QCOMPARE(list1.first().toMap().value(QStringLiteral("pinned")).toBool(), true);
+
+    // Verify persistence across reload & DPAPI password reveal without leaking plaintext in config
+    TerminalSessionStore reloaded(testGroup);
+    reloaded.load();
+    QCOMPARE(reloaded.count(), 3);
+#ifdef Q_OS_WIN
+    QCOMPARE(reloaded.revealPassword(sshId), QStringLiteral("S3cr3t!P@ss"));
+#endif
+    for (const QVariant &v : reloaded.sessions()) {
+        const QVariantMap m = v.toMap();
+        if (m.value(QStringLiteral("id")).toString() == sshId) {
+            QCOMPARE(m.value(QStringLiteral("name")).toString(), QStringLiteral("Lab Linux Board"));
+            QVERIFY(!m.value(QStringLiteral("config")).toMap().contains(QStringLiteral("password")));
+            QVERIFY(!m.value(QStringLiteral("config")).toMap().contains(QStringLiteral("protectedPassword")));
+#ifdef Q_OS_WIN
+            QCOMPARE(m.value(QStringLiteral("hasSavedPassword")).toBool(), true);
+#endif
+        }
+    }
+
+    // Rename & forget password on re-upsert
+    QVERIFY(reloaded.rename(rttId, QStringLiteral("HPM Motor Board")));
+    reloaded.upsertSession(QVariantMap{
+        { QStringLiteral("type"), QStringLiteral("SSH") },
+        { QStringLiteral("config"), QVariantMap{
+            { QStringLiteral("host"), QStringLiteral("192.168.1.50") },
+            { QStringLiteral("port"), 22 },
+            { QStringLiteral("username"), QStringLiteral("root") },
+            { QStringLiteral("rememberPassword"), false }
+        } }
+    }, QString(), true);
+    QCOMPARE(reloaded.revealPassword(sshId), QString());
+
+    QVERIFY(reloaded.remove(rttId));
+    QCOMPARE(reloaded.count(), 2);
+    reloaded.clear();
 }
 
 QTEST_MAIN(TestWorkbench)

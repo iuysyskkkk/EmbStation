@@ -56,6 +56,8 @@ SerialViewModel::SerialViewModel(ExportService *exportService,
     m_rttFlushTimer.setSingleShot(true);
     connect(&m_rttFlushTimer, &QTimer::timeout, this, &SerialViewModel::onRttFlushTick);
 
+    m_sessionStore.load();
+
     m_rateTimer.setInterval(1000);
     connect(&m_rateTimer, &QTimer::timeout, this, &SerialViewModel::onRateTick);
     m_rateTimer.start();
@@ -142,6 +144,20 @@ bool SerialViewModel::openPort(const QString &portName,
     }
 
     setLastError(QString());
+    if (m_rttActive)
+        closePort();
+    if (m_transportMode != QStringLiteral("Serial")) {
+        m_transportMode = QStringLiteral("Serial");
+        emit transportModeChanged();
+    }
+    m_pendingSerialConfig = QVariantMap{
+        { QStringLiteral("portName"), trimmed },
+        { QStringLiteral("baudRate"), baudRate },
+        { QStringLiteral("dataBits"), dataBits },
+        { QStringLiteral("stopBits"), stopBits },
+        { QStringLiteral("parity"), parity },
+        { QStringLiteral("flowControl"), flowControl }
+    };
     const QString hint = m_portHints.value(trimmed);
     QMetaObject::invokeMethod(m_worker, "openPort", Qt::QueuedConnection,
                               Q_ARG(QString, trimmed),
@@ -188,6 +204,44 @@ void SerialViewModel::pickJLinkDll()
         setRttDllPath(p);
 }
 
+QVariantList SerialViewModel::savedSessions() const
+{
+    QVariantList out;
+    for (const QVariant &v : m_sessionStore.sessions()) {
+        if (v.toMap().value(QStringLiteral("type")).toString() != QStringLiteral("SSH"))
+            out.push_back(v);
+    }
+    return out;
+}
+
+void SerialViewModel::saveSessionProfile(const QVariantMap &profile)
+{
+    m_sessionStore.load();
+    if (!m_sessionStore.upsertSession(profile).isEmpty())
+        emit savedSessionsChanged();
+}
+
+void SerialViewModel::togglePinSession(const QString &id)
+{
+    m_sessionStore.load();
+    if (m_sessionStore.togglePin(id))
+        emit savedSessionsChanged();
+}
+
+void SerialViewModel::renameSession(const QString &id, const QString &newName)
+{
+    m_sessionStore.load();
+    if (m_sessionStore.rename(id, newName))
+        emit savedSessionsChanged();
+}
+
+void SerialViewModel::deleteSession(const QString &id)
+{
+    m_sessionStore.load();
+    if (m_sessionStore.remove(id))
+        emit savedSessionsChanged();
+}
+
 bool SerialViewModel::openJLinkRtt(const QString &device,
                                    const QString &iface,
                                    int speedKhz,
@@ -224,6 +278,14 @@ bool SerialViewModel::openJLinkRtt(const QString &device,
     m_rttDeviceName = dev;
     m_rttSessionLabel = QStringLiteral("RTT · %1 · Ch%2").arg(dev).arg(qBound(0, upChannel, 15));
     m_rttRxBuffer.clear();
+    m_pendingRttConfig = QVariantMap{
+        { QStringLiteral("device"), dev },
+        { QStringLiteral("iface"), params.value(QStringLiteral("interface")).toString() },
+        { QStringLiteral("speedKhz"), params.value(QStringLiteral("speedKhz")).toInt() },
+        { QStringLiteral("upChannel"), params.value(QStringLiteral("upChannel")).toInt() },
+        { QStringLiteral("downChannel"), params.value(QStringLiteral("downChannel")).toInt() },
+        { QStringLiteral("rttAddress"), rttAddress.trimmed() }
+    };
 
     QString err;
     if (!m_rttSource.open(params, &err)) {
@@ -232,6 +294,7 @@ bool SerialViewModel::openJLinkRtt(const QString &device,
     }
 
     m_rttActive = true;
+    setConnectionState(QStringLiteral("Connecting"));
     setLastError(QString());
     m_logModel.appendEntry(SerialLogEntry{
         nowTimestamp(),
@@ -282,6 +345,7 @@ void SerialViewModel::closePort()
         }
         m_rttActive = false;
         m_rttSource.close();
+        setConnectionState(QStringLiteral("Idle"));
         if (m_connected) {
             m_connected = false;
             m_activePort.clear();
@@ -324,6 +388,7 @@ bool SerialViewModel::sendText(const QString &text,
         setLastError(QStringLiteral("Port is not open"));
         return false;
     }
+
     bool ok = true;
     const QByteArray payload = buildPayload(text, asHex, newlineMode, checksumMode, &ok);
     if (!ok) {
@@ -476,6 +541,13 @@ void SerialViewModel::saveAutoSaveSettings() const
     s.endGroup();
 }
 
+QString SerialViewModel::currentAutoSaveTag() const
+{
+    if (m_rttActive)
+        return QStringLiteral("RTT_%1_Ch%2").arg(m_rttDeviceName).arg(m_rttSource.upChannel());
+    return QStringLiteral("%1_%2").arg(m_activePort).arg(m_activeBaudRate);
+}
+
 void SerialViewModel::setAutoSaveEnabled(bool enabled)
 {
     if (m_autoSaveEnabled == enabled)
@@ -483,12 +555,8 @@ void SerialViewModel::setAutoSaveEnabled(bool enabled)
     m_autoSaveEnabled = enabled;
     saveAutoSaveSettings();
     if (m_autoSaveEnabled) {
-        if (m_connected && !m_autoSaveFile.isOpen()) {
-            const QString tag = m_rttActive
-                ? QStringLiteral("RTT_%1_Ch%2").arg(m_rttDeviceName).arg(m_rttSource.upChannel())
-                : QStringLiteral("%1_%2").arg(m_activePort).arg(m_activeBaudRate);
-            startAutoSaveSession(tag);
-        }
+        if (m_connected && !m_autoSaveFile.isOpen())
+            startAutoSaveSession(currentAutoSaveTag());
     } else {
         stopAutoSaveSession();
     }
@@ -515,10 +583,7 @@ void SerialViewModel::pickAutoSaveDir()
         setAutoSaveDir(chosen);
         if (m_autoSaveEnabled && m_connected) {
             stopAutoSaveSession();
-            const QString tag = m_rttActive
-                ? QStringLiteral("RTT_%1_Ch%2").arg(m_rttDeviceName).arg(m_rttSource.upChannel())
-                : QStringLiteral("%1_%2").arg(m_activePort).arg(m_activeBaudRate);
-            startAutoSaveSession(tag);
+            startAutoSaveSession(currentAutoSaveTag());
         }
     }
 }
@@ -781,10 +846,21 @@ void SerialViewModel::onWorkerOpened(const QString &portName, int baudRate)
     m_connected = true;
     m_activePort = portName;
     m_activeBaudRate = baudRate;
+    setConnectionState(QStringLiteral("Connected"));
     setLastError(QString());
     emit connectedChanged();
     emit activePortChanged();
     startAutoSaveSession(QStringLiteral("%1_%2").arg(portName).arg(baudRate));
+
+    QVariantMap cfg = m_pendingSerialConfig;
+    cfg.insert(QStringLiteral("portName"), portName);
+    cfg.insert(QStringLiteral("baudRate"), baudRate);
+    m_sessionStore.load();
+    m_sessionStore.upsertSession(QVariantMap{
+        { QStringLiteral("type"), QStringLiteral("Serial") },
+        { QStringLiteral("config"), cfg }
+    });
+    emit savedSessionsChanged();
 }
 
 void SerialViewModel::onWorkerClosed(const QString &portName, const QString &reason)
@@ -793,6 +869,7 @@ void SerialViewModel::onWorkerClosed(const QString &portName, const QString &rea
     stopAutoSaveSession();
     m_connected = false;
     m_activePort.clear();
+    setConnectionState(QStringLiteral("Idle"));
     if (!reason.isEmpty())
         setLastError(reason);
     emit connectedChanged();
@@ -808,16 +885,26 @@ void SerialViewModel::onRttConnectedChanged(bool isConn)
     if (isConn) {
         m_activePort = m_rttSessionLabel;
         m_activeBaudRate = 0;
+        setConnectionState(QStringLiteral("Connected"));
         setLastError(QString());
         startAutoSaveSession(QStringLiteral("RTT_%1_Ch%2").arg(m_rttDeviceName).arg(m_rttSource.upChannel()));
         recordLogEntry(SerialLogEntry{ nowTimestamp(), QStringLiteral("INFO"), {},
                                        QStringLiteral("Connected: %1").arg(m_rttSource.endpointSummary()), false });
+        if (!m_pendingRttConfig.isEmpty()) {
+            m_sessionStore.load();
+            m_sessionStore.upsertSession(QVariantMap{
+                { QStringLiteral("type"), QStringLiteral("J-Link RTT") },
+                { QStringLiteral("config"), m_pendingRttConfig }
+            });
+            emit savedSessionsChanged();
+        }
     } else {
         m_rttFlushTimer.stop();
         onRttFlushTick();
         stopAutoSaveSession();
         m_rttActive = false;
         m_activePort.clear();
+        setConnectionState(QStringLiteral("Idle"));
     }
     emit connectedChanged();
     emit activePortChanged();
@@ -877,6 +964,7 @@ void SerialViewModel::onRttError(const QString &message)
     if (!m_connected && m_rttActive) {
         m_rttActive = false;
         m_rttSource.close();
+        setConnectionState(QStringLiteral("Idle"));
     }
 }
 
@@ -949,4 +1037,11 @@ void SerialViewModel::setLastError(const QString &error)
     if (m_lastError == error) return;
     m_lastError = error;
     emit lastErrorChanged();
+}
+
+void SerialViewModel::setConnectionState(const QString &state)
+{
+    if (m_connectionState == state) return;
+    m_connectionState = state;
+    emit connectionStateChanged();
 }

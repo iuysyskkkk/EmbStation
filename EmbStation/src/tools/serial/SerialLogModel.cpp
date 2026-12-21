@@ -356,6 +356,30 @@ void SerialLogModel::appendBatchUnpaused(const QVector<SerialLogEntry> &batch)
     emit countChanged();
 }
 
+bool SerialLogModel::updateLastRawEntry(const QString &tag, const QByteArray &rawBytes)
+{
+    if (m_paused || m_entries.empty())
+        return false;
+    SerialLogEntry &last = m_entries.back();
+    if (!last.hasRawBytes || last.tag != tag)
+        return false;
+
+    last.rawBytes = rawBytes;
+    const int lastEntryIdx = static_cast<int>(m_entries.size()) - 1;
+    if (!m_visibleIndices.isEmpty() && m_visibleIndices.back() == lastEntryIdx) {
+        const int visRow = m_visibleIndices.size() - 1;
+        emit dataChanged(index(visRow), index(visRow), {
+            DisplayTextRole,
+            HexTextRole,
+            AsciiTextRole,
+            ByteLengthRole,
+            FormattedLineRole,
+            StyledTextRole
+        });
+    }
+    return true;
+}
+
 void SerialLogModel::clear()
 {
     beginResetModel();

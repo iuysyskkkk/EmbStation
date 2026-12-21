@@ -186,6 +186,9 @@ ApplicationWindow {
             serialapp.setFrameTimeoutMs(appUiSettings.serialFrameTimeoutMs)
             serialapp.setBatchFlushMs(appUiSettings.serialBatchFlushMs)
         }
+        if (typeof sshapp !== "undefined" && sshapp) {
+            sshapp.logModel.maxEntries = appUiSettings.serialMaxLogEntries
+        }
         if (bleapp) {
             bleapp.setConnectTimeoutMs(appUiSettings.bleConnectTimeoutMs)
             bleapp.setAutoReconnect(appUiSettings.bleAutoReconnect)

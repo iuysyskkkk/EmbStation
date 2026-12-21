@@ -27,6 +27,9 @@ SOURCES += \
     src/transport/StreamTransports.cpp \
     src/transport/JLinkSessionHub.cpp \
     src/transport/UsbTransports.cpp \
+    src/transport/SshTransport.cpp \
+    src/transport/SftpClient.cpp \
+    src/transport/TerminalSessionStore.cpp \
     src/tools/ble/GattUuidRegistry.cpp \
     src/tools/ble/BleAdvParser.cpp \
     src/tools/ble/WinRtBleAdvWatcher.cpp \
@@ -35,6 +38,7 @@ SOURCES += \
     src/tools/serial/SerialLogModel.cpp \
     src/tools/serial/SerialWorker.cpp \
     src/tools/serial/SerialViewModel.cpp \
+    src/tools/ssh/SshViewModel.cpp \
     src/tools/scope/TelemetryProtocol.cpp \
     src/tools/scope/PluggableCodecs.cpp \
     src/tools/scope/TelemetrySource.cpp \
@@ -62,6 +66,9 @@ HEADERS += \
     src/transport/StreamTransports.h \
     src/transport/JLinkSessionHub.h \
     src/transport/UsbTransports.h \
+    src/transport/SshTransport.h \
+    src/transport/SftpClient.h \
+    src/transport/TerminalSessionStore.h \
     src/tools/ble/GattUuidRegistry.h \
     src/tools/ble/BleAdvParser.h \
     src/tools/ble/WinRtBleAdvWatcher.h \
@@ -70,6 +77,7 @@ HEADERS += \
     src/tools/serial/SerialLogModel.h \
     src/tools/serial/SerialWorker.h \
     src/tools/serial/SerialViewModel.h \
+    src/tools/ssh/SshViewModel.h \
     src/tools/scope/ScopeTypes.h \
     src/tools/scope/TelemetryProtocol.h \
     src/tools/scope/PluggableCodecs.h \

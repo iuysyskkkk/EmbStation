@@ -14,6 +14,7 @@ AppBootstrap::AppBootstrap(QObject *parent)
     , m_toolRegistry(this)
     , m_bleVm(&m_exportService, &m_clipboard, this)
     , m_serialVm(&m_exportService, &m_clipboard, this)
+    , m_sshVm(&m_exportService, &m_clipboard, this)
     , m_scopeVm(&m_exportService, &m_clipboard, this)
     , m_protocolCalcVm(&m_clipboard, this)
     , m_fwDiffVm(&m_exportService, &m_clipboard, this)
@@ -59,6 +60,17 @@ void AppBootstrap::registerTools()
         QStringLiteral("COM"),
         QStringLiteral("qrc:/tools/serial/SerialToolPage.qml"),
         QStringLiteral("Closed"),
+        false
+    });
+
+    m_toolRegistry.registerTool({
+        QStringLiteral("ssh"),
+        QStringLiteral("SSH Terminal"),
+        QStringLiteral("Interactive SSH & SFTP File Browser"),
+        QStringLiteral("Connect"),
+        QStringLiteral("SSH"),
+        QStringLiteral("qrc:/tools/ssh/SshToolPage.qml"),
+        QStringLiteral("Idle"),
         false
     });
 
@@ -133,10 +145,17 @@ void AppBootstrap::bindToolStatuses()
 
     auto syncSerialStatus = [this]() {
         if (m_serialVm.connected()) {
-            const QString label = (m_serialVm.activeBaudRate() > 0)
-                                      ? QStringLiteral("%1 · %2").arg(m_serialVm.activePort()).arg(m_serialVm.activeBaudRate())
-                                      : m_serialVm.activePort();
-            m_toolRegistry.updateToolStatus(QStringLiteral("serial"), label, true);
+            const QString phase = m_serialVm.connectionState();
+            QString label;
+            if (phase == QStringLiteral("Connecting"))
+                label = QStringLiteral("Connecting...");
+            else if (phase == QStringLiteral("Authenticating"))
+                label = QStringLiteral("Auth...");
+            else if (m_serialVm.activeBaudRate() > 0)
+                label = QStringLiteral("%1 · %2").arg(m_serialVm.activePort()).arg(m_serialVm.activeBaudRate());
+            else
+                label = m_serialVm.activePort();
+            m_toolRegistry.updateToolStatus(QStringLiteral("serial"), label, phase == QStringLiteral("Connected"));
         } else {
             m_toolRegistry.updateToolStatus(QStringLiteral("serial"), QStringLiteral("Closed"), false);
         }
@@ -144,6 +163,25 @@ void AppBootstrap::bindToolStatuses()
 
     connect(&m_serialVm, &SerialViewModel::connectedChanged, this, syncSerialStatus);
     connect(&m_serialVm, &SerialViewModel::activePortChanged, this, syncSerialStatus);
+    connect(&m_serialVm, &SerialViewModel::connectionStateChanged, this, syncSerialStatus);
+
+    auto syncSshStatus = [this]() {
+        if (m_sshVm.connected()) {
+            const QString phase = m_sshVm.connectionState();
+            QString label = m_sshVm.activeHostLabel();
+            if (phase == QStringLiteral("Connecting"))
+                label = QStringLiteral("Connecting...");
+            else if (phase == QStringLiteral("Authenticating"))
+                label = QStringLiteral("Auth...");
+            m_toolRegistry.updateToolStatus(QStringLiteral("ssh"), label, phase == QStringLiteral("Connected"));
+        } else {
+            m_toolRegistry.updateToolStatus(QStringLiteral("ssh"), QStringLiteral("Idle"), false);
+        }
+    };
+
+    connect(&m_sshVm, &SshViewModel::connectedChanged, this, syncSshStatus);
+    connect(&m_sshVm, &SshViewModel::activeHostChanged, this, syncSshStatus);
+    connect(&m_sshVm, &SshViewModel::connectionStateChanged, this, syncSshStatus);
 
     connect(&m_scopeVm, &ScopeViewModel::runtimeStateChanged, this, [this]() {
         if (m_scopeVm.connected()) {
@@ -198,6 +236,7 @@ void AppBootstrap::initialize(QQmlApplicationEngine &engine)
     ctx->setContextProperty("windowAppearance", &m_windowAppearance);
     ctx->setContextProperty("bleapp", &m_bleVm);
     ctx->setContextProperty("serialapp", &m_serialVm);
+    ctx->setContextProperty("sshapp", &m_sshVm);
     ctx->setContextProperty("scopeapp", &m_scopeVm);
     ctx->setContextProperty("protocolCalc", &m_protocolCalcVm);
     ctx->setContextProperty("fwDiff", &m_fwDiffVm);

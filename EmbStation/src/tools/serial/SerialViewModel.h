@@ -11,6 +11,7 @@
 #include "SerialLogModel.h"
 #include "SerialWorker.h"
 #include "transport/JLinkSessionHub.h"
+#include "transport/TerminalSessionStore.h"
 
 class ClipboardHelper;
 class ExportService;
@@ -42,6 +43,8 @@ class SerialViewModel : public QObject
     Q_PROPERTY(QString transportMode READ transportMode WRITE setTransportMode NOTIFY transportModeChanged)
     Q_PROPERTY(QString rttDllPath READ rttDllPath WRITE setRttDllPath NOTIFY rttConfigChanged)
     Q_PROPERTY(bool rttDllDetected READ rttDllDetected NOTIFY rttConfigChanged)
+    Q_PROPERTY(QString connectionState READ connectionState NOTIFY connectionStateChanged)
+    Q_PROPERTY(QVariantList savedSessions READ savedSessions NOTIFY savedSessionsChanged)
 
 public:
     explicit SerialViewModel(ExportService *exportService,
@@ -75,6 +78,8 @@ public:
     QString transportMode() const { return m_transportMode; }
     QString rttDllPath() const { return m_rttDllPath; }
     bool rttDllDetected() const { return !m_rttDllPath.isEmpty(); }
+    QString connectionState() const { return m_connectionState; }
+    QVariantList savedSessions() const;
 
     void setTransportMode(const QString &mode);
     void setRttDllPath(const QString &path);
@@ -97,6 +102,10 @@ public:
                                   const QString &dllPath = QString());
     Q_INVOKABLE void setRttChannels(int upChannel, int downChannel);
     Q_INVOKABLE void pickJLinkDll();
+    Q_INVOKABLE void saveSessionProfile(const QVariantMap &profile);
+    Q_INVOKABLE void togglePinSession(const QString &id);
+    Q_INVOKABLE void renameSession(const QString &id, const QString &newName);
+    Q_INVOKABLE void deleteSession(const QString &id);
     Q_INVOKABLE void closePort();
     Q_INVOKABLE bool sendText(const QString &text,
                               bool asHex,
@@ -140,6 +149,8 @@ signals:
     void lastErrorChanged();
     void transportModeChanged();
     void rttConfigChanged();
+    void connectionStateChanged();
+    void savedSessionsChanged();
     void exportFinished(bool ok, const QString &path, const QString &error);
 
 private slots:
@@ -158,6 +169,8 @@ private slots:
 
 private:
     void setLastError(const QString &error);
+    void setConnectionState(const QString &state);
+    QString currentAutoSaveTag() const;
     void loadAutoSaveSettings();
     void saveAutoSaveSettings() const;
     QString defaultAutoSaveDir() const;
@@ -213,6 +226,7 @@ private:
 
     // Native SEGGER J-Link RTT Viewer backend (replaces standalone RTT Viewer)
     QString m_transportMode = QStringLiteral("Serial");
+    QString m_connectionState = QStringLiteral("Idle");
     QString m_rttDllPath;
     QString m_rttDeviceName;
     QString m_rttSessionLabel;
@@ -221,6 +235,11 @@ private:
     QByteArray m_rttRxBuffer;
     QTimer m_rttFlushTimer;
     QFile m_rttCaptureFile;
+
+    // Saved & recent devices for Serial / J-Link RTT
+    TerminalSessionStore m_sessionStore;
+    QVariantMap m_pendingSerialConfig;
+    QVariantMap m_pendingRttConfig;
 };
 
 #endif // SERIALVIEWMODEL_H

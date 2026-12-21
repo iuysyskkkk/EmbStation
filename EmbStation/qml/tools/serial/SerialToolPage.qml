@@ -10,6 +10,7 @@ Page {
 
     readonly property bool connected: typeof serialapp !== "undefined" && serialapp && serialapp.connected
     readonly property var logModel: typeof serialapp !== "undefined" && serialapp ? serialapp.logModel : null
+    readonly property bool isRttMode: typeof serialapp !== "undefined" && serialapp && serialapp.transportMode === "J-Link RTT"
 
     property bool periodicSending: false
     property bool autoScrollLog: true
@@ -25,6 +26,7 @@ Page {
     property int historyIndex: -1
     property string historyDraft: ""
     property bool historyDraftHex: false
+    property string sessionTypeFilter: "All"
 
     readonly property bool hexValid: !txHexMode.checked || !serialapp || serialapp.validateHex(sendArea.text)
     readonly property int previewBytes: serialapp
@@ -35,6 +37,18 @@ Page {
                                               ? serialapp.previewChecksumHex(sendArea.text, txHexMode.checked,
                                                                              newlineCombo.currentText, checksumCombo.currentText)
                                               : ""
+
+    readonly property var filteredSavedSessions: {
+        if (!serialapp || !serialapp.savedSessions) return []
+        var list = serialapp.savedSessions
+        if (sessionTypeFilter === "All") return list
+        var out = []
+        for (var i = 0; i < list.length; ++i) {
+            if (list[i].type === sessionTypeFilter)
+                out.push(list[i])
+        }
+        return out
+    }
 
     Settings {
         id: serialUiSettings
@@ -191,7 +205,8 @@ Page {
         var ok = serialapp.sendText(payloadText, asHex,
                                     newlineCombo.currentText, checksumCombo.currentText)
         if (ok) {
-            if (addToHistory !== false) recordSendHistory(payloadText, asHex)
+            if (addToHistory !== false && payloadText.trim() !== "")
+                recordSendHistory(payloadText, asHex)
             if (clearAfter) {
                 sendArea.text = ""
                 historyIndex = -1
@@ -469,6 +484,101 @@ Page {
         }
     }
 
+    function applySavedSession(session, autoConnect) {
+        if (!session || !serialapp) return
+        if (connected) {
+            if (!autoConnect) {
+                setToast("Disconnect first to switch target", true)
+                return
+            }
+            serialapp.closePort()
+        }
+
+        var cfg = session.config || {}
+        var t = session.type || "Serial"
+        serialapp.transportMode = t
+        serialUiSettings.lastTransportMode = t
+
+        if (t === "J-Link RTT") {
+            serialUiSettings.lastRttDevice = cfg.device || ""
+            serialUiSettings.lastRttIfaceIdx = ((cfg.iface || "SWD").toUpperCase() === "JTAG") ? 1 : 0
+            serialUiSettings.lastRttSpeed = String(cfg.speedKhz || 4000)
+            serialUiSettings.lastRttUpCh = Number(cfg.upChannel || 0)
+            serialUiSettings.lastRttDownCh = Number(cfg.downChannel || 0)
+            serialUiSettings.lastRttAddr = cfg.rttAddress || ""
+            serialRttBar.applyRecentItem({
+                device: serialUiSettings.lastRttDevice,
+                iface: serialUiSettings.lastRttIfaceIdx === 1 ? "JTAG" : "SWD",
+                speedKhz: Number(serialUiSettings.lastRttSpeed) || 4000,
+                rttAddress: serialUiSettings.lastRttAddr
+            })
+        } else {
+            var pName = cfg.portName || ""
+            serialUiSettings.lastPort = pName
+            serialapp.refreshPorts()
+            var pIdx = serialapp.indexOfPort(pName)
+            if (pIdx >= 0) portCombo.currentIndex = pIdx
+            baudCombo.editText = String(cfg.baudRate || 115200)
+            var bIdx = baudCombo.find(baudCombo.editText)
+            if (bIdx >= 0) baudCombo.currentIndex = bIdx
+            var dbIdx = dataBitsCombo.find(String(cfg.dataBits || 8))
+            if (dbIdx >= 0) dataBitsCombo.currentIndex = dbIdx
+            var sbIdx = stopBitsCombo.find(String(cfg.stopBits || 1))
+            if (sbIdx >= 0) stopBitsCombo.currentIndex = sbIdx
+            parityCombo.currentIndex = Math.max(0, Math.min(4, Number(cfg.parity || 0)))
+            flowCombo.currentIndex = Math.max(0, Math.min(2, Number(cfg.flowControl || 0)))
+            serialUiSettings.lastBaud = baudCombo.editText
+            serialUiSettings.lastDataBitsIdx = dataBitsCombo.currentIndex
+            serialUiSettings.lastStopBitsIdx = stopBitsCombo.currentIndex
+            serialUiSettings.lastParityIdx = parityCombo.currentIndex
+            serialUiSettings.lastFlowIdx = flowCombo.currentIndex
+        }
+
+        if (autoConnect) {
+            connConfigPopup.close()
+            toggleSerialConnect()
+        } else {
+            setToast("Loaded " + (session.name || t), false)
+        }
+    }
+
+    function saveCurrentFormAsSession() {
+        if (!serialapp) return
+        if (isRttMode) {
+            var dev = (serialRttBar.currentDeviceText || "").trim()
+            if (dev === "") { setToast("Enter J-Link target Device first", true); return }
+            serialapp.saveSessionProfile({
+                type: "J-Link RTT",
+                pinned: true,
+                config: {
+                    device: dev,
+                    iface: serialRttBar.currentIfaceText || "SWD",
+                    speedKhz: serialRttBar.currentSpeedKhz || 4000,
+                    upChannel: serialRttBar.currentUpChannel,
+                    downChannel: serialRttBar.currentDownChannel,
+                    rttAddress: (serialRttBar.currentRttAddressText || "").trim()
+                }
+            })
+            setToast("Saved & pinned RTT target " + dev, false)
+        } else {
+            var pName = currentPortName()
+            if (pName === "") { setToast("Select a serial port first", true); return }
+            serialapp.saveSessionProfile({
+                type: "Serial",
+                pinned: true,
+                config: {
+                    portName: pName,
+                    baudRate: Number(baudCombo.editText || baudCombo.currentText) || 115200,
+                    dataBits: Number(dataBitsCombo.currentText) || 8,
+                    stopBits: Number(stopBitsCombo.currentText) || 1,
+                    parity: parityCombo.currentIndex,
+                    flowControl: flowCombo.currentIndex
+                }
+            })
+            setToast("Saved & pinned " + pName, false)
+        }
+    }
+
     function toggleSerialConnect() {
         if (connected) {
             serialapp.closePort()
@@ -549,14 +659,14 @@ Page {
                             font.pixelSize: 11
                             text: (connected ? "● " : "⚙ ") + serialPage.compactConnSummary + " ▾"
                             ToolTip.visible: hovered && !connConfigPopup.visible
-                            ToolTip.text: "Configure Serial / J-Link RTT target, speed, channels & lines"
+                            ToolTip.text: "Configure Serial / J-Link RTT & Saved Devices"
                             onClicked: connConfigPopup.open()
 
                             Popup {
                                 id: connConfigPopup
                                 x: 0
                                 y: parent.height + 6
-                                width: Math.min(560, Math.max(430, serialPage.width - 28))
+                                width: Math.min(580, Math.max(450, serialPage.width - 28))
                                 padding: 12
                                 closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent
 
@@ -572,12 +682,13 @@ Page {
 
                                     RowLayout {
                                         Layout.fillWidth: true
+                                        Layout.fillHeight: false
                                         spacing: 8
                                         AppleSegmentedControl {
                                             id: serialTransportSeg
                                             enabled: !connected
                                             model: ["Serial", "J-Link RTT"]
-                                            currentIndex: (serialapp && serialapp.transportMode === "J-Link RTT") ? 1 : 0
+                                            currentIndex: isRttMode ? 1 : 0
                                             onSelected: function(idx, text) {
                                                 var nextMode = (idx === 1) ? "J-Link RTT" : "Serial"
                                                 if (serialapp) serialapp.transportMode = nextMode
@@ -599,7 +710,7 @@ Page {
 
                                     // COM / UART Serial Settings
                                     Flow {
-                                        visible: !serialapp || serialapp.transportMode !== "J-Link RTT"
+                                        visible: !isRttMode
                                         Layout.fillWidth: true
                                         spacing: 6
 
@@ -664,7 +775,7 @@ Page {
                                     // Native SEGGER J-Link RTT Settings (all fields visible inside popover; Up/Down live-switchable)
                                     JLinkRttConfigBar {
                                         id: serialRttBar
-                                        visible: serialapp && serialapp.transportMode === "J-Link RTT"
+                                        visible: isRttMode
                                         Layout.fillWidth: true
                                         allowSharedReuse: false
                                         controlsEnabled: !connected
@@ -698,22 +809,214 @@ Page {
 
                                     RowLayout {
                                         Layout.fillWidth: true
+                                        Layout.fillHeight: false
+                                        spacing: 6
+
                                         Label {
                                             Layout.fillWidth: true
                                             text: connected
-                                                  ? "Connected (RTT Up/Down channels switch live without reconnect)"
-                                                  : "Configure target and click Connect"
+                                                  ? (isRttMode
+                                                     ? "Connected (RTT Up/Down channels switch live)"
+                                                     : "Connected — click Disconnect to change target")
+                                                  : "Auto-saved to Recent Devices upon connect"
                                             font.pixelSize: 11
                                             color: AppleTheme.textTertiary
                                             elide: Text.ElideRight
                                         }
                                         AppleButton {
+                                            visible: !connected
+                                            variant: "secondary"
+                                            Layout.preferredWidth: 72
+                                            text: "★ Save"
+                                            ToolTip.visible: hovered
+                                            ToolTip.text: "Save & pin current target to Saved Devices"
+                                            onClicked: saveCurrentFormAsSession()
+                                        }
+                                        AppleButton {
                                             variant: connected ? "danger" : "primary"
-                                            implicitWidth: 96
+                                            Layout.preferredWidth: 96
                                             text: connected ? "Disconnect" : "Connect"
                                             onClicked: {
                                                 toggleSerialConnect()
                                                 connConfigPopup.close()
+                                            }
+                                        }
+                                    }
+
+                                    Rectangle { Layout.fillWidth: true; height: 1; color: AppleTheme.hairline }
+
+                                    // ── Saved & Recent Devices (Serial · J-Link RTT) ──
+                                    ColumnLayout {
+                                        Layout.fillWidth: true
+                                        Layout.fillHeight: false
+                                        spacing: 6
+
+                                        RowLayout {
+                                            Layout.fillWidth: true
+                                            Layout.fillHeight: false
+                                            spacing: 6
+
+                                            Label {
+                                                text: "Saved & Recent Devices (" + filteredSavedSessions.length + ")"
+                                                font.pixelSize: 11
+                                                font.bold: true
+                                                color: AppleTheme.textSecondary
+                                            }
+                                            Item { Layout.fillWidth: true }
+                                            Repeater {
+                                                model: [
+                                                    { key: "All", label: "All" },
+                                                    { key: "Serial", label: "COM" },
+                                                    { key: "J-Link RTT", label: "RTT" }
+                                                ]
+                                                delegate: Rectangle {
+                                                    readonly property bool sel: sessionTypeFilter === modelData.key
+                                                    implicitWidth: fLbl.implicitWidth + 12
+                                                    height: 20
+                                                    radius: 10
+                                                    color: sel ? AppleTheme.accentTint : "transparent"
+                                                    border.width: 1
+                                                    border.color: sel ? AppleTheme.accent : AppleTheme.hairline
+                                                    Label {
+                                                        id: fLbl
+                                                        anchors.centerIn: parent
+                                                        text: modelData.label
+                                                        font.family: AppleTheme.fontMono
+                                                        font.pixelSize: 10
+                                                        font.bold: sel
+                                                        color: sel ? AppleTheme.accent : AppleTheme.textTertiary
+                                                    }
+                                                    MouseArea {
+                                                        anchors.fill: parent
+                                                        cursorShape: Qt.PointingHandCursor
+                                                        onClicked: sessionTypeFilter = modelData.key
+                                                    }
+                                                }
+                                            }
+                                        }
+
+                                        Rectangle {
+                                            Layout.fillWidth: true
+                                            Layout.preferredHeight: filteredSavedSessions.length === 0
+                                                                    ? 40
+                                                                    : Math.min(200, filteredSavedSessions.length * 40 + 6)
+                                            radius: AppleTheme.radiusSm
+                                            color: AppleTheme.surfaceSubtle
+                                            border.width: 1
+                                            border.color: AppleTheme.hairline
+
+                                            Label {
+                                                anchors.centerIn: parent
+                                                visible: filteredSavedSessions.length === 0
+                                                text: "No saved devices yet — connect any Serial, RTT, or SSH target."
+                                                font.pixelSize: 11
+                                                color: AppleTheme.textTertiary
+                                            }
+
+                                            ListView {
+                                                id: savedSessionsList
+                                                anchors.fill: parent
+                                                anchors.margins: 3
+                                                visible: filteredSavedSessions.length > 0
+                                                clip: true
+                                                model: filteredSavedSessions
+                                                spacing: 2
+                                                ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+
+                                                delegate: Rectangle {
+                                                    readonly property var sess: modelData
+                                                    width: savedSessionsList.width - 4
+                                                    height: 36
+                                                    radius: 6
+                                                    color: sessRowMouse.containsMouse ? AppleTheme.surfaceHover : "transparent"
+
+                                                    MouseArea {
+                                                        id: sessRowMouse
+                                                        anchors.fill: parent
+                                                        hoverEnabled: true
+                                                        cursorShape: Qt.PointingHandCursor
+                                                        onClicked: applySavedSession(sess, false)
+                                                        onDoubleClicked: applySavedSession(sess, true)
+                                                    }
+
+                                                    RowLayout {
+                                                        anchors.fill: parent
+                                                        anchors.leftMargin: 8
+                                                        anchors.rightMargin: 6
+                                                        spacing: 6
+
+                                                        Rectangle {
+                                                            Layout.preferredWidth: 34
+                                                            Layout.preferredHeight: 18
+                                                            radius: 4
+                                                            color: sess.type === "SSH" ? AppleTheme.purpleTint
+                                                                 : (sess.type === "J-Link RTT" ? AppleTheme.accentTint : AppleTheme.successTint)
+                                                            Label {
+                                                                anchors.centerIn: parent
+                                                                text: sess.type === "SSH" ? "SSH"
+                                                                    : (sess.type === "J-Link RTT" ? "RTT" : "COM")
+                                                                font.family: AppleTheme.fontMono
+                                                                font.pixelSize: 9
+                                                                font.bold: true
+                                                                color: sess.type === "SSH" ? AppleTheme.purple
+                                                                     : (sess.type === "J-Link RTT" ? AppleTheme.accent : AppleTheme.success)
+                                                            }
+                                                        }
+
+                                                        ColumnLayout {
+                                                            Layout.fillWidth: true
+                                                            spacing: 0
+                                                            Label {
+                                                                Layout.fillWidth: true
+                                                                text: sess.name || sess.id
+                                                                font.pixelSize: 12
+                                                                font.weight: Font.DemiBold
+                                                                color: AppleTheme.textPrimary
+                                                                elide: Text.ElideRight
+                                                            }
+                                                            Label {
+                                                                Layout.fillWidth: true
+                                                                text: sess.subtitle || ""
+                                                                font.family: AppleTheme.fontMono
+                                                                font.pixelSize: 10
+                                                                color: AppleTheme.textTertiary
+                                                                elide: Text.ElideRight
+                                                            }
+                                                        }
+
+                                                        AppleButton {
+                                                            variant: "ghost"
+                                                            pill: false
+                                                            Layout.preferredWidth: 24
+                                                            implicitHeight: 24
+                                                            text: sess.pinned ? "★" : "☆"
+                                                            font.pixelSize: 12
+                                                            ToolTip.visible: hovered
+                                                            ToolTip.text: sess.pinned ? "Unpin favorite" : "Pin to top"
+                                                            onClicked: if (serialapp) serialapp.togglePinSession(sess.id)
+                                                        }
+
+                                                        AppleButton {
+                                                            variant: "tinted"
+                                                            Layout.preferredWidth: 64
+                                                            implicitHeight: 24
+                                                            font.pixelSize: 10
+                                                            text: "Connect"
+                                                            onClicked: applySavedSession(sess, true)
+                                                        }
+
+                                                        AppleButton {
+                                                            variant: "ghost"
+                                                            pill: false
+                                                            Layout.preferredWidth: 22
+                                                            implicitHeight: 24
+                                                            text: "×"
+                                                            ToolTip.visible: hovered
+                                                            ToolTip.text: "Remove from history"
+                                                            onClicked: if (serialapp) serialapp.deleteSession(sess.id)
+                                                        }
+                                                    }
+                                                }
                                             }
                                         }
                                     }
@@ -1065,7 +1368,7 @@ Page {
                             text: connected
                                   ? ("Listening on " + serialapp.activePort
                                      + (serialapp.activeBaudRate > 0 ? (" · " + serialapp.activeBaudRate + " bps") : ""))
-                                  : "Choose a port or J-Link RTT target above and click Connect."
+                                  : "Choose a Serial port or J-Link RTT target above and click Connect."
                             font.family: AppleTheme.fontSans
                             font.pixelSize: 13
                             color: AppleTheme.textTertiary
@@ -1420,7 +1723,7 @@ Page {
 
                     Rectangle { width: 1; height: 18; y: 5; color: AppleTheme.hairline }
 
-                    // Inline TX Options (uses the open space directly above the command bar — zero popup needed!)
+                    // Inline TX Options (Serial/RTT)
                     Row {
                         spacing: 5
                         height: AppleTheme.controlHeight

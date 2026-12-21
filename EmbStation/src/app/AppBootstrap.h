@@ -13,6 +13,7 @@
 #include "tools/ble/BleViewModel.h"
 #include "tools/scope/ScopeViewModel.h"
 #include "tools/serial/SerialViewModel.h"
+#include "tools/ssh/SshViewModel.h"
 #include "tools/utility/crypto/CryptoCalcViewModel.h"
 #include "tools/utility/firmware_diff/FirmwareDiffViewModel.h"
 #include "tools/utility/protocol/ProtocolCalcViewModel.h"
@@ -35,6 +36,7 @@ private:
     ToolRegistry m_toolRegistry;
     BleViewModel m_bleVm;
     SerialViewModel m_serialVm;
+    SshViewModel m_sshVm;
     ScopeViewModel m_scopeVm;
     ProtocolCalcViewModel m_protocolCalcVm;
     FirmwareDiffViewModel m_fwDiffVm;

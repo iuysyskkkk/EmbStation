@@ -1,0 +1,1325 @@
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+import QtCore
+import AppleTheme 1.0
+import "qrc:/components"
+import "qrc:/tools/serial"
+
+Page {
+    id: sshPage
+
+    readonly property bool connected: typeof sshapp !== "undefined" && sshapp && sshapp.connected
+    readonly property var logModel: typeof sshapp !== "undefined" && sshapp ? sshapp.logModel : null
+    readonly property string connPhase: (typeof sshapp !== "undefined" && sshapp) ? sshapp.connectionState : "Idle"
+    readonly property bool sshWaitingPwd: typeof sshapp !== "undefined" && sshapp && sshapp.sshAwaitingPassword
+
+    property bool autoScrollLog: true
+    property bool programmaticScroll: false
+    property real lastLogContentY: 0
+    property string actionMessage: ""
+    property bool actionIsError: false
+    property bool showSshPassword: false
+    property bool sftpDrawerOpen: false
+    property real sftpDrawerWidth: 292
+    property bool cursorBlinkOn: true
+
+    Settings {
+        id: sshUiSettings
+        category: "SshTools"
+        property string lastSshHost: ""
+        property string lastSshPort: "22"
+        property string lastSshUser: "root"
+        property string lastSshKeyPath: ""
+        property string lastSshAlias: ""
+        property bool lastSshRememberPwd: false
+        property bool lastShowTimestamp: false
+    }
+
+    Timer {
+        id: cursorBlinkTimer
+        interval: 530
+        repeat: true
+        running: connected && terminalKeySink.activeFocus
+        onTriggered: cursorBlinkOn = !cursorBlinkOn
+        onRunningChanged: cursorBlinkOn = true
+    }
+
+    Timer {
+        id: toastAutoHideTimer
+        interval: 3500
+        onTriggered: {
+            if (!actionIsError)
+                actionMessage = ""
+        }
+    }
+
+    function setToast(msg, isErr) {
+        actionMessage = msg
+        actionIsError = !!isErr
+        if (msg !== "" && !isErr)
+            toastAutoHideTimer.restart()
+        else
+            toastAutoHideTimer.stop()
+    }
+
+    function focusTerminal() {
+        Qt.callLater(function() {
+            if (terminalKeySink)
+                terminalKeySink.forceActiveFocus()
+        })
+    }
+
+    function scrollToBottom() {
+        if (!logListView || logListView.count <= 0) return
+        programmaticScroll = true
+        logListView.positionViewAtEnd()
+        lastLogContentY = logListView.contentY
+        programmaticScroll = false
+    }
+
+    function pasteClipboardToTerminal() {
+        if (!sshapp || !connected) return
+        var clip = sshapp.readClipboardText()
+        if (clip && clip !== "") {
+            clip = clip.replace(/\r\n/g, "\r").replace(/\n/g, "\r")
+            sshapp.sendRawTerminalInput(clip)
+        }
+    }
+
+    function forwardDirectTerminalKey(event) {
+        if (!sshapp || !connected) return false
+        var key = event.key
+        var mods = event.modifiers
+
+        // Ctrl+Shift+C: copy visible terminal output
+        if ((mods & Qt.ControlModifier) && (mods & Qt.ShiftModifier) && key === Qt.Key_C) {
+            if (logModel) {
+                sshapp.copyToClipboard(logModel.allVisibleText(2000))
+                setToast("Copied terminal output", false)
+            }
+            return true
+        }
+        // Ctrl+V or Shift+Insert: paste clipboard text into SSH PTY
+        if (((mods & Qt.ControlModifier) && key === Qt.Key_V)
+            || ((mods & Qt.ShiftModifier) && key === Qt.Key_Insert)) {
+            pasteClipboardToTerminal()
+            return true
+        }
+        // Standard Ctrl+A..Z control characters (Ctrl+C, Ctrl+D, Ctrl+L, Ctrl+Z, Ctrl+R, etc.)
+        if ((mods & Qt.ControlModifier) && !(mods & Qt.AltModifier) && key >= Qt.Key_A && key <= Qt.Key_Z) {
+            sshapp.sendControlChar(key - Qt.Key_A + 1)
+            return true
+        }
+
+        if (key === Qt.Key_Return || key === Qt.Key_Enter) {
+            sshapp.sendRawTerminalInput("\r")
+            return true
+        }
+        if (key === Qt.Key_Backspace) {
+            // Let active IME composition consume Backspace if composing; otherwise send DEL to remote PTY
+            if (terminalKeySink.preeditText && terminalKeySink.preeditText.length > 0)
+                return false
+            sshapp.sendControlChar(127)
+            return true
+        }
+        if (key === Qt.Key_Tab || key === Qt.Key_Backtab) {
+            sshapp.sendControlChar(9)
+            return true
+        }
+        if (key === Qt.Key_Escape) {
+            sshapp.sendControlChar(27)
+            return true
+        }
+        if (key === Qt.Key_Up)       { sshapp.sendRawTerminalInput("\x1b[A"); return true }
+        if (key === Qt.Key_Down)     { sshapp.sendRawTerminalInput("\x1b[B"); return true }
+        if (key === Qt.Key_Right)    { sshapp.sendRawTerminalInput("\x1b[C"); return true }
+        if (key === Qt.Key_Left)     { sshapp.sendRawTerminalInput("\x1b[D"); return true }
+        if (key === Qt.Key_Home)     { sshapp.sendRawTerminalInput("\x1b[H"); return true }
+        if (key === Qt.Key_End)      { sshapp.sendRawTerminalInput("\x1b[F"); return true }
+        if (key === Qt.Key_Delete)   { sshapp.sendRawTerminalInput("\x1b[3~"); return true }
+        if (key === Qt.Key_PageUp)   { sshapp.sendRawTerminalInput("\x1b[5~"); return true }
+        if (key === Qt.Key_PageDown) { sshapp.sendRawTerminalInput("\x1b[6~"); return true }
+
+        // Printable text & Windows IME commits are handled cleanly by terminalKeySink.onTextEdited
+        return false
+    }
+
+    function applySavedHost(session, autoConnect) {
+        if (!session || !sshapp) return
+        if (connected) {
+            if (!autoConnect) {
+                setToast("Disconnect first to switch SSH host", true)
+                return
+            }
+            sshapp.closeSsh()
+        }
+        var cfg = session.config || {}
+        sshHostField.text = cfg.host || ""
+        sshPortField.text = String(cfg.port || 22)
+        sshUserField.text = cfg.username || ""
+        sshKeyField.text = cfg.keyPath || ""
+        sshAliasField.text = session.customName ? (session.name || "") : ""
+        sshRememberPwdCheck.checked = !!cfg.rememberPassword
+        sshPasswordField.text = session.hasSavedPassword ? sshapp.revealSessionPassword(session.id) : ""
+
+        sshUiSettings.lastSshHost = sshHostField.text
+        sshUiSettings.lastSshPort = sshPortField.text
+        sshUiSettings.lastSshUser = sshUserField.text
+        sshUiSettings.lastSshKeyPath = sshKeyField.text
+        sshUiSettings.lastSshAlias = sshAliasField.text
+        sshUiSettings.lastSshRememberPwd = sshRememberPwdCheck.checked
+
+        if (autoConnect) {
+            connConfigPopup.close()
+            toggleSshConnect()
+        } else {
+            setToast("Loaded " + (session.name || cfg.host), false)
+        }
+    }
+
+    function saveCurrentHostProfile() {
+        if (!sshapp) return
+        var host = sshHostField.text.trim()
+        if (host === "") { setToast("Enter SSH Host / IP first", true); return }
+        var port = Math.max(1, Math.min(65535, Number(sshPortField.text) || 22))
+        sshapp.saveSessionProfile({
+            type: "SSH",
+            alias: sshAliasField.text.trim(),
+            pinned: true,
+            config: {
+                host: host,
+                port: port,
+                username: sshUserField.text.trim(),
+                keyPath: sshKeyField.text.trim(),
+                rememberPassword: sshRememberPwdCheck.checked
+            }
+        }, sshPasswordField.text, !sshRememberPwdCheck.checked || sshPasswordField.text !== "")
+        setToast("Saved & pinned " + host, false)
+    }
+
+    function toggleSshConnect() {
+        if (!sshapp) return
+        if (connected) {
+            sshapp.closeSsh()
+            return
+        }
+        var host = sshHostField.text.trim()
+        var port = Math.max(1, Math.min(65535, Number(sshPortField.text) || 22))
+        var user = sshUserField.text.trim()
+        var pwd = sshPasswordField.text
+        var keyPath = sshKeyField.text.trim()
+        var alias = sshAliasField.text.trim()
+        var remember = sshRememberPwdCheck.checked
+        if (host === "") {
+            setToast("Enter SSH Host / IP", true)
+            connConfigPopup.open()
+            return
+        }
+        sshUiSettings.lastSshHost = host
+        sshUiSettings.lastSshPort = String(port)
+        sshUiSettings.lastSshUser = user
+        sshUiSettings.lastSshKeyPath = keyPath
+        sshUiSettings.lastSshAlias = alias
+        sshUiSettings.lastSshRememberPwd = remember
+
+        var ok = sshapp.openSsh(host, port, user, pwd, keyPath, remember, alias)
+        if (!ok) {
+            setToast(sshapp.lastError || "SSH open failed", true)
+        } else {
+            setToast("", false)
+            focusTerminal()
+        }
+    }
+
+    function triggerDirectExport() {
+        if (!exportService || !sshapp) return
+        var fmt = exportService.defaultFormat || "TXT"
+        var tag = connected && sshapp.activeHostLabel !== "" ? sshapp.activeHostLabel : "ssh"
+        var suggested = exportService.buildSuggestedFileName("ssh", tag, fmt)
+        var target = exportService.pickSaveFile("Export SSH Log", suggested, fmt)
+        if (target === "") return
+        var finalFmt = exportService.detectFormatFromPath(target, fmt)
+        sshapp.exportLogAsync(finalFmt, target)
+    }
+
+    function triggerCaptureStart() {
+        if (!exportService || !sshapp) return
+        var tag = connected && sshapp.activeHostLabel !== "" ? sshapp.activeHostLabel : "ssh"
+        var suggested = exportService.buildSuggestedFileName("ssh_capture", tag, "LOG")
+        var target = exportService.pickSaveFile("Stream Capture SSH To File", suggested, "LOG")
+        if (target !== "") {
+            sshapp.startCapture(target)
+            setToast("Streaming capture to " + target, false)
+        }
+    }
+
+    readonly property string compactHostSummary: {
+        if (connected && sshapp && sshapp.activeHostLabel !== "")
+            return sshapp.activeHostLabel
+        var h = (sshHostField.text || sshUiSettings.lastSshHost || "").trim()
+        if (h === "") return "Configure SSH Host"
+        var u = (sshUserField.text || sshUiSettings.lastSshUser || "").trim()
+        var pt = (sshPortField.text || sshUiSettings.lastSshPort || "22").trim()
+        return (u !== "" ? (u + "@") : "") + h + ":" + pt
+    }
+
+    Component.onCompleted: {
+        if (logModel) {
+            logModel.showTimestamp = sshUiSettings.lastShowTimestamp
+            logModel.darkTheme = AppleTheme.dark
+        }
+        sshHostField.text = sshUiSettings.lastSshHost || ""
+        sshPortField.text = sshUiSettings.lastSshPort || "22"
+        sshUserField.text = sshUiSettings.lastSshUser || "root"
+        sshKeyField.text = sshUiSettings.lastSshKeyPath || ""
+        sshAliasField.text = sshUiSettings.lastSshAlias || ""
+        sshRememberPwdCheck.checked = sshUiSettings.lastSshRememberPwd
+    }
+
+    Connections {
+        target: AppleTheme
+        function onDarkChanged() {
+            if (logModel) logModel.darkTheme = AppleTheme.dark
+        }
+    }
+
+    Connections {
+        target: sshapp ? sshapp : null
+        function onExportFinished(ok, path, error) {
+            setToast(ok ? ("Exported to " + path) : ("Export failed: " + error), !ok)
+        }
+        function onSshPromptChanged() {
+            if (sshapp && sshapp.sshAwaitingPassword)
+                focusTerminal()
+        }
+        function onConnectionStateChanged() {
+            if (!sshapp) return
+            if (sshapp.connectionState === "Connected") {
+                if (sshPage.width >= 760)
+                    sftpDrawerOpen = true
+                focusTerminal()
+            } else if (sshapp.connectionState === "Authenticating") {
+                focusTerminal()
+            } else if (sshapp.connectionState === "Idle") {
+                sftpDrawerOpen = false
+            }
+        }
+        function onSftpNotice(ok, message, localPath) {
+            setToast(message, !ok)
+        }
+    }
+
+    Connections {
+        target: logModel
+        function onCountChanged() {
+            if (autoScrollLog && logModel && !logModel.paused && logModel.count > 0)
+                Qt.callLater(scrollToBottom)
+        }
+        function onSearchHitsChanged() {
+            if (logModel && logModel.currentHitRow >= 0) {
+                autoScrollLog = false
+                programmaticScroll = true
+                logListView.positionViewAtIndex(logModel.currentHitRow, ListView.Center)
+                lastLogContentY = logListView.contentY
+                programmaticScroll = false
+            }
+        }
+    }
+
+    background: Rectangle { color: AppleTheme.windowBg }
+
+    ColumnLayout {
+        anchors.fill: parent
+        anchors.margins: AppleTheme.pageMargin
+        spacing: AppleTheme.sectionGap
+
+        AppleCard {
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+
+            ColumnLayout {
+                anchors.fill: parent
+                anchors.margins: AppleTheme.cardPadding
+                spacing: AppleTheme.sectionGap
+
+                // ── Single Compact Top Bar: Host Pill + Connect + SFTP + Search + Time ──
+                Flow {
+                    Layout.fillWidth: true
+                    spacing: 5
+
+                    Row {
+                        spacing: 5
+
+                        AppleButton {
+                            id: connConfigBtn
+                            variant: (connected && connPhase === "Connected") ? "tinted" : "secondary"
+                            implicitHeight: AppleTheme.controlHeight
+                            font.pixelSize: 11
+                            text: {
+                                var prefix = "⚙ "
+                                if (connected) {
+                                    if (connPhase === "Connecting") prefix = "◌ Connecting · "
+                                    else if (connPhase === "Authenticating") prefix = "🔑 Auth · "
+                                    else prefix = "● "
+                                }
+                                return prefix + sshPage.compactHostSummary + " ▾"
+                            }
+                            ToolTip.visible: hovered && !connConfigPopup.visible
+                            ToolTip.text: "Configure SSH Host & Saved Hosts"
+                            onClicked: connConfigPopup.open()
+
+                            Popup {
+                                id: connConfigPopup
+                                x: 0
+                                y: parent.height + 6
+                                width: Math.min(580, Math.max(450, sshPage.width - 28))
+                                padding: 12
+                                closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent
+                                onClosed: {
+                                    if (connected)
+                                        focusTerminal()
+                                }
+
+                                background: Rectangle {
+                                    radius: AppleTheme.radiusMd
+                                    color: AppleTheme.cardBg
+                                    border.width: 1
+                                    border.color: AppleTheme.border
+                                }
+
+                                contentItem: ColumnLayout {
+                                    spacing: 10
+
+                                    RowLayout {
+                                        Layout.fillWidth: true
+                                        Layout.fillHeight: false
+                                        spacing: 8
+
+                                        Label {
+                                            text: "SSH Connection"
+                                            font.pixelSize: 13
+                                            font.bold: true
+                                            color: AppleTheme.textPrimary
+                                        }
+                                        AppleBadge {
+                                            tone: (sshapp && sshapp.sshAvailable) ? "success" : "danger"
+                                            text: (sshapp && sshapp.sshAvailable) ? "OpenSSH ✓" : "No ssh.exe"
+                                            ToolTip.visible: sshPathMouse.containsMouse
+                                            ToolTip.text: (sshapp && sshapp.sshAvailable)
+                                                          ? sshapp.sshExecutablePath
+                                                          : "Install Windows OpenSSH Client"
+                                            MouseArea { id: sshPathMouse; anchors.fill: parent; hoverEnabled: true }
+                                        }
+                                        Item { Layout.fillWidth: true }
+                                        AppleButton {
+                                            variant: "ghost"
+                                            pill: false
+                                            implicitWidth: 24
+                                            implicitHeight: 24
+                                            text: "×"
+                                            onClicked: connConfigPopup.close()
+                                        }
+                                    }
+
+                                    Rectangle { Layout.fillWidth: true; height: 1; color: AppleTheme.hairline }
+
+                                    ColumnLayout {
+                                        Layout.fillWidth: true
+                                        Layout.fillHeight: false
+                                        spacing: 6
+
+                                        RowLayout {
+                                            Layout.fillWidth: true
+                                            Layout.fillHeight: false
+                                            spacing: 6
+
+                                            AppleTextField {
+                                                id: sshHostField
+                                                Layout.fillWidth: true
+                                                enabled: !connected
+                                                placeholderText: "Host / IP (e.g. 192.168.92.199)"
+                                                onAccepted: { toggleSshConnect(); connConfigPopup.close() }
+                                            }
+                                            AppleTextField {
+                                                id: sshPortField
+                                                Layout.preferredWidth: 64
+                                                enabled: !connected
+                                                text: "22"
+                                                validator: IntValidator { bottom: 1; top: 65535 }
+                                                horizontalAlignment: Text.AlignHCenter
+                                                placeholderText: "22"
+                                            }
+                                            AppleTextField {
+                                                id: sshUserField
+                                                Layout.preferredWidth: 118
+                                                enabled: !connected
+                                                placeholderText: "User (root)"
+                                                onAccepted: { toggleSshConnect(); connConfigPopup.close() }
+                                            }
+                                        }
+
+                                        RowLayout {
+                                            Layout.fillWidth: true
+                                            Layout.fillHeight: false
+                                            spacing: 6
+
+                                            AppleTextField {
+                                                id: sshPasswordField
+                                                Layout.fillWidth: true
+                                                enabled: !connected
+                                                echoMode: showSshPassword ? TextInput.Normal : TextInput.Password
+                                                placeholderText: "Password (optional — or type directly in terminal)"
+                                                onAccepted: { toggleSshConnect(); connConfigPopup.close() }
+                                            }
+                                            AppleButton {
+                                                variant: "ghost"
+                                                pill: false
+                                                Layout.preferredWidth: 42
+                                                implicitHeight: AppleTheme.controlHeight
+                                                text: showSshPassword ? "Hide" : "Show"
+                                                font.pixelSize: 10
+                                                onClicked: showSshPassword = !showSshPassword
+                                            }
+                                            AppleCheckBox {
+                                                id: sshRememberPwdCheck
+                                                enabled: !connected
+                                                text: "Remember"
+                                                ToolTip.visible: hovered
+                                                ToolTip.text: "Encrypted with Windows DPAPI for your current user"
+                                            }
+                                            AppleTextField {
+                                                id: sshAliasField
+                                                Layout.preferredWidth: 118
+                                                enabled: !connected
+                                                placeholderText: "Alias (optional)"
+                                            }
+                                        }
+
+                                        RowLayout {
+                                            Layout.fillWidth: true
+                                            Layout.fillHeight: false
+                                            spacing: 6
+
+                                            AppleTextField {
+                                                id: sshKeyField
+                                                Layout.fillWidth: true
+                                                enabled: !connected
+                                                placeholderText: "Private Key (optional, e.g. ~/.ssh/id_ed25519)"
+                                            }
+                                            AppleButton {
+                                                variant: "secondary"
+                                                Layout.preferredWidth: 68
+                                                enabled: !connected
+                                                text: "Key…"
+                                                onClicked: {
+                                                    if (!sshapp) return
+                                                    var k = sshapp.pickSshKeyFile()
+                                                    if (k !== "") sshKeyField.text = k
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    RowLayout {
+                                        Layout.fillWidth: true
+                                        Layout.fillHeight: false
+                                        spacing: 6
+
+                                        Label {
+                                            Layout.fillWidth: true
+                                            text: connected
+                                                  ? "Connected — disconnect first to change host"
+                                                  : "Auto-saved to Recent SSH Hosts upon connect"
+                                            font.pixelSize: 11
+                                            color: AppleTheme.textTertiary
+                                            elide: Text.ElideRight
+                                        }
+                                        AppleButton {
+                                            visible: !connected
+                                            variant: "secondary"
+                                            Layout.preferredWidth: 72
+                                            text: "★ Save"
+                                            onClicked: saveCurrentHostProfile()
+                                        }
+                                        AppleButton {
+                                            variant: connected ? "danger" : "primary"
+                                            Layout.preferredWidth: 96
+                                            text: connected ? "Disconnect" : "Connect"
+                                            onClicked: {
+                                                toggleSshConnect()
+                                                connConfigPopup.close()
+                                            }
+                                        }
+                                    }
+
+                                    Rectangle { Layout.fillWidth: true; height: 1; color: AppleTheme.hairline }
+
+                                    // ── Saved & Recent SSH Hosts ────────────────────────────────
+                                    ColumnLayout {
+                                        Layout.fillWidth: true
+                                        Layout.fillHeight: false
+                                        spacing: 6
+
+                                        Label {
+                                            text: "Saved & Recent SSH Hosts (" + (sshapp ? sshapp.savedSessions.length : 0) + ")"
+                                            font.pixelSize: 11
+                                            font.bold: true
+                                            color: AppleTheme.textSecondary
+                                        }
+
+                                        Rectangle {
+                                            Layout.fillWidth: true
+                                            Layout.preferredHeight: (!sshapp || sshapp.savedSessions.length === 0)
+                                                                    ? 40
+                                                                    : Math.min(200, sshapp.savedSessions.length * 40 + 6)
+                                            radius: AppleTheme.radiusSm
+                                            color: AppleTheme.surfaceSubtle
+                                            border.width: 1
+                                            border.color: AppleTheme.hairline
+
+                                            Label {
+                                                anchors.centerIn: parent
+                                                visible: !sshapp || sshapp.savedSessions.length === 0
+                                                text: "No saved SSH hosts yet — enter a host above and click Connect."
+                                                font.pixelSize: 11
+                                                color: AppleTheme.textTertiary
+                                            }
+
+                                            ListView {
+                                                id: savedHostsList
+                                                anchors.fill: parent
+                                                anchors.margins: 3
+                                                visible: !!sshapp && sshapp.savedSessions.length > 0
+                                                clip: true
+                                                model: sshapp ? sshapp.savedSessions : []
+                                                spacing: 2
+                                                ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+
+                                                delegate: Rectangle {
+                                                    readonly property var sess: modelData
+                                                    width: savedHostsList.width - 4
+                                                    height: 36
+                                                    radius: 6
+                                                    color: hostRowMouse.containsMouse ? AppleTheme.surfaceHover : "transparent"
+
+                                                    MouseArea {
+                                                        id: hostRowMouse
+                                                        anchors.fill: parent
+                                                        hoverEnabled: true
+                                                        cursorShape: Qt.PointingHandCursor
+                                                        onClicked: applySavedHost(sess, false)
+                                                        onDoubleClicked: applySavedHost(sess, true)
+                                                    }
+
+                                                    RowLayout {
+                                                        anchors.fill: parent
+                                                        anchors.leftMargin: 8
+                                                        anchors.rightMargin: 6
+                                                        spacing: 6
+
+                                                        Rectangle {
+                                                            Layout.preferredWidth: 34
+                                                            Layout.preferredHeight: 18
+                                                            radius: 4
+                                                            color: AppleTheme.purpleTint
+                                                            Label {
+                                                                anchors.centerIn: parent
+                                                                text: "SSH"
+                                                                font.family: AppleTheme.fontMono
+                                                                font.pixelSize: 9
+                                                                font.bold: true
+                                                                color: AppleTheme.purple
+                                                            }
+                                                        }
+
+                                                        ColumnLayout {
+                                                            Layout.fillWidth: true
+                                                            spacing: 0
+                                                            Label {
+                                                                Layout.fillWidth: true
+                                                                text: sess.name || sess.id
+                                                                font.pixelSize: 12
+                                                                font.weight: Font.DemiBold
+                                                                color: AppleTheme.textPrimary
+                                                                elide: Text.ElideRight
+                                                            }
+                                                            Label {
+                                                                Layout.fillWidth: true
+                                                                text: sess.subtitle || ""
+                                                                font.family: AppleTheme.fontMono
+                                                                font.pixelSize: 10
+                                                                color: AppleTheme.textTertiary
+                                                                elide: Text.ElideRight
+                                                            }
+                                                        }
+
+                                                        AppleButton {
+                                                            variant: "ghost"
+                                                            pill: false
+                                                            Layout.preferredWidth: 24
+                                                            implicitHeight: 24
+                                                            text: sess.pinned ? "★" : "☆"
+                                                            font.pixelSize: 12
+                                                            onClicked: if (sshapp) sshapp.togglePinSession(sess.id)
+                                                        }
+
+                                                        AppleButton {
+                                                            variant: "tinted"
+                                                            Layout.preferredWidth: 64
+                                                            implicitHeight: 24
+                                                            font.pixelSize: 10
+                                                            text: "Connect"
+                                                            onClicked: applySavedHost(sess, true)
+                                                        }
+
+                                                        AppleButton {
+                                                            variant: "ghost"
+                                                            pill: false
+                                                            Layout.preferredWidth: 22
+                                                            implicitHeight: 24
+                                                            text: "×"
+                                                            onClicked: if (sshapp) sshapp.deleteSession(sess.id)
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        AppleButton {
+                            variant: connected ? "danger" : "primary"
+                            implicitHeight: AppleTheme.controlHeight
+                            implicitWidth: connected ? 82 : 74
+                            font.pixelSize: 11
+                            text: connected ? (connPhase === "Connecting" ? "Cancel" : "Disconnect") : "Connect"
+                            onClicked: toggleSshConnect()
+                        }
+
+                        AppleButton {
+                            variant: sftpDrawerOpen ? "tinted" : "secondary"
+                            implicitHeight: AppleTheme.controlHeight
+                            font.pixelSize: 11
+                            text: (sshapp && sshapp.sftpConnected ? "● " : "") + "SFTP"
+                            ToolTip.visible: hovered
+                            ToolTip.text: sftpDrawerOpen
+                                          ? "Hide SFTP file browser"
+                                          : "Show SFTP file browser (drag & drop upload / download)"
+                            onClicked: {
+                                sftpDrawerOpen = !sftpDrawerOpen
+                                if (sftpDrawerOpen && sshapp && connected && !sshapp.sftpConnected)
+                                    sshapp.sftpReconnect()
+                            }
+                        }
+
+                        Rectangle {
+                            width: 1; height: 18
+                            anchors.verticalCenter: parent.verticalCenter
+                            color: AppleTheme.hairline
+                        }
+                    }
+
+                    // Search & Timestamp
+                    Row {
+                        spacing: 5
+                        height: AppleTheme.controlHeight
+
+                        Rectangle {
+                            width: 196
+                            height: AppleTheme.controlHeight
+                            radius: AppleTheme.radiusSm
+                            color: searchField.activeFocus ? AppleTheme.inputFocusBg : AppleTheme.inputBg
+                            border.width: searchField.activeFocus ? 2 : 1
+                            border.color: searchField.activeFocus ? AppleTheme.accent : AppleTheme.hairline
+
+                            RowLayout {
+                                anchors.fill: parent
+                                anchors.leftMargin: 8
+                                anchors.rightMargin: 6
+                                spacing: 4
+
+                                TextField {
+                                    id: searchField
+                                    Layout.fillWidth: true
+                                    Layout.fillHeight: true
+                                    leftPadding: 0; rightPadding: 0; topPadding: 0; bottomPadding: 0
+                                    verticalAlignment: TextInput.AlignVCenter
+                                    placeholderText: "Search terminal..."
+                                    placeholderTextColor: AppleTheme.textTertiary
+                                    color: AppleTheme.textPrimary
+                                    font.family: AppleTheme.fontSans
+                                    font.pixelSize: 12
+                                    selectByMouse: true
+                                    background: null
+                                    onTextChanged: if (logModel) logModel.searchKeyword = text
+                                    Keys.onPressed: function(event) {
+                                        if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+                                            if (logModel) {
+                                                if (event.modifiers & Qt.ShiftModifier) logModel.prevSearchHit()
+                                                else logModel.nextSearchHit()
+                                            }
+                                            event.accepted = true
+                                        } else if (event.key === Qt.Key_Escape) {
+                                            text = ""
+                                            focusTerminal()
+                                            event.accepted = true
+                                        }
+                                    }
+                                }
+
+                                Item {
+                                    visible: searchField.text !== ""
+                                    Layout.preferredWidth: 16
+                                    Layout.preferredHeight: 16
+                                    Layout.alignment: Qt.AlignVCenter
+                                    Label {
+                                        anchors.centerIn: parent
+                                        text: "×"
+                                        font.pixelSize: 13
+                                        color: clearSearchMouse.containsMouse ? AppleTheme.textPrimary : AppleTheme.textTertiary
+                                    }
+                                    MouseArea {
+                                        id: clearSearchMouse
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: { searchField.text = ""; focusTerminal() }
+                                    }
+                                }
+                            }
+                        }
+
+                        Row {
+                            visible: searchField.text.length > 0
+                            spacing: 4
+                            height: AppleTheme.controlHeight
+
+                            Label {
+                                height: AppleTheme.controlHeight
+                                verticalAlignment: Text.AlignVCenter
+                                text: (logModel && logModel.searchHitCount > 0)
+                                      ? ((logModel.searchCurrentIndex + 1) + "/" + logModel.searchHitCount)
+                                      : "0/0"
+                                font.family: AppleTheme.fontMono
+                                font.pixelSize: 11
+                                color: (logModel && logModel.searchHitCount > 0) ? AppleTheme.textSecondary : AppleTheme.danger
+                            }
+                            AppleButton {
+                                variant: "ghost"; pill: false; implicitWidth: 24; text: "▲"
+                                enabled: logModel && logModel.searchHitCount > 0
+                                onClicked: logModel.prevSearchHit()
+                            }
+                            AppleButton {
+                                variant: "ghost"; pill: false; implicitWidth: 24; text: "▼"
+                                enabled: logModel && logModel.searchHitCount > 0
+                                onClicked: logModel.nextSearchHit()
+                            }
+                            AppleButton {
+                                variant: "secondary"; pill: false; implicitWidth: 30; text: "Aa"
+                                active: logModel && logModel.searchCaseSensitive
+                                onClicked: if (logModel) logModel.searchCaseSensitive = !logModel.searchCaseSensitive
+                            }
+                        }
+
+                        AppleCheckBox {
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: "Time"
+                            checked: logModel ? logModel.showTimestamp : false
+                            onToggled: {
+                                if (logModel) {
+                                    logModel.showTimestamp = checked
+                                    sshUiSettings.lastShowTimestamp = checked
+                                }
+                                focusTerminal()
+                            }
+                        }
+
+                        Rectangle {
+                            width: 1; height: 16
+                            anchors.verticalCenter: parent.verticalCenter
+                            color: AppleTheme.hairline
+                        }
+
+                        AppleButton {
+                            variant: "secondary"
+                            implicitHeight: AppleTheme.controlHeight
+                            font.pixelSize: 11
+                            text: "Clear"
+                            ToolTip.visible: hovered
+                            ToolTip.text: "Clear terminal scrollback"
+                            onClicked: {
+                                if (sshapp) sshapp.clearLog()
+                                autoScrollLog = true
+                                focusTerminal()
+                            }
+                        }
+
+                        AppleButton {
+                            id: saveMenuBtn
+                            variant: (sshapp && sshapp.capturing) ? "danger" : "secondary"
+                            implicitHeight: AppleTheme.controlHeight
+                            font.pixelSize: 11
+                            text: (sshapp && sshapp.capturing)
+                                  ? "● Stop"
+                                  : ((sshapp && sshapp.exporting)
+                                     ? "Exporting..."
+                                     : ((sshapp && sshapp.autoSaveFilePath !== "") ? "Log ● ▾" : "Log ▾"))
+                            enabled: !sshapp || !sshapp.exporting
+                            ToolTip.visible: hovered && !savePopup.visible
+                            ToolTip.text: "Session log auto-save, copy & export"
+                            onClicked: {
+                                if (sshapp && sshapp.capturing) {
+                                    sshapp.stopCapture()
+                                    setToast("Capture stopped", false)
+                                } else {
+                                    savePopup.open()
+                                }
+                            }
+
+                            Popup {
+                                id: savePopup
+                                x: parent.width - width
+                                y: parent.height + 6
+                                width: 256
+                                padding: 6
+                                closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent
+                                onClosed: if (connected) focusTerminal()
+                                background: Rectangle {
+                                    radius: AppleTheme.radiusMd
+                                    color: AppleTheme.cardBg
+                                    border.width: 1
+                                    border.color: AppleTheme.border
+                                }
+                                contentItem: ColumnLayout {
+                                    spacing: 4
+
+                                    Rectangle {
+                                        Layout.fillWidth: true; height: 32; radius: 6
+                                        color: autoSaveItemMouse.containsMouse ? AppleTheme.surfaceHover : "transparent"
+                                        RowLayout {
+                                            anchors.fill: parent; anchors.leftMargin: 10; anchors.rightMargin: 10
+                                            Label { text: "Auto-Save Logs"; font.pixelSize: 12; font.bold: true; color: AppleTheme.textPrimary; Layout.fillWidth: true }
+                                            Rectangle {
+                                                implicitWidth: 34; implicitHeight: 18; radius: 9
+                                                color: (sshapp && sshapp.autoSaveEnabled) ? AppleTheme.successTint : AppleTheme.surfaceSubtle
+                                                border.width: 1
+                                                border.color: (sshapp && sshapp.autoSaveEnabled) ? AppleTheme.success : AppleTheme.hairline
+                                                Label {
+                                                    anchors.centerIn: parent
+                                                    text: (sshapp && sshapp.autoSaveEnabled) ? "ON" : "OFF"
+                                                    font.family: AppleTheme.fontMono; font.pixelSize: 9; font.bold: true
+                                                    color: (sshapp && sshapp.autoSaveEnabled) ? AppleTheme.success : AppleTheme.textTertiary
+                                                }
+                                            }
+                                        }
+                                        MouseArea {
+                                            id: autoSaveItemMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                                            onClicked: if (sshapp) sshapp.autoSaveEnabled = !sshapp.autoSaveEnabled
+                                        }
+                                    }
+
+                                    Label {
+                                        Layout.fillWidth: true; Layout.leftMargin: 10; Layout.rightMargin: 10
+                                        text: (sshapp && sshapp.autoSaveFilePath !== "")
+                                              ? ("Saving: " + sshapp.autoSaveFilePath)
+                                              : ("Folder: " + (sshapp ? sshapp.autoSaveDir : ""))
+                                        font.family: AppleTheme.fontMono; font.pixelSize: 10; color: AppleTheme.textTertiary; elide: Text.ElideMiddle
+                                    }
+
+                                    Rectangle {
+                                        Layout.fillWidth: true; height: 30; radius: 6
+                                        color: copyAllMouse.containsMouse ? AppleTheme.surfaceHover : "transparent"
+                                        Label { anchors.verticalCenter: parent.verticalCenter; anchors.left: parent.left; anchors.leftMargin: 10; text: "Copy All Output"; font.pixelSize: 12; color: AppleTheme.textPrimary }
+                                        MouseArea {
+                                            id: copyAllMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                                            onClicked: {
+                                                savePopup.close()
+                                                if (logModel && sshapp) {
+                                                    sshapp.copyToClipboard(logModel.allVisibleText(2000))
+                                                    setToast("Copied terminal output", false)
+                                                }
+                                            }
+                                        }
+                                    }
+                                    Rectangle {
+                                        Layout.fillWidth: true; height: 30; radius: 6
+                                        color: openDirMouse.containsMouse ? AppleTheme.surfaceHover : "transparent"
+                                        Label { anchors.verticalCenter: parent.verticalCenter; anchors.left: parent.left; anchors.leftMargin: 10; text: "Open Log Folder…"; font.pixelSize: 12; color: AppleTheme.textPrimary }
+                                        MouseArea { id: openDirMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: { savePopup.close(); if (sshapp) sshapp.openAutoSaveFolder() } }
+                                    }
+                                    Rectangle {
+                                        Layout.fillWidth: true; height: 30; radius: 6
+                                        color: chgDirMouse.containsMouse ? AppleTheme.surfaceHover : "transparent"
+                                        Label { anchors.verticalCenter: parent.verticalCenter; anchors.left: parent.left; anchors.leftMargin: 10; text: "Change Log Folder…"; font.pixelSize: 12; color: AppleTheme.textPrimary }
+                                        MouseArea { id: chgDirMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: { savePopup.close(); if (sshapp) sshapp.pickAutoSaveDir() } }
+                                    }
+                                    Rectangle { Layout.fillWidth: true; height: 1; color: AppleTheme.hairline }
+                                    Rectangle {
+                                        Layout.fillWidth: true; height: 30; radius: 6
+                                        color: expMouse.containsMouse ? AppleTheme.surfaceHover : "transparent"
+                                        Label { anchors.verticalCenter: parent.verticalCenter; anchors.left: parent.left; anchors.leftMargin: 10; text: "Export Snapshot…"; font.pixelSize: 12; color: AppleTheme.textPrimary }
+                                        MouseArea { id: expMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: { savePopup.close(); triggerDirectExport() } }
+                                    }
+                                    Rectangle {
+                                        Layout.fillWidth: true; height: 30; radius: 6
+                                        color: capMouse.containsMouse ? AppleTheme.surfaceHover : "transparent"
+                                        Label { anchors.verticalCenter: parent.verticalCenter; anchors.left: parent.left; anchors.leftMargin: 10; text: "Stream Capture to File…"; font.pixelSize: 12; color: AppleTheme.textPrimary }
+                                        MouseArea { id: capMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: { savePopup.close(); triggerCaptureStart() } }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // ── Main Workspace: Collapsible SFTP File Browser + True Direct-Input SSH Terminal ──
+                RowLayout {
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    spacing: 0
+
+                    SftpBrowserPane {
+                        id: sftpDrawer
+                        visible: sftpDrawerOpen
+                        serialApp: typeof sshapp !== "undefined" ? sshapp : null
+                        Layout.preferredWidth: Math.min(Math.max(220, sftpDrawerWidth), Math.max(240, sshPage.width * 0.45))
+                        Layout.fillHeight: true
+                        onCloseRequested: {
+                            sftpDrawerOpen = false
+                            focusTerminal()
+                        }
+                    }
+
+                    Item {
+                        visible: sftpDrawer.visible
+                        Layout.preferredWidth: 8
+                        Layout.fillHeight: true
+                        Rectangle {
+                            anchors.centerIn: parent
+                            width: 2
+                            height: 36
+                            radius: 1
+                            color: sftpSplitMouse.containsMouse || sftpSplitMouse.pressed ? AppleTheme.accent : AppleTheme.hairline
+                        }
+                        MouseArea {
+                            id: sftpSplitMouse
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.SplitHCursor
+                            property real startX: 0
+                            property real startW: 292
+                            onPressed: function(mouse) {
+                                startX = mapToItem(sshPage, mouse.x, 0).x
+                                startW = sftpDrawer.width
+                            }
+                            onPositionChanged: function(mouse) {
+                                if (!pressed) return
+                                var curX = mapToItem(sshPage, mouse.x, 0).x
+                                sftpDrawerWidth = Math.max(220, Math.min(480, startW + (curX - startX)))
+                            }
+                        }
+                    }
+
+                    // True Direct-Input Terminal Canvas (NO bottom input box — click anywhere & type!)
+                    Rectangle {
+                        id: consoleViewport
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        radius: AppleTheme.radiusMd
+                        color: AppleTheme.logBg
+                        border.width: (terminalKeySink.activeFocus && connected) || consoleUploadDrop.containsDrag ? 1 : 0
+                        border.color: consoleUploadDrop.containsDrag
+                                      ? AppleTheme.accent
+                                      : (sshWaitingPwd ? AppleTheme.warning : AppleTheme.purple)
+
+                        // Dedicated invisible TextInput reliably captures all keyboard + Windows IME input
+                        TextInput {
+                            id: terminalKeySink
+                            x: 0; y: 0
+                            width: 1; height: 1
+                            opacity: 0
+                            focus: true
+                            activeFocusOnTab: true
+                            inputMethodHints: Qt.ImhNoPredictiveText | Qt.ImhNoAutoUppercase
+                            onTextEdited: {
+                                if (text.length > 0 && connected && sshapp)
+                                    sshapp.sendRawTerminalInput(text)
+                                text = ""
+                            }
+                            Keys.onPressed: function(event) {
+                                if (forwardDirectTerminalKey(event))
+                                    event.accepted = true
+                            }
+                        }
+
+                        MouseArea {
+                            anchors.fill: parent
+                            acceptedButtons: Qt.LeftButton | Qt.RightButton
+                            cursorShape: connected ? Qt.IBeamCursor : Qt.ArrowCursor
+                            onPressed: function(mouse) {
+                                terminalKeySink.forceActiveFocus()
+                                if (mouse.button === Qt.RightButton && connected)
+                                    pasteClipboardToTerminal()
+                            }
+                        }
+
+                        ListView {
+                            id: logListView
+                            readonly property bool atBottom: contentHeight <= height + 4
+                                                             || (contentY + height >= contentHeight - 16)
+                            anchors.fill: parent
+                            anchors.margins: 6
+                            clip: true
+                            model: logModel
+                            spacing: 0
+                            boundsBehavior: Flickable.StopAtBounds
+                            ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+                            onContentYChanged: {
+                                if (programmaticScroll) {
+                                    lastLogContentY = contentY
+                                    return
+                                }
+                                if (contentHeight > height + 4) {
+                                    if (contentY < lastLogContentY - 1 && !atBottom)
+                                        autoScrollLog = false
+                                    else if (atBottom)
+                                        autoScrollLog = true
+                                }
+                                lastLogContentY = contentY
+                            }
+
+                            delegate: Rectangle {
+                                readonly property bool isActiveTerminalRow: (index === logListView.count - 1)
+                                                                           && model.tag === "RX"
+                                                                           && connected
+                                                                           && terminalKeySink.activeFocus
+                                width: logListView.width - 6
+                                height: Math.max(AppleTheme.logFontSize + 5, lineRow.implicitHeight + 2)
+                                radius: 4
+                                color: model.isCurrentHit
+                                       ? AppleTheme.searchCurrentBg
+                                       : (model.isSearchHit
+                                          ? AppleTheme.searchHitBg
+                                          : (rMouse.containsMouse ? AppleTheme.surfaceHover : "transparent"))
+
+                                MouseArea {
+                                    id: rMouse
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    acceptedButtons: Qt.LeftButton | Qt.RightButton
+                                    cursorShape: connected ? Qt.IBeamCursor : Qt.ArrowCursor
+                                    onPressed: function(mouse) {
+                                        terminalKeySink.forceActiveFocus()
+                                        if (mouse.button === Qt.RightButton && connected)
+                                            pasteClipboardToTerminal()
+                                    }
+                                    onDoubleClicked: {
+                                        if (sshapp) {
+                                            sshapp.copyToClipboard(model.displayText || model.formattedLine)
+                                            setToast("Copied line", false)
+                                        }
+                                    }
+                                }
+
+                                RowLayout {
+                                    id: lineRow
+                                    anchors.left: parent.left
+                                    anchors.right: parent.right
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    anchors.leftMargin: 4
+                                    anchors.rightMargin: 4
+                                    spacing: 6
+
+                                    Label {
+                                        visible: logModel && logModel.showTimestamp
+                                        text: model.timestamp
+                                        font.family: AppleTheme.fontMono
+                                        font.pixelSize: Math.max(10, AppleTheme.logFontSize - 1)
+                                        color: AppleTheme.textTertiary
+                                        Layout.alignment: Qt.AlignTop
+                                    }
+
+                                    Rectangle {
+                                        visible: model.tag === "ERR" || model.tag === "INFO"
+                                        implicitWidth: 34
+                                        implicitHeight: 14
+                                        radius: 4
+                                        Layout.alignment: Qt.AlignTop
+                                        Layout.topMargin: 1
+                                        color: model.tag === "ERR" ? AppleTheme.dangerTint : AppleTheme.purpleTint
+                                        Text {
+                                            anchors.centerIn: parent
+                                            text: model.tag
+                                            font.family: AppleTheme.fontMono
+                                            font.pixelSize: 9
+                                            font.bold: true
+                                            color: model.tag === "ERR" ? AppleTheme.danger : AppleTheme.purple
+                                        }
+                                    }
+
+                                    Text {
+                                        Layout.fillWidth: true
+                                        readonly property bool useRich: model.isSearchHit && model.styledText !== ""
+                                        readonly property bool useStyled: !useRich && model.styledText !== ""
+                                        readonly property string cursorGlyph: (isActiveTerminalRow && cursorBlinkOn)
+                                                                              ? (useRich || useStyled ? "<font color=\"#BF5AF2\">&#9608;</font>" : "\u2588")
+                                                                              : ""
+                                        text: ((useRich || useStyled) ? model.styledText : model.displayText) + cursorGlyph
+                                        textFormat: useRich ? Text.RichText : (useStyled ? Text.StyledText : Text.PlainText)
+                                        font.family: AppleTheme.fontMono
+                                        font.pixelSize: AppleTheme.logFontSize
+                                        lineHeight: 1.15
+                                        color: model.tag === "ERR"
+                                               ? AppleTheme.danger
+                                               : (model.tag === "INFO" ? AppleTheme.textSecondary : AppleTheme.textPrimary)
+                                        wrapMode: Text.WrapAnywhere
+                                    }
+                                }
+                            }
+
+                            Label {
+                                anchors.centerIn: parent
+                                visible: logListView.count === 0
+                                text: connected
+                                      ? ("Connected to " + sshapp.activeHostLabel + " — click here and start typing.")
+                                      : "Configure an SSH host above and click Connect (supports direct terminal typing + SFTP drag & drop)."
+                                font.family: AppleTheme.fontSans
+                                font.pixelSize: 13
+                                color: AppleTheme.textTertiary
+                            }
+                        }
+
+                        // Subtle live input indicator at top-right of terminal
+                        Rectangle {
+                            visible: connected
+                            anchors.top: parent.top
+                            anchors.right: parent.right
+                            anchors.topMargin: 6
+                            anchors.rightMargin: 12
+                            implicitWidth: termFocusLbl.implicitWidth + 14
+                            height: 20
+                            radius: 10
+                            color: terminalKeySink.activeFocus
+                                   ? (sshWaitingPwd ? AppleTheme.warningTint : AppleTheme.purpleTint)
+                                   : AppleTheme.surfaceSubtle
+                            border.width: 1
+                            border.color: terminalKeySink.activeFocus
+                                          ? (sshWaitingPwd ? AppleTheme.warning : AppleTheme.purple)
+                                          : AppleTheme.hairline
+                            Label {
+                                id: termFocusLbl
+                                anchors.centerIn: parent
+                                text: terminalKeySink.activeFocus
+                                      ? (sshWaitingPwd ? "🔑 Type password directly + Enter" : "⌨ Terminal Focused · Right-Click Paste")
+                                      : "Click terminal to type"
+                                font.pixelSize: 10
+                                font.bold: terminalKeySink.activeFocus
+                                color: terminalKeySink.activeFocus
+                                       ? (sshWaitingPwd ? AppleTheme.warning : AppleTheme.purple)
+                                       : AppleTheme.textTertiary
+                            }
+                            MouseArea {
+                                anchors.fill: parent
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: terminalKeySink.forceActiveFocus()
+                            }
+                        }
+
+                        // Drop files from Explorer straight onto SSH terminal to upload via SFTP
+                        DropArea {
+                            id: consoleUploadDrop
+                            anchors.fill: parent
+                            enabled: !!sshapp && sshapp.sftpConnected
+                            onEntered: function(drag) {
+                                if (drag.hasUrls) drag.accept(Qt.CopyAction)
+                                else drag.accepted = false
+                            }
+                            onDropped: function(drop) {
+                                if (!sshapp || !drop.hasUrls) return
+                                var urls = []
+                                for (var i = 0; i < drop.urls.length; ++i)
+                                    urls.push(String(drop.urls[i]))
+                                if (urls.length > 0)
+                                    sshapp.sftpUploadUrls(urls)
+                            }
+                        }
+
+                        Rectangle {
+                            anchors.fill: parent
+                            visible: consoleUploadDrop.containsDrag
+                            radius: AppleTheme.radiusMd
+                            color: AppleTheme.dark ? "#CC0A2540" : "#CCE8F2FF"
+                            Label {
+                                anchors.centerIn: parent
+                                text: "↑ Drop files / folders to upload to " + (sshapp ? sshapp.sftpCurrentPath : "/")
+                                font.pixelSize: 14
+                                font.bold: true
+                                color: AppleTheme.accent
+                            }
+                        }
+
+                        // Floating status / error toast pill (0px permanent layout overhead)
+                        Rectangle {
+                            readonly property string toastMsg: (sshapp && sshapp.lastError !== "") ? sshapp.lastError : actionMessage
+                            readonly property bool toastErr: (sshapp && sshapp.lastError !== "") || actionIsError
+                            visible: toastMsg !== ""
+                            anchors.left: parent.left
+                            anchors.bottom: parent.bottom
+                            anchors.leftMargin: 12
+                            anchors.bottomMargin: 10
+                            implicitWidth: Math.min(parent.width - 120, toastLbl.implicitWidth + 24)
+                            height: 26
+                            radius: 13
+                            color: toastErr ? AppleTheme.dangerTint : AppleTheme.cardBg
+                            border.width: 1
+                            border.color: toastErr ? AppleTheme.danger : AppleTheme.border
+                            RowLayout {
+                                anchors.fill: parent
+                                anchors.leftMargin: 10
+                                anchors.rightMargin: 8
+                                spacing: 6
+                                Label {
+                                    id: toastLbl
+                                    Layout.fillWidth: true
+                                    text: parent.parent.toastMsg
+                                    font.pixelSize: 11
+                                    color: parent.parent.toastErr ? AppleTheme.danger : AppleTheme.textPrimary
+                                    elide: Text.ElideRight
+                                }
+                                Label {
+                                    text: "×"
+                                    font.pixelSize: 12
+                                    color: AppleTheme.textTertiary
+                                    MouseArea {
+                                        anchors.fill: parent
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: actionMessage = ""
+                                    }
+                                }
+                            }
+                        }
+
+                        AppleButton {
+                            visible: !autoScrollLog && logListView.count > 0 && !logListView.atBottom
+                                     && !(logModel && logModel.paused)
+                            anchors.right: parent.right
+                            anchors.bottom: parent.bottom
+                            anchors.rightMargin: 16
+                            anchors.bottomMargin: 10
+                            variant: "secondary"
+                            text: "↓ Latest"
+                            onClicked: {
+                                autoScrollLog = true
+                                scrollToBottom()
+                                focusTerminal()
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

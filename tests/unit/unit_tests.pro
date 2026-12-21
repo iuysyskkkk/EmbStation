@@ -19,6 +19,9 @@ SOURCES += \
     ../../EmbStation/src/transport/StreamTransports.cpp \
     ../../EmbStation/src/transport/JLinkSessionHub.cpp \
     ../../EmbStation/src/transport/UsbTransports.cpp \
+    ../../EmbStation/src/transport/SshTransport.cpp \
+    ../../EmbStation/src/transport/SftpClient.cpp \
+    ../../EmbStation/src/transport/TerminalSessionStore.cpp \
     ../../EmbStation/src/tools/serial/SerialLogModel.cpp \
     ../../EmbStation/src/tools/scope/TelemetryProtocol.cpp \
     ../../EmbStation/src/tools/scope/PluggableCodecs.cpp \
@@ -42,6 +45,9 @@ HEADERS += \
     ../../EmbStation/src/transport/StreamTransports.h \
     ../../EmbStation/src/transport/JLinkSessionHub.h \
     ../../EmbStation/src/transport/UsbTransports.h \
+    ../../EmbStation/src/transport/SshTransport.h \
+    ../../EmbStation/src/transport/SftpClient.h \
+    ../../EmbStation/src/transport/TerminalSessionStore.h \
     ../../EmbStation/src/tools/serial/SerialLogModel.h \
     ../../EmbStation/src/tools/scope/ScopeTypes.h \
     ../../EmbStation/src/tools/scope/TelemetryProtocol.h \

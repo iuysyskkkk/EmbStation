@@ -52,6 +52,8 @@ int main(int argc, char *argv[])
             QStringLiteral("qrc:/components/JLinkRttConfigBar.qml"),
             QStringLiteral("qrc:/tools/ble/BleToolPage.qml"),
             QStringLiteral("qrc:/tools/serial/SerialToolPage.qml"),
+            QStringLiteral("qrc:/tools/serial/SftpBrowserPane.qml"),
+            QStringLiteral("qrc:/tools/ssh/SshToolPage.qml"),
             QStringLiteral("qrc:/tools/scope/ScopeToolPage.qml"),
             QStringLiteral("qrc:/tools/utility/protocol/ProtocolCalcPage.qml"),
             QStringLiteral("qrc:/tools/utility/firmware_diff/FirmwareDiffPage.qml"),

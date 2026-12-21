@@ -15,6 +15,13 @@ void ClipboardHelper::copyText(const QString &text) const
         cb->setText(text);
 }
 
+QString ClipboardHelper::pasteText() const
+{
+    if (auto *cb = QGuiApplication::clipboard())
+        return cb->text();
+    return QString();
+}
+
 QString ClipboardHelper::urlToLocalPath(const QString &urlOrPath) const
 {
     const QString trimmed = urlOrPath.trimmed();

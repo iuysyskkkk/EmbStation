@@ -108,6 +108,7 @@ public:
 
     void appendEntry(const SerialLogEntry &entry);
     void appendEntries(const QVector<SerialLogEntry> &batch);
+    bool updateLastRawEntry(const QString &tag, const QByteArray &rawBytes);
     Q_INVOKABLE void clear();
     Q_INVOKABLE void nextSearchHit();
     Q_INVOKABLE void prevSearchHit();

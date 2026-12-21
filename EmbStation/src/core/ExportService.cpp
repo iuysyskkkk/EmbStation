@@ -311,6 +311,12 @@ QString ExportService::pickOpenFile(const QString &title,
             L"Motorola S-Record (*.s19;*.s28;*.s37;*.srec;*.mot)\0*.s19;*.s28;*.s37;*.srec;*.mot\0"
             L"All Files (*.*)\0*.*\0\0";
         filterIdx = 1;
+    } else if (fmt == QStringLiteral("SSHKEY")) {
+        filterStr =
+            L"SSH Private Keys (*;*.pem;*.key;*.ppk)\0*.*;*.pem;*.key;*.ppk\0"
+            L"PEM / Key Files (*.pem;*.key)\0*.pem;*.key\0"
+            L"All Files (*.*)\0*.*\0\0";
+        filterIdx = 1;
     } else if (fmt == QStringLiteral("ALL")) {
         filterStr =
             L"All Files (*.*)\0*.*\0"

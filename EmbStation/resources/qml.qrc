@@ -22,6 +22,8 @@
         <file alias="tools/ble/BleGattView.qml">../qml/tools/ble/BleGattView.qml</file>
         <file alias="tools/ble/BleLogView.qml">../qml/tools/ble/BleLogView.qml</file>
         <file alias="tools/serial/SerialToolPage.qml">../qml/tools/serial/SerialToolPage.qml</file>
+        <file alias="tools/serial/SftpBrowserPane.qml">../qml/tools/serial/SftpBrowserPane.qml</file>
+        <file alias="tools/ssh/SshToolPage.qml">../qml/tools/ssh/SshToolPage.qml</file>
         <file alias="tools/scope/ScopeToolPage.qml">../qml/tools/scope/ScopeToolPage.qml</file>
         <file alias="tools/scope/ScopeSourceBar.qml">../qml/tools/scope/ScopeSourceBar.qml</file>
         <file alias="tools/scope/ScopeChannelSidebar.qml">../qml/tools/scope/ScopeChannelSidebar.qml</file>

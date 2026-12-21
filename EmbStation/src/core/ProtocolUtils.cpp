@@ -254,6 +254,27 @@ static QVector<TermCell> renderTerminalCells(const QByteArray &bytes)
                         cursor = lineStart + col;
                         break;
                     }
+                    case 'H': // CUP: Cursor Position (single-line scope: honor column when specified)
+                    case 'f': {
+                        const int col = (params.size() >= 2 && params.at(1) > 0) ? (params.at(1) - 1) : 0;
+                        cursor = lineStart + col;
+                        break;
+                    }
+                    case 'P': { // DCH: Delete Character(s) at cursor
+                        const int n = qMax(1, params.isEmpty() ? 1 : params.at(0));
+                        if (cursor < cells.size()) {
+                            const int count = qMin(n, cells.size() - cursor);
+                            cells.remove(cursor, count);
+                        }
+                        break;
+                    }
+                    case 'X': { // ECH: Erase Character(s) at cursor
+                        const int n = qMax(1, params.isEmpty() ? 1 : params.at(0));
+                        const int end = qMin(cells.size(), cursor + n);
+                        for (int p = cursor; p < end; ++p)
+                            cells[p] = TermCell{ QLatin1Char(' '), TermStyle{} };
+                        break;
+                    }
                     case 'K': // EL: Erase in Line
                     case 'J': { // ED: Erase in Display (single-line scope)
                         const int mode = params.isEmpty() ? 0 : params.at(0);

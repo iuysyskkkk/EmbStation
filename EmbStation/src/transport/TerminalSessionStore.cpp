@@ -146,6 +146,7 @@ void TerminalSessionStore::load()
         e.name = obj.value(QStringLiteral("name")).toString().trimmed();
         if (e.name.isEmpty())
             e.name = makeDefaultName(e.type, e.config);
+        e.note = obj.value(QStringLiteral("note")).toString().trimmed();
         e.customName = obj.value(QStringLiteral("customName")).toBool(false);
         e.pinned = obj.value(QStringLiteral("pinned")).toBool(false);
         e.lastUsedMs = static_cast<qint64>(obj.value(QStringLiteral("lastUsedMs")).toDouble(0));
@@ -165,6 +166,8 @@ void TerminalSessionStore::save() const
         obj.insert(QStringLiteral("id"), e.id);
         obj.insert(QStringLiteral("type"), e.type);
         obj.insert(QStringLiteral("name"), e.name);
+        if (!e.note.isEmpty())
+            obj.insert(QStringLiteral("note"), e.note);
         obj.insert(QStringLiteral("customName"), e.customName);
         obj.insert(QStringLiteral("pinned"), e.pinned);
         obj.insert(QStringLiteral("lastUsedMs"), static_cast<double>(e.lastUsedMs));
@@ -201,6 +204,7 @@ QVariantList TerminalSessionStore::sessions() const
         item.insert(QStringLiteral("id"), e.id);
         item.insert(QStringLiteral("type"), e.type);
         item.insert(QStringLiteral("name"), e.name);
+        item.insert(QStringLiteral("note"), e.note);
         item.insert(QStringLiteral("customName"), e.customName);
         item.insert(QStringLiteral("pinned"), e.pinned);
         item.insert(QStringLiteral("lastUsedMs"), e.lastUsedMs);
@@ -227,6 +231,7 @@ QString TerminalSessionStore::upsertSession(const QVariantMap &profile,
     cfg.remove(QStringLiteral("id"));
     cfg.remove(QStringLiteral("name"));
     cfg.remove(QStringLiteral("alias"));
+    cfg.remove(QStringLiteral("note"));
     cfg.remove(QStringLiteral("pinned"));
 
     QString id = profile.value(QStringLiteral("id")).toString().trimmed();
@@ -260,6 +265,8 @@ QString TerminalSessionStore::upsertSession(const QVariantMap &profile,
         } else if (!e.customName || e.name.isEmpty()) {
             e.name = defaultName;
         }
+        if (profile.contains(QStringLiteral("note")))
+            e.note = profile.value(QStringLiteral("note")).toString().trimmed();
         if (profile.contains(QStringLiteral("pinned")))
             e.pinned = profile.value(QStringLiteral("pinned")).toBool();
         if (updatePassword) {
@@ -276,6 +283,7 @@ QString TerminalSessionStore::upsertSession(const QVariantMap &profile,
         e.type = type;
         e.config = cfg;
         e.lastUsedMs = nowMs;
+        e.note = profile.value(QStringLiteral("note")).toString().trimmed();
         e.pinned = profile.value(QStringLiteral("pinned"), false).toBool();
         if (!requestedAlias.isEmpty() && requestedAlias != defaultName) {
             e.name = requestedAlias;
@@ -320,6 +328,27 @@ bool TerminalSessionStore::rename(const QString &id, const QString &newName)
                 e.name = trimmed;
                 e.customName = true;
             }
+            save();
+            return true;
+        }
+    }
+    return false;
+}
+
+bool TerminalSessionStore::updateMeta(const QString &id, const QString &newName, const QString &newNote)
+{
+    const QString trimmedName = newName.trimmed();
+    const QString trimmedNote = newNote.trimmed();
+    for (Entry &e : m_entries) {
+        if (e.id == id) {
+            if (trimmedName.isEmpty()) {
+                e.name = makeDefaultName(e.type, e.config);
+                e.customName = false;
+            } else {
+                e.name = trimmedName;
+                e.customName = true;
+            }
+            e.note = trimmedNote;
             save();
             return true;
         }

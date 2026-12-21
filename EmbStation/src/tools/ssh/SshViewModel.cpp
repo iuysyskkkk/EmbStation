@@ -339,6 +339,13 @@ void SshViewModel::renameSession(const QString &id, const QString &newName)
         emit savedSessionsChanged();
 }
 
+void SshViewModel::updateSessionMeta(const QString &id, const QString &newName, const QString &newNote)
+{
+    m_sessionStore.load();
+    if (m_sessionStore.updateMeta(id, newName, newNote))
+        emit savedSessionsChanged();
+}
+
 void SshViewModel::deleteSession(const QString &id)
 {
     m_sessionStore.load();

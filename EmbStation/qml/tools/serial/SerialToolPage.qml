@@ -27,6 +27,7 @@ Page {
     property string historyDraft: ""
     property bool historyDraftHex: false
     property string sessionTypeFilter: "All"
+    property string editingSessionId: ""
 
     readonly property bool hexValid: !txHexMode.checked || !serialapp || serialapp.validateHex(sendArea.text)
     readonly property int previewBytes: serialapp
@@ -895,11 +896,78 @@ Page {
                                             }
                                         }
 
+                                        // Inline Alias & Note Editor for any saved Serial / RTT device
+                                        Rectangle {
+                                            visible: editingSessionId !== ""
+                                            Layout.fillWidth: true
+                                            Layout.fillHeight: false
+                                            Layout.preferredHeight: 36
+                                            Layout.maximumHeight: 36
+                                            radius: AppleTheme.radiusSm
+                                            color: AppleTheme.accentTint
+                                            border.width: 1
+                                            border.color: AppleTheme.accent
+
+                                            RowLayout {
+                                                anchors.fill: parent
+                                                anchors.leftMargin: 6
+                                                anchors.rightMargin: 6
+                                                spacing: 5
+
+                                                AppleTextField {
+                                                    id: editDevNameField
+                                                    Layout.preferredWidth: 148
+                                                    implicitHeight: 26
+                                                    font.pixelSize: 11
+                                                    placeholderText: "Alias (e.g. 电机主控板)"
+                                                    onAccepted: {
+                                                        if (serialapp && editingSessionId !== "")
+                                                            serialapp.updateSessionMeta(editingSessionId, editDevNameField.text, editDevNoteField.text)
+                                                        editingSessionId = ""
+                                                    }
+                                                    Keys.onEscapePressed: editingSessionId = ""
+                                                }
+                                                AppleTextField {
+                                                    id: editDevNoteField
+                                                    Layout.fillWidth: true
+                                                    implicitHeight: 26
+                                                    font.pixelSize: 11
+                                                    placeholderText: "Note / Tag (e.g. 115200 调试口)"
+                                                    onAccepted: {
+                                                        if (serialapp && editingSessionId !== "")
+                                                            serialapp.updateSessionMeta(editingSessionId, editDevNameField.text, editDevNoteField.text)
+                                                        editingSessionId = ""
+                                                    }
+                                                    Keys.onEscapePressed: editingSessionId = ""
+                                                }
+                                                AppleButton {
+                                                    variant: "primary"
+                                                    Layout.preferredWidth: 50
+                                                    implicitHeight: 26
+                                                    font.pixelSize: 10
+                                                    text: "Save"
+                                                    onClicked: {
+                                                        if (serialapp && editingSessionId !== "")
+                                                            serialapp.updateSessionMeta(editingSessionId, editDevNameField.text, editDevNoteField.text)
+                                                        editingSessionId = ""
+                                                    }
+                                                }
+                                                AppleButton {
+                                                    variant: "ghost"
+                                                    pill: false
+                                                    Layout.preferredWidth: 22
+                                                    implicitHeight: 26
+                                                    text: "×"
+                                                    onClicked: editingSessionId = ""
+                                                }
+                                            }
+                                        }
+
                                         Rectangle {
                                             Layout.fillWidth: true
                                             Layout.preferredHeight: filteredSavedSessions.length === 0
                                                                     ? 40
-                                                                    : Math.min(200, filteredSavedSessions.length * 40 + 6)
+                                                                    : Math.min(200, filteredSavedSessions.length * 42 + 6)
                                             radius: AppleTheme.radiusSm
                                             color: AppleTheme.surfaceSubtle
                                             border.width: 1
@@ -908,7 +976,7 @@ Page {
                                             Label {
                                                 anchors.centerIn: parent
                                                 visible: filteredSavedSessions.length === 0
-                                                text: "No saved devices yet — connect any Serial, RTT, or SSH target."
+                                                text: "No saved devices yet — connect any Serial or J-Link RTT target."
                                                 font.pixelSize: 11
                                                 color: AppleTheme.textTertiary
                                             }
@@ -926,9 +994,11 @@ Page {
                                                 delegate: Rectangle {
                                                     readonly property var sess: modelData
                                                     width: savedSessionsList.width - 4
-                                                    height: 36
+                                                    height: 38
                                                     radius: 6
-                                                    color: sessRowMouse.containsMouse ? AppleTheme.surfaceHover : "transparent"
+                                                    color: editingSessionId === sess.id
+                                                           ? AppleTheme.accentTint
+                                                           : (sessRowMouse.containsMouse ? AppleTheme.surfaceHover : "transparent")
 
                                                     MouseArea {
                                                         id: sessRowMouse
@@ -949,30 +1019,49 @@ Page {
                                                             Layout.preferredWidth: 34
                                                             Layout.preferredHeight: 18
                                                             radius: 4
-                                                            color: sess.type === "SSH" ? AppleTheme.purpleTint
-                                                                 : (sess.type === "J-Link RTT" ? AppleTheme.accentTint : AppleTheme.successTint)
+                                                            color: sess.type === "J-Link RTT" ? AppleTheme.accentTint : AppleTheme.successTint
                                                             Label {
                                                                 anchors.centerIn: parent
-                                                                text: sess.type === "SSH" ? "SSH"
-                                                                    : (sess.type === "J-Link RTT" ? "RTT" : "COM")
+                                                                text: sess.type === "J-Link RTT" ? "RTT" : "COM"
                                                                 font.family: AppleTheme.fontMono
                                                                 font.pixelSize: 9
                                                                 font.bold: true
-                                                                color: sess.type === "SSH" ? AppleTheme.purple
-                                                                     : (sess.type === "J-Link RTT" ? AppleTheme.accent : AppleTheme.success)
+                                                                color: sess.type === "J-Link RTT" ? AppleTheme.accent : AppleTheme.success
                                                             }
                                                         }
 
                                                         ColumnLayout {
                                                             Layout.fillWidth: true
-                                                            spacing: 0
-                                                            Label {
+                                                            spacing: 1
+                                                            RowLayout {
                                                                 Layout.fillWidth: true
-                                                                text: sess.name || sess.id
-                                                                font.pixelSize: 12
-                                                                font.weight: Font.DemiBold
-                                                                color: AppleTheme.textPrimary
-                                                                elide: Text.ElideRight
+                                                                spacing: 5
+                                                                Label {
+                                                                    text: sess.name || sess.id
+                                                                    font.pixelSize: 12
+                                                                    font.weight: Font.DemiBold
+                                                                    color: AppleTheme.textPrimary
+                                                                    elide: Text.ElideRight
+                                                                    Layout.maximumWidth: 210
+                                                                }
+                                                                Rectangle {
+                                                                    visible: !!sess.note && sess.note !== ""
+                                                                    implicitWidth: Math.min(130, devNoteLbl.implicitWidth + 10)
+                                                                    implicitHeight: 16
+                                                                    radius: 8
+                                                                    color: AppleTheme.accentTint
+                                                                    Label {
+                                                                        id: devNoteLbl
+                                                                        anchors.centerIn: parent
+                                                                        width: Math.min(implicitWidth, 120)
+                                                                        text: sess.note || ""
+                                                                        font.pixelSize: 9
+                                                                        font.bold: true
+                                                                        color: AppleTheme.accent
+                                                                        elide: Text.ElideRight
+                                                                    }
+                                                                }
+                                                                Item { Layout.fillWidth: true }
                                                             }
                                                             Label {
                                                                 Layout.fillWidth: true
@@ -981,6 +1070,23 @@ Page {
                                                                 font.pixelSize: 10
                                                                 color: AppleTheme.textTertiary
                                                                 elide: Text.ElideRight
+                                                            }
+                                                        }
+
+                                                        AppleButton {
+                                                            variant: "ghost"
+                                                            pill: false
+                                                            Layout.preferredWidth: 24
+                                                            implicitHeight: 24
+                                                            text: "✎"
+                                                            font.pixelSize: 11
+                                                            ToolTip.visible: hovered
+                                                            ToolTip.text: "Edit alias & note"
+                                                            onClicked: {
+                                                                editingSessionId = sess.id
+                                                                editDevNameField.text = sess.customName ? (sess.name || "") : ""
+                                                                editDevNoteField.text = sess.note || ""
+                                                                editDevNameField.forceActiveFocus()
                                                             }
                                                         }
 
@@ -1013,7 +1119,10 @@ Page {
                                                             text: "×"
                                                             ToolTip.visible: hovered
                                                             ToolTip.text: "Remove from history"
-                                                            onClicked: if (serialapp) serialapp.deleteSession(sess.id)
+                                                            onClicked: {
+                                                                if (editingSessionId === sess.id) editingSessionId = ""
+                                                                if (serialapp) serialapp.deleteSession(sess.id)
+                                                            }
                                                         }
                                                     }
                                                 }

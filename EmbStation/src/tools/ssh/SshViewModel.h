@@ -113,6 +113,7 @@ public:
                                         bool updatePassword = false);
     Q_INVOKABLE void togglePinSession(const QString &id);
     Q_INVOKABLE void renameSession(const QString &id, const QString &newName);
+    Q_INVOKABLE void updateSessionMeta(const QString &id, const QString &newName, const QString &newNote);
     Q_INVOKABLE void deleteSession(const QString &id);
     Q_INVOKABLE QString revealSessionPassword(const QString &id) const;
 

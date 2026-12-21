@@ -28,6 +28,7 @@ public:
 
     bool togglePin(const QString &id);
     bool rename(const QString &id, const QString &newName);
+    bool updateMeta(const QString &id, const QString &newName, const QString &newNote);
     bool remove(const QString &id);
     QString revealPassword(const QString &id) const;
 
@@ -40,6 +41,7 @@ private:
         QString id;
         QString type; // "Serial", "J-Link RTT", "SSH"
         QString name;
+        QString note;
         bool customName = false;
         bool pinned = false;
         qint64 lastUsedMs = 0;

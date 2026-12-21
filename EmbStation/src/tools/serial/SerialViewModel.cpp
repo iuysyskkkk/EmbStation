@@ -235,6 +235,13 @@ void SerialViewModel::renameSession(const QString &id, const QString &newName)
         emit savedSessionsChanged();
 }
 
+void SerialViewModel::updateSessionMeta(const QString &id, const QString &newName, const QString &newNote)
+{
+    m_sessionStore.load();
+    if (m_sessionStore.updateMeta(id, newName, newNote))
+        emit savedSessionsChanged();
+}
+
 void SerialViewModel::deleteSession(const QString &id)
 {
     m_sessionStore.load();

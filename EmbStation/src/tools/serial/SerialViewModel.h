@@ -105,6 +105,7 @@ public:
     Q_INVOKABLE void saveSessionProfile(const QVariantMap &profile);
     Q_INVOKABLE void togglePinSession(const QString &id);
     Q_INVOKABLE void renameSession(const QString &id, const QString &newName);
+    Q_INVOKABLE void updateSessionMeta(const QString &id, const QString &newName, const QString &newNote);
     Q_INVOKABLE void deleteSession(const QString &id);
     Q_INVOKABLE void closePort();
     Q_INVOKABLE bool sendText(const QString &text,

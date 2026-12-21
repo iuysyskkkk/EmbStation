@@ -1673,8 +1673,21 @@ void TestWorkbench::testSshTransportAndSavedSessions()
         }
     }
 
-    // Rename & forget password on re-upsert
-    QVERIFY(reloaded.rename(rttId, QStringLiteral("HPM Motor Board")));
+    // Rename & update note metadata + forget password on re-upsert
+    QVERIFY(reloaded.updateMeta(rttId, QStringLiteral("HPM Motor Board"), QStringLiteral("Lab Bench A")));
+    TerminalSessionStore reloaded2(testGroup);
+    reloaded2.load();
+    bool sawMeta = false;
+    for (const QVariant &v : reloaded2.sessions()) {
+        const QVariantMap m = v.toMap();
+        if (m.value(QStringLiteral("id")).toString() == rttId) {
+            QCOMPARE(m.value(QStringLiteral("name")).toString(), QStringLiteral("HPM Motor Board"));
+            QCOMPARE(m.value(QStringLiteral("note")).toString(), QStringLiteral("Lab Bench A"));
+            sawMeta = true;
+        }
+    }
+    QVERIFY(sawMeta);
+
     reloaded.upsertSession(QVariantMap{
         { QStringLiteral("type"), QStringLiteral("SSH") },
         { QStringLiteral("config"), QVariantMap{

@@ -23,6 +23,7 @@ Page {
     property bool sftpDrawerOpen: false
     property real sftpDrawerWidth: 292
     property bool cursorBlinkOn: true
+    property string editingSessionId: ""
 
     Settings {
         id: sshUiSettings
@@ -255,13 +256,15 @@ Page {
     }
 
     readonly property string compactHostSummary: {
+        var aliasTxt = (sshAliasField.text || sshUiSettings.lastSshAlias || "").trim()
         if (connected && sshapp && sshapp.activeHostLabel !== "")
-            return sshapp.activeHostLabel
+            return aliasTxt !== "" ? (aliasTxt + " · " + sshapp.activeHostLabel) : sshapp.activeHostLabel
         var h = (sshHostField.text || sshUiSettings.lastSshHost || "").trim()
         if (h === "") return "Configure SSH Host"
         var u = (sshUserField.text || sshUiSettings.lastSshUser || "").trim()
         var pt = (sshPortField.text || sshUiSettings.lastSshPort || "22").trim()
-        return (u !== "" ? (u + "@") : "") + h + ":" + pt
+        var ep = (u !== "" ? (u + "@") : "") + h + ":" + pt
+        return aliasTxt !== "" ? (aliasTxt + " · " + ep) : ep
     }
 
     Component.onCompleted: {
@@ -561,18 +564,96 @@ Page {
                                         Layout.fillHeight: false
                                         spacing: 6
 
-                                        Label {
-                                            text: "Saved & Recent SSH Hosts (" + (sshapp ? sshapp.savedSessions.length : 0) + ")"
-                                            font.pixelSize: 11
-                                            font.bold: true
-                                            color: AppleTheme.textSecondary
+                                        RowLayout {
+                                            Layout.fillWidth: true
+                                            Layout.fillHeight: false
+                                            spacing: 6
+                                            Label {
+                                                text: "Saved & Recent SSH Hosts (" + (sshapp ? sshapp.savedSessions.length : 0) + ")"
+                                                font.pixelSize: 11
+                                                font.bold: true
+                                                color: AppleTheme.textSecondary
+                                            }
+                                            Item { Layout.fillWidth: true }
+                                            Label {
+                                                text: "Click ✎ to add alias / note"
+                                                font.pixelSize: 10
+                                                color: AppleTheme.textTertiary
+                                            }
+                                        }
+
+                                        // Inline Alias & Note Editor for any saved SSH host
+                                        Rectangle {
+                                            visible: editingSessionId !== ""
+                                            Layout.fillWidth: true
+                                            Layout.fillHeight: false
+                                            Layout.preferredHeight: 36
+                                            Layout.maximumHeight: 36
+                                            radius: AppleTheme.radiusSm
+                                            color: AppleTheme.accentTint
+                                            border.width: 1
+                                            border.color: AppleTheme.accent
+
+                                            RowLayout {
+                                                anchors.fill: parent
+                                                anchors.leftMargin: 6
+                                                anchors.rightMargin: 6
+                                                spacing: 5
+
+                                                AppleTextField {
+                                                    id: editHostNameField
+                                                    Layout.preferredWidth: 148
+                                                    implicitHeight: 26
+                                                    font.pixelSize: 11
+                                                    placeholderText: "Alias (e.g. RK3588 主板)"
+                                                    onAccepted: {
+                                                        if (sshapp && editingSessionId !== "")
+                                                            sshapp.updateSessionMeta(editingSessionId, editHostNameField.text, editHostNoteField.text)
+                                                        editingSessionId = ""
+                                                    }
+                                                    Keys.onEscapePressed: editingSessionId = ""
+                                                }
+                                                AppleTextField {
+                                                    id: editHostNoteField
+                                                    Layout.fillWidth: true
+                                                    implicitHeight: 26
+                                                    font.pixelSize: 11
+                                                    placeholderText: "Note / Tag (e.g. 测试台A · 编译机)"
+                                                    onAccepted: {
+                                                        if (sshapp && editingSessionId !== "")
+                                                            sshapp.updateSessionMeta(editingSessionId, editHostNameField.text, editHostNoteField.text)
+                                                        editingSessionId = ""
+                                                    }
+                                                    Keys.onEscapePressed: editingSessionId = ""
+                                                }
+                                                AppleButton {
+                                                    variant: "primary"
+                                                    Layout.preferredWidth: 50
+                                                    implicitHeight: 26
+                                                    font.pixelSize: 10
+                                                    text: "Save"
+                                                    onClicked: {
+                                                        if (sshapp && editingSessionId !== "")
+                                                            sshapp.updateSessionMeta(editingSessionId, editHostNameField.text, editHostNoteField.text)
+                                                        editingSessionId = ""
+                                                    }
+                                                }
+                                                AppleButton {
+                                                    variant: "ghost"
+                                                    pill: false
+                                                    Layout.preferredWidth: 22
+                                                    implicitHeight: 26
+                                                    text: "×"
+                                                    onClicked: editingSessionId = ""
+                                                }
+                                            }
                                         }
 
                                         Rectangle {
                                             Layout.fillWidth: true
                                             Layout.preferredHeight: (!sshapp || sshapp.savedSessions.length === 0)
                                                                     ? 40
-                                                                    : Math.min(200, sshapp.savedSessions.length * 40 + 6)
+                                                                    : Math.min(220, sshapp.savedSessions.length * 42 + 6)
                                             radius: AppleTheme.radiusSm
                                             color: AppleTheme.surfaceSubtle
                                             border.width: 1
@@ -599,9 +680,11 @@ Page {
                                                 delegate: Rectangle {
                                                     readonly property var sess: modelData
                                                     width: savedHostsList.width - 4
-                                                    height: 36
+                                                    height: 38
                                                     radius: 6
-                                                    color: hostRowMouse.containsMouse ? AppleTheme.surfaceHover : "transparent"
+                                                    color: editingSessionId === sess.id
+                                                           ? AppleTheme.accentTint
+                                                           : (hostRowMouse.containsMouse ? AppleTheme.surfaceHover : "transparent")
 
                                                     MouseArea {
                                                         id: hostRowMouse
@@ -635,14 +718,36 @@ Page {
 
                                                         ColumnLayout {
                                                             Layout.fillWidth: true
-                                                            spacing: 0
-                                                            Label {
+                                                            spacing: 1
+                                                            RowLayout {
                                                                 Layout.fillWidth: true
-                                                                text: sess.name || sess.id
-                                                                font.pixelSize: 12
-                                                                font.weight: Font.DemiBold
-                                                                color: AppleTheme.textPrimary
-                                                                elide: Text.ElideRight
+                                                                spacing: 5
+                                                                Label {
+                                                                    text: sess.name || sess.id
+                                                                    font.pixelSize: 12
+                                                                    font.weight: Font.DemiBold
+                                                                    color: AppleTheme.textPrimary
+                                                                    elide: Text.ElideRight
+                                                                    Layout.maximumWidth: 210
+                                                                }
+                                                                Rectangle {
+                                                                    visible: !!sess.note && sess.note !== ""
+                                                                    implicitWidth: Math.min(130, noteLbl.implicitWidth + 10)
+                                                                    implicitHeight: 16
+                                                                    radius: 8
+                                                                    color: AppleTheme.accentTint
+                                                                    Label {
+                                                                        id: noteLbl
+                                                                        anchors.centerIn: parent
+                                                                        width: Math.min(implicitWidth, 120)
+                                                                        text: sess.note || ""
+                                                                        font.pixelSize: 9
+                                                                        font.bold: true
+                                                                        color: AppleTheme.accent
+                                                                        elide: Text.ElideRight
+                                                                    }
+                                                                }
+                                                                Item { Layout.fillWidth: true }
                                                             }
                                                             Label {
                                                                 Layout.fillWidth: true
@@ -659,8 +764,27 @@ Page {
                                                             pill: false
                                                             Layout.preferredWidth: 24
                                                             implicitHeight: 24
+                                                            text: "✎"
+                                                            font.pixelSize: 11
+                                                            ToolTip.visible: hovered
+                                                            ToolTip.text: "Edit alias & note"
+                                                            onClicked: {
+                                                                editingSessionId = sess.id
+                                                                editHostNameField.text = sess.customName ? (sess.name || "") : ""
+                                                                editHostNoteField.text = sess.note || ""
+                                                                editHostNameField.forceActiveFocus()
+                                                            }
+                                                        }
+
+                                                        AppleButton {
+                                                            variant: "ghost"
+                                                            pill: false
+                                                            Layout.preferredWidth: 24
+                                                            implicitHeight: 24
                                                             text: sess.pinned ? "★" : "☆"
                                                             font.pixelSize: 12
+                                                            ToolTip.visible: hovered
+                                                            ToolTip.text: sess.pinned ? "Unpin" : "Pin to top"
                                                             onClicked: if (sshapp) sshapp.togglePinSession(sess.id)
                                                         }
 
@@ -679,7 +803,12 @@ Page {
                                                             Layout.preferredWidth: 22
                                                             implicitHeight: 24
                                                             text: "×"
-                                                            onClicked: if (sshapp) sshapp.deleteSession(sess.id)
+                                                            ToolTip.visible: hovered
+                                                            ToolTip.text: "Remove"
+                                                            onClicked: {
+                                                                if (editingSessionId === sess.id) editingSessionId = ""
+                                                                if (sshapp) sshapp.deleteSession(sess.id)
+                                                            }
                                                         }
                                                     }
                                                 }

@@ -3,6 +3,18 @@
 
 #include <algorithm>
 
+namespace {
+
+bool isHiddenAnsiControlOnly(const SerialLogEntry &entry, const QString &viewMode)
+{
+    return viewMode == QStringLiteral("ASCII")
+        && entry.hasRawBytes
+        && ProtocolUtils::hasAnsiEscape(entry.rawBytes)
+        && ProtocolUtils::formatTerminalPlainText(entry.rawBytes).isEmpty();
+}
+
+} // namespace
+
 SerialLogModel::SerialLogModel(QObject *parent)
     : QAbstractListModel(parent)
 {
@@ -76,7 +88,7 @@ QVariant SerialLogModel::data(const QModelIndex &index, int role) const
             }
             const QString termHtml = ProtocolUtils::formatTerminalHighlightedHtml(
                 entry.rawBytes, m_darkTheme, m_searchRegex, matchBg, matchFg);
-            if (!termHtml.isEmpty())
+            if (!termHtml.isEmpty() || ProtocolUtils::hasAnsiEscape(entry.rawBytes))
                 return termHtml;
             return ProtocolUtils::formatPlainHighlightedHtml(
                 ProtocolUtils::formatHex(entry.rawBytes), m_searchRegex, matchBg, matchFg);
@@ -115,8 +127,14 @@ void SerialLogModel::setViewMode(const QString &mode)
     if (m_viewMode == normalized)
         return;
 
+    const bool wasAscii = (m_viewMode == QStringLiteral("ASCII"));
+    const bool nowAscii = (normalized == QStringLiteral("ASCII"));
     m_viewMode = normalized;
     emit viewModeChanged();
+    if (wasAscii != nowAscii) {
+        rebuildVisible();
+        return;
+    }
     if (!m_visibleIndices.isEmpty()) {
         emit dataChanged(index(0), index(m_visibleIndices.size() - 1),
                          { DisplayTextRole, StyledTextRole, FormattedLineRole });
@@ -324,7 +342,7 @@ void SerialLogModel::appendBatchUnpaused(const QVector<SerialLogEntry> &batch)
     newVisible.reserve(incoming);
     for (int i = 0; i < incoming; ++i) {
         m_entries.push_back(batch.at(i));
-        if (passesTagFilter(batch.at(i).tag))
+        if (passesTagFilter(batch.at(i).tag) && !isHiddenAnsiControlOnly(batch.at(i), m_viewMode))
             newVisible.push_back(baseEntryIdx + i);
     }
 
@@ -475,6 +493,8 @@ QString SerialLogModel::formatPayload(const SerialLogEntry &entry, const QString
     if (viewMode == QStringLiteral("BOTH"))
         return hex + QStringLiteral("  |  ") + ascii;
 
+    if (ascii.isEmpty() && ProtocolUtils::hasAnsiEscape(entry.rawBytes))
+        return QString();
     return ascii.isEmpty() ? hex : ascii;
 }
 
@@ -554,7 +574,8 @@ void SerialLogModel::rebuildVisible()
     m_visibleIndices.clear();
     m_visibleIndices.reserve(static_cast<int>(m_entries.size()));
     for (int i = 0; i < static_cast<int>(m_entries.size()); ++i) {
-        if (passesTagFilter(m_entries[static_cast<size_t>(i)].tag))
+        const SerialLogEntry &e = m_entries[static_cast<size_t>(i)];
+        if (passesTagFilter(e.tag) && !isHiddenAnsiControlOnly(e, m_viewMode))
             m_visibleIndices.push_back(i);
     }
     endResetModel();

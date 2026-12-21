@@ -13,6 +13,11 @@
 #include <QSettings>
 #include <cstring>
 
+#ifdef Q_OS_WIN
+#include <windows.h>
+#include <tlhelp32.h>
+#endif
+
 namespace {
 using JLinkLogFn         = void (*)(const char *);
 using JLinkOpenExFn      = const char *(*)(JLinkLogFn, JLinkLogFn);
@@ -60,6 +65,33 @@ QString formatRttChannelLabel(int idx, const QString &name, quint32 sizeBytes)
     if (sizeBytes > 0)
         lbl += QStringLiteral(" (%1B)").arg(sizeBytes);
     return lbl;
+}
+
+bool isExternalDebuggerRunning()
+{
+#ifdef Q_OS_WIN
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snap == INVALID_HANDLE_VALUE)
+        return false;
+    PROCESSENTRY32W pe{};
+    pe.dwSize = sizeof(pe);
+    bool found = false;
+    if (Process32FirstW(snap, &pe)) {
+        do {
+            const QString exe = QString::fromWCharArray(pe.szExeFile).toLower();
+            if (exe == QStringLiteral("ozone.exe")
+                || exe == QStringLiteral("jlinkgdbserver.exe")
+                || exe == QStringLiteral("jlinkgdbservercl.exe")) {
+                found = true;
+                break;
+            }
+        } while (Process32NextW(snap, &pe));
+    }
+    CloseHandle(snap);
+    return found;
+#else
+    return false;
+#endif
 }
 
 // Standard SEGGER JLINKARM_DEVICE_INFO ABI (64-bit natural alignment, 632 bytes)
@@ -813,29 +845,32 @@ void JLinkSessionHub::runWorker()
         return;
     }
 
-    // Match SEGGER RTT Viewer "Force go on connect" so halted MCUs resume running & emitting RTT
-    if (cfg.forceGo && fnIsHalted && fnGo) {
-        if (fnIsHalted() == 1)
+    // Match SEGGER RTT Viewer "Force go on connect" when standalone,
+    // but NEVER resume a halted MCU if an external debugger (e.g. Ozone) is active!
+    if (fnIsHalted && fnIsHalted() == 1) {
+        if (isExternalDebuggerRunning()) {
+            notifyAllInfo(QStringLiteral("Target MCU is halted (debugger active) — keeping halted state"));
+        } else if (cfg.forceGo && fnGo) {
             fnGo();
+        }
     }
 
-    if (!cfg.rttAddress.isEmpty()) {
+    auto applyRttAddressConfig = [&](QString *errOut) -> bool {
+        if (cfg.rttAddress.isEmpty())
+            return true;
         const QStringList parts = cfg.rttAddress.split(QRegularExpression(QStringLiteral("[\\s,;]+")), Qt::SkipEmptyParts);
-        if (parts.size() >= 2) {
-            if (!execCmd(QStringLiteral("SetRTTSearchRanges %1 %2").arg(parts[0], parts[1]), &cmdErr)) {
-                notifyAllError(QStringLiteral("SetRTTSearchRanges failed: %1").arg(cmdErr));
-                fnClose();
-                notifyAllConnected(false);
-                return;
-            }
-        } else if (parts.size() == 1) {
-            if (!execCmd(QStringLiteral("SetRTTAddr %1").arg(parts[0]), &cmdErr)) {
-                notifyAllError(QStringLiteral("SetRTTAddr failed: %1").arg(cmdErr));
-                fnClose();
-                notifyAllConnected(false);
-                return;
-            }
-        }
+        if (parts.size() >= 2)
+            return execCmd(QStringLiteral("SetRTTSearchRanges %1 %2").arg(parts[0], parts[1]), errOut);
+        if (parts.size() == 1)
+            return execCmd(QStringLiteral("SetRTTAddr %1").arg(parts[0]), errOut);
+        return true;
+    };
+
+    if (!applyRttAddressConfig(&cmdErr)) {
+        notifyAllError(QStringLiteral("RTT address config failed: %1").arg(cmdErr));
+        fnClose();
+        notifyAllConnected(false);
+        return;
     }
 
     if (fnRttControl(kJLinkRttCmdStart, nullptr) < 0) {
@@ -1001,6 +1036,8 @@ void JLinkSessionHub::runWorker()
 
         bool gotAnyData = false;
         bool readFailed = false;
+        int failedCh = -1;
+        int failedCode = 0;
         for (int ch : activeUpChannels) {
             const int n = fnRttRead(static_cast<quint32>(ch),
                                     readBuf.data(),
@@ -1009,14 +1046,47 @@ void JLinkSessionHub::runWorker()
                 gotAnyData = true;
                 dispatchUpChannelBytes(ch, QByteArray(readBuf.constData(), n));
             } else if (n < 0) {
-                notifyAllError(QStringLiteral("J-Link RTT read error (%1) on Ch%2 — probe or target disconnected")
-                                   .arg(n).arg(ch));
+                failedCh = ch;
+                failedCode = n;
                 readFailed = true;
                 break;
             }
         }
-        if (readFailed)
-            break;
+        if (readFailed) {
+            // Tolerate brief J-Link bus hiccups when Ozone attaches/detaches, downloads, or resets the MCU
+            notifyAllInfo(QStringLiteral("J-Link bus busy (debugger attach / target reset?), re-attaching RTT..."));
+            bool recovered = false;
+            for (int attempt = 0; attempt < 40 && !m_stop.load(); ++attempt) {
+                QThread::msleep(150);
+                if (m_stop.load())
+                    break;
+                fnRttControl(kJLinkRttCmdStop, nullptr);
+                if (fnConnect() >= 0) {
+                    applyRttAddressConfig(nullptr);
+                    if (fnRttControl(kJLinkRttCmdStart, nullptr) >= 0) {
+                        const int probe = fnRttRead(static_cast<quint32>(failedCh),
+                                                    readBuf.data(),
+                                                    static_cast<quint32>(readBuf.size()));
+                        if (probe >= 0) {
+                            if (probe > 0)
+                                dispatchUpChannelBytes(failedCh, QByteArray(readBuf.constData(), probe));
+                            probeRttDescriptors(false);
+                            notifyAllInfo(QStringLiteral("J-Link RTT resumed"));
+                            recovered = true;
+                            break;
+                        }
+                    }
+                }
+            }
+            if (!recovered) {
+                if (!m_stop.load()) {
+                    notifyAllError(QStringLiteral("J-Link RTT read error (%1) on Ch%2 — probe or target disconnected")
+                                       .arg(failedCode).arg(failedCh));
+                }
+                break;
+            }
+            continue;
+        }
 
         if (!gotAnyData)
             QThread::msleep(1);

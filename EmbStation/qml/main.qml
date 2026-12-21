@@ -378,9 +378,9 @@ ApplicationWindow {
 
                 RowLayout {
                     anchors.fill: parent
-                    anchors.leftMargin: 12
-                    anchors.rightMargin: 12
-                    spacing: 8
+                    anchors.leftMargin: 8
+                    anchors.rightMargin: 8
+                    spacing: 6
 
                     Label {
                         text: activeToolInfo.name || "EmbStation"
@@ -454,7 +454,7 @@ ApplicationWindow {
                 orientation: Qt.Horizontal
 
                 handle: Rectangle {
-                    implicitWidth: 7
+                    implicitWidth: 5
                     color: SplitHandle.pressed
                            ? AppleTheme.accent
                            : (SplitHandle.hovered ? AppleTheme.border : AppleTheme.hairline)
@@ -1060,7 +1060,7 @@ ApplicationWindow {
             }
 
             Label {
-                text: "Version " + (typeof appVersion !== "undefined" ? appVersion : "4.2.1")
+                text: "Version " + (typeof appVersion !== "undefined" ? appVersion : "4.2.2")
                 font.pixelSize: 12
                 color: AppleTheme.textSecondary
                 Layout.alignment: Qt.AlignHCenter

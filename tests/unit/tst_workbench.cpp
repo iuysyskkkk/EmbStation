@@ -1458,6 +1458,21 @@ void TestWorkbench::testAnsiTerminalRenderingAndSearch()
     model.setSearchKeyword(QStringLiteral("1B 5B"));
     QCOMPARE(model.searchHitCount(), 1);
     QVERIFY(model.data(model.index(0), SerialLogModel::StyledTextRole).toString().contains(QStringLiteral(">1B 5B</span>")));
+
+    // 5. Pure ANSI prompt+erase sequence (e.g. "\x1b[1;32mrtt:~$ \x1b[m\x1b[7D\x1b[J") must NOT leak raw HEX in ASCII mode
+    const QByteArray erasedPrompt = QByteArray::fromHex("1B5B313B33326D7274743A7E24201B5B6D1B5B37441B5B4A");
+    SerialLogModel ansiModel;
+    ansiModel.setViewMode(QStringLiteral("ASCII"));
+    ansiModel.appendEntry(SerialLogEntry{ QStringLiteral("16:44:31.591"), QStringLiteral("RX"), erasedPrompt, {}, true });
+    QCOMPARE(ansiModel.rowCount(), 0); // Hidden as empty terminal-erased line in ASCII mode
+    QCOMPARE(SerialLogModel::formatPayload(
+                 SerialLogEntry{ QStringLiteral("16:44:31.591"), QStringLiteral("RX"), erasedPrompt, {}, true },
+                 QStringLiteral("ASCII")),
+             QString());
+    // Switching to HEX mode still preserves all 24 raw bytes losslessly
+    ansiModel.setViewMode(QStringLiteral("HEX"));
+    QCOMPARE(ansiModel.rowCount(), 1);
+    QVERIFY(ansiModel.data(ansiModel.index(0), SerialLogModel::DisplayTextRole).toString().startsWith(QStringLiteral("1B 5B 31 3B 33 32 6D")));
 }
 
 void TestWorkbench::testSshTransportAndSavedSessions()

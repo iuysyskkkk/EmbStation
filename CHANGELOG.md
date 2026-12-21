@@ -2,6 +2,13 @@
 
 All notable changes to **EmbStation (Embedded Workstation)** are documented in this file.
 
+## [v4.2.2] - 2026-12-21
+
+### Bug Fixes
+- **Serial/RTT ANSI Control-Only Lines in ASCII Mode**: Prevented pure ANSI erase/control sequences (such as Zephyr shell prompt erase `\x1b[1;32mrtt:~$ \x1b[m\x1b[7D\x1b[J`, whose rendered text is empty) from falling back to raw HEX dump in ASCII view; such rows are now cleanly omitted in `ASCII` mode while remaining 100% lossless when switching to `HEX` or `BOTH`.
+- **Symmetric J-Link RTT & Ozone Coexistence**: `JLinkSessionHub` now detects active external debuggers (`Ozone.exe` / `JLinkGDBServer.exe`) so connecting RTT never resumes a paused breakpoint, and automatically recovers (~6s tolerance) from transient J-Link bus errors when Ozone attaches, detaches, downloads, or resets the target — supporting arbitrary start/close order between EmbStation and Ozone.
+- **Higher-Density Console & Compact UI Spacing**: Tightened log line height (`lineHeight: 1.0`, ~30% more visible log lines per screen across Serial/RTT, SSH, and BLE) and global layout tokens (`AppleTheme`: `pageMargin: 5`, `sectionGap: 4`, `cardPadding: 6`, `controlHeight: 26`, `toolbarHeight: 32`, slimmer sidebar & split handle).
+
 ## [v4.2.1] - 2026-12-21
 
 ### Bug Fixes

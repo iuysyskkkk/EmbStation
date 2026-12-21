@@ -10,8 +10,8 @@ Rectangle {
     property string secondaryToolId: ""
     property bool splitEnabled: false
     property bool collapsed: false
-    readonly property real collapsedWidth: 58
-    readonly property real expandedWidth: 204
+    readonly property real collapsedWidth: 50
+    readonly property real expandedWidth: 182
     property bool dragging: false
     property real dragWidth: expandedWidth
     readonly property bool compactVisual: dragging ? (dragWidth < 130) : collapsed
@@ -37,18 +37,18 @@ Rectangle {
 
     ColumnLayout {
         anchors.fill: parent
-        anchors.margins: sidebar.compactVisual ? 8 : 10
-        spacing: 8
+        anchors.margins: sidebar.compactVisual ? 5 : 6
+        spacing: 5
 
         // ── Brand Header ─────────────────────────────────────
         RowLayout {
             Layout.fillWidth: true
-            spacing: 10
+            spacing: 8
 
             Image {
                 source: "qrc:/icons/app.png"
-                Layout.preferredWidth: 26
-                Layout.preferredHeight: 26
+                Layout.preferredWidth: 22
+                Layout.preferredHeight: 22
                 Layout.alignment: sidebar.compactVisual ? (Qt.AlignHCenter | Qt.AlignVCenter) : Qt.AlignVCenter
                 Layout.fillWidth: sidebar.compactVisual
                 fillMode: Image.PreserveAspectFit
@@ -84,20 +84,20 @@ Rectangle {
             Layout.fillHeight: true
             clip: true
             model: sidebar.registry
-            spacing: 4
+            spacing: 2
             boundsBehavior: Flickable.StopAtBounds
 
             section.property: "category"
             section.criteria: ViewSection.FullString
             section.delegate: Item {
                 width: toolList.width
-                height: sidebar.compactVisual ? 10 : 28
+                height: sidebar.compactVisual ? 8 : 20
                 Label {
                     visible: !sidebar.compactVisual
                     anchors.left: parent.left
-                    anchors.leftMargin: 10
+                    anchors.leftMargin: 8
                     anchors.bottom: parent.bottom
-                    anchors.bottomMargin: 4
+                    anchors.bottomMargin: 2
                     text: section.toUpperCase()
                     font.family: AppleTheme.fontSans
                     font.pixelSize: 10
@@ -120,7 +120,7 @@ Rectangle {
                 readonly property bool isSecondary: sidebar.splitEnabled && sidebar.secondaryToolId === model.toolId
 
                 width: toolList.width
-                height: sidebar.compactVisual ? 44 : 50
+                height: sidebar.compactVisual ? 36 : 40
                 radius: AppleTheme.radiusMd
                 color: isSelected
                        ? AppleTheme.accentTint
@@ -147,17 +147,17 @@ Rectangle {
 
                 RowLayout {
                     anchors.fill: parent
-                    anchors.leftMargin: sidebar.compactVisual ? 0 : 10
-                    anchors.rightMargin: sidebar.compactVisual ? 0 : 10
-                    spacing: 10
+                    anchors.leftMargin: sidebar.compactVisual ? 0 : 8
+                    anchors.rightMargin: sidebar.compactVisual ? 0 : 8
+                    spacing: 8
 
                     // Monogram Icon Badge
                     Rectangle {
                         Layout.alignment: sidebar.compactVisual ? Qt.AlignHCenter | Qt.AlignVCenter : Qt.AlignVCenter
                         Layout.fillWidth: false
-                        implicitWidth: 32
-                        implicitHeight: 32
-                        radius: 9
+                        implicitWidth: 26
+                        implicitHeight: 26
+                        radius: 7
                         color: navItem.isSelected ? AppleTheme.accent : AppleTheme.surfaceSubtle
 
                         Text {

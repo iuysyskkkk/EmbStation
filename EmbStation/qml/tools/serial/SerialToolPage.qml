@@ -1476,7 +1476,7 @@ Page {
                         readonly property bool atBottom: contentHeight <= height + 4
                                                          || (contentY + height >= contentHeight - 16)
                         anchors.fill: parent
-                        anchors.margins: 4
+                        anchors.margins: 2
                         clip: true
                         model: logModel
                         spacing: 0
@@ -1500,9 +1500,9 @@ Page {
                         }
 
                         delegate: Rectangle {
-                            width: logListView.width - 6
-                            height: Math.max(AppleTheme.logFontSize + 5, lineRow.implicitHeight + 2)
-                            radius: 4
+                            width: logListView.width - 4
+                            height: Math.max(AppleTheme.logFontSize + 2, lineRow.implicitHeight)
+                            radius: 2
                             color: model.isCurrentHit
                                    ? AppleTheme.searchCurrentBg
                                    : (model.isSearchHit
@@ -1524,9 +1524,9 @@ Page {
                                 anchors.left: parent.left
                                 anchors.right: parent.right
                                 anchors.verticalCenter: parent.verticalCenter
-                                anchors.leftMargin: 6
-                                anchors.rightMargin: 6
-                                spacing: 6
+                                anchors.leftMargin: 4
+                                anchors.rightMargin: 4
+                                spacing: 5
 
                                 Label {
                                     visible: logModel && logModel.showTimestamp
@@ -1538,9 +1538,9 @@ Page {
                                 }
 
                                 Rectangle {
-                                    implicitWidth: 34
-                                    implicitHeight: 14
-                                    radius: 4
+                                    implicitWidth: 30
+                                    implicitHeight: 13
+                                    radius: 3
                                     Layout.alignment: Qt.AlignTop
                                     Layout.topMargin: 1
                                     color: model.tag === "RX" ? AppleTheme.successTint
@@ -1564,7 +1564,7 @@ Page {
                                     font.family: AppleTheme.fontMono
                                     font.pixelSize: 10
                                     color: AppleTheme.textTertiary
-                                    Layout.preferredWidth: 30
+                                    Layout.preferredWidth: 28
                                     horizontalAlignment: Text.AlignRight
                                     Layout.alignment: Qt.AlignTop
                                 }
@@ -1577,7 +1577,7 @@ Page {
                                     textFormat: useRich ? Text.RichText : (useStyled ? Text.StyledText : Text.PlainText)
                                     font.family: AppleTheme.fontMono
                                     font.pixelSize: AppleTheme.logFontSize
-                                    lineHeight: 1.15
+                                    lineHeight: 1.0
                                     color: model.tag === "ERR" ? AppleTheme.danger : AppleTheme.textPrimary
                                     wrapMode: Text.WrapAnywhere
                                 }

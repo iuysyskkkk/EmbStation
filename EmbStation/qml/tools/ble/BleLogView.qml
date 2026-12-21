@@ -46,7 +46,7 @@ Item {
 
     ColumnLayout {
         anchors.fill: parent
-        spacing: 8
+        spacing: 5
 
         // Row 1: Title + Search + Collapse
         RowLayout {
@@ -142,7 +142,7 @@ Item {
             ListView {
                 id: logList
                 anchors.fill: parent
-                anchors.margins: 8
+                anchors.margins: 4
                 clip: true
                 model: bleManager ? bleManager.sessionLogs : null
                 spacing: 0
@@ -152,17 +152,17 @@ Item {
                 delegate: Item {
                     property bool shown: logViewRoot.rowMatches(index, direction, operation, status, payload)
                     visible: shown
-                    width: logList.width - 8
-                    height: shown ? (entryCard.implicitHeight + 6) : 0
+                    width: logList.width - 6
+                    height: shown ? (entryCard.implicitHeight + 2) : 0
 
                     Rectangle {
                         id: entryCard
                         anchors.left: parent.left
                         anchors.right: parent.right
                         anchors.top: parent.top
-                        anchors.topMargin: 2
-                        implicitHeight: entryCol.implicitHeight + 12
-                        radius: 8
+                        anchors.topMargin: 1
+                        implicitHeight: entryCol.implicitHeight + 6
+                        radius: 6
                         color: bMouse.containsMouse ? AppleTheme.surfaceHover : "transparent"
 
                         MouseArea {
@@ -177,10 +177,10 @@ Item {
                             anchors.left: parent.left
                             anchors.right: parent.right
                             anchors.top: parent.top
-                            anchors.leftMargin: 8
-                            anchors.rightMargin: 8
-                            anchors.topMargin: 6
-                            spacing: 4
+                            anchors.leftMargin: 6
+                            anchors.rightMargin: 6
+                            anchors.topMargin: 3
+                            spacing: 2
 
                             // Meta header line
                             RowLayout {

@@ -1301,9 +1301,9 @@ Page {
                                                                            && model.tag === "RX"
                                                                            && connected
                                                                            && terminalKeySink.activeFocus
-                                width: logListView.width - 6
-                                height: Math.max(AppleTheme.logFontSize + 5, lineRow.implicitHeight + 2)
-                                radius: 4
+                                width: logListView.width - 4
+                                height: Math.max(AppleTheme.logFontSize + 2, lineRow.implicitHeight)
+                                radius: 2
                                 color: model.isCurrentHit
                                        ? AppleTheme.searchCurrentBg
                                        : (model.isSearchHit
@@ -1336,7 +1336,7 @@ Page {
                                     anchors.verticalCenter: parent.verticalCenter
                                     anchors.leftMargin: 4
                                     anchors.rightMargin: 4
-                                    spacing: 6
+                                    spacing: 5
 
                                     Label {
                                         visible: logModel && logModel.showTimestamp
@@ -1349,9 +1349,9 @@ Page {
 
                                     Rectangle {
                                         visible: model.tag === "ERR" || model.tag === "INFO"
-                                        implicitWidth: 34
-                                        implicitHeight: 14
-                                        radius: 4
+                                        implicitWidth: 30
+                                        implicitHeight: 13
+                                        radius: 3
                                         Layout.alignment: Qt.AlignTop
                                         Layout.topMargin: 1
                                         color: model.tag === "ERR" ? AppleTheme.dangerTint : AppleTheme.purpleTint
@@ -1376,7 +1376,7 @@ Page {
                                         textFormat: useRich ? Text.RichText : (useStyled ? Text.StyledText : Text.PlainText)
                                         font.family: AppleTheme.fontMono
                                         font.pixelSize: AppleTheme.logFontSize
-                                        lineHeight: 1.15
+                                        lineHeight: 1.0
                                         color: model.tag === "ERR"
                                                ? AppleTheme.danger
                                                : (model.tag === "INFO" ? AppleTheme.textSecondary : AppleTheme.textPrimary)

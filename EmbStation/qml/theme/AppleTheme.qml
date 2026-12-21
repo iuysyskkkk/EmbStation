@@ -11,14 +11,14 @@ QtObject {
     readonly property string fontDisplay: "Segoe UI Variable Display"
     readonly property string fontMono: "Consolas"
 
-    readonly property int controlHeight: 28
-    readonly property int toolbarHeight: 36
-    readonly property int pageMargin: 8
-    readonly property int sectionGap: 6
-    readonly property int cardPadding: 8
-    readonly property int radiusSm: 7
-    readonly property int radiusMd: 10
-    readonly property int radiusLg: 14
+    readonly property int controlHeight: 26
+    readonly property int toolbarHeight: 32
+    readonly property int pageMargin: 5
+    readonly property int sectionGap: 4
+    readonly property int cardPadding: 6
+    readonly property int radiusSm: 5
+    readonly property int radiusMd: 8
+    readonly property int radiusLg: 10
 
     // Apple.com / macOS Surface Hierarchy
     readonly property color windowBg: dark ? "#000000" : "#F5F5F7"

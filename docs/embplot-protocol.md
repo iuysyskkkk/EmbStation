@@ -50,6 +50,8 @@ Wave Scope separates plotting (`IScopeDataSink` / `ScopeDataStore` / `WavePlotIt
 | `0x02` | `DATA_MIXED` | `[streamId:u8][recordBytes:u8][sampleCount:u8][reserved:u8]` + optional timestamps + packed records (supports bitfields & state enums defined in `SCHEMA`) |
 | `0x03` | `SCHEMA` | `[streamId:u8][reserved:u8]` + UTF-8 JSON schema defining stream `name`, `mode` (`periodic`/`event`), `fs`, and `ch[]` (`n`, `u`, `kind`: `analog`/`logic`/`state`, `t`, `byte`, `bit`, `g`, `map`) |
 | `0x04` | `MARKER` | `[ts_us:4B/8B][level:u8 (0=Info,1=Warn,2=Fault)][labelLen:u8]` + UTF-8 label |
+| `0x05` | `CMD` | Host-to-target parameter/control command payload |
+| `0x06` | `ACK` | Target acknowledgement payload |
 
 ## 3. Pluggable Codecs & SDKs
 
@@ -60,5 +62,5 @@ Wave Scope separates plotting (`IScopeDataSink` / `ScopeDataStore` / `WavePlotIt
 
 ## 4. Built-in Wave Scope Analysis Tools
 
-- **Radix-2 FFT Spectrum (`ScopeFft`)**: Right-click any analog channel in the floating `Groups` drawer or plot legend to open a lazy-loaded floating FFT panel (`ScopeFftPanel.qml`) computing Hann-windowed magnitude/dB spectrum and top peaks over the current view window.
-- **Lightweight A/B Time Cursors**: `Shift+Click` places/toggles cursor A (and B) to read `Δt` and `1/Δt` frequency directly on the canvas; `Shift+Right-Click` clears cursors (`Double-Click` stays mapped to Fit View).
+- **Radix-2 FFT Spectrum (`ScopeFft`)**: Right-click any analog channel inside the floating **`Groups`** drawer to open a lazy-loaded floating FFT panel (`ScopeFftPanel.qml`) computing Hann-windowed magnitude/dB spectrum and top peaks over the visible window or full buffer.
+- **Lightweight Reference Cursor `A`**: `Shift+Click` places (or clicks near existing `A` to clear) an orange reference cursor **A**, measuring `Δt` and `1/|Δt|` dynamically against the hover crosshair; `Shift+Right-Click` clears `A`, plain `Right-Click` resets `Auto Y`, and `Double-Click` fits (`Auto Y` + `Follow Live`).

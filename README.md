@@ -37,8 +37,8 @@ No Qt installation or build setup required to try it:
 - **Analog + Logic/State + Markers + Capture Replay**: 60 FPS native C++ Min-Max decimated plotting combining analog waveforms, logic/state tracks, and event markers on one synchronized timeline, plus `.embcap` / `.csv` save & replay (auto-grouped on CSV import).
 - **Floating Groups, FFT & Cursors**:
   - Floating 8-edge resizable `Groups` drawer (`AppleFloatingPanel`), drag-and-drop cross-group channel reordering, and one-click **`Auto Group`** by numeric value range;
-  - Right-click any analog channel to open a floating **Radix-2 FFT** spectrum analyzer over the visible window;
-  - `Ctrl+Wheel` X-zoom, `Shift+Wheel` Y-zoom, `Shift+Click` lightweight A/B time cursors (`Shift+Right-Click` clear, `Double-Click` fit), synchronized crosshair, parameter-slider TX commands, and `.json` workspace profiles.
+  - Right-click any analog channel in the floating **`Groups`** drawer to open a floating **Radix-2 FFT** spectrum analyzer over the visible window or full buffer;
+  - `Wheel` zooms X+Y (`Ctrl+Wheel` X-only, `Shift+Wheel` Y-only), `Left-Drag` pans, `Double-Click` fits (`Auto Y` + `Follow Live`), `Right-Click` resets `Auto Y`, and `Shift+Click` places/toggles reference cursor **A** (`Δt` / `1/|Δt|` against hover crosshair; `Shift+Right-Click` clears **A**), alongside parameter-slider TX commands and `.json` workspace profiles.
 
 ### 5. MCU Firmware Diff (BIN / HEX / S19)
 - **Cross-Format Address-Level Diff**: Drag and drop any two files to compare **BIN (custom base address)**, **Intel HEX**, and **Motorola S19/S28/S37** aligned at real flash addresses.
@@ -52,10 +52,22 @@ No Qt installation or build setup required to try it:
 - Pure C++17 zero-dependency offline engine: **AES-128/192/256** (ECB/CBC/CTR), **AES-CMAC**, **SM4 (GB/T 32907)**, **XXTEA**, **MD5 / SHA / SHA3 / BLAKE2b + HMAC** (text, HEX, or drag-and-drop file byte-range hashing), and Base64/Base64URL/HEX/UTF-8 codecs.
 
 ### 8. Workbench Ergonomics & AI Automation (Built-in MCP)
-- **Generic Split View (`Ctrl+\` or right-click any sidebar item)**: Run any two tools side-by-side with aligned dual headers and steady active-pane focus switching (no pane flipping). Window dimensions persist automatically across restarts.
-- **Light & Dark Mode (`Ctrl+D`)**: Layered macOS / Apple.com palette.
+- **Generic Split View (`Ctrl+Tab` / `Ctrl+\` or right-click any sidebar item)**: Run any two tools side-by-side with aligned dual headers and steady active-pane focus switching (no pane flipping). Window dimensions persist automatically across restarts.
+- **Light & Dark Mode (`Ctrl+D`)**: Layered macOS / Apple.com palette (automatically yields to remote EOF when the live SSH terminal canvas is focused).
 - **Modular Sidebar (`+ Tools & Plugins`)**: Enable/disable built-in tools, reorder, hibernate inactive pages to free memory, or mount external plugins (verified via `--verify-plugin <dir>`).
 - **Built-in Local MCP Server (`AI · OFF` in top bar)**: Opt-in localhost-only (`127.0.0.1` + Bearer Token) Model Context Protocol server + `EmbStation.exe --mcp-stdio` bridge with **Read-Only / Read+Hardware-Write** safety policy and live audit log for Claude Code, Cursor, Antigravity, and custom agents (see [docs/ai-mcp-interface.md](docs/ai-mcp-interface.md)).
+
+| Scope | Shortcut / Gesture | Action |
+|---|---|---|
+| **Global** | `Ctrl+1` .. `Ctrl+9` | Switch to sidebar tool 1–9 |
+| **Global** | `Ctrl+Tab` / `Ctrl+\` | Toggle dual-pane Split View (or right-click a sidebar tool) |
+| **Global** | `Ctrl+D` | Toggle Light / Dark theme (yields to remote EOF in focused SSH terminal) |
+| **Global** | `Ctrl+,` | Open Workbench Settings |
+| **Serial / RTT** | `Enter` / `↑` `↓` / `Esc` | Send command / browse command history / clear input |
+| **SSH Terminal** | `Ctrl+Shift+C` / `Ctrl+V` / `Right-Click` | Copy visible output / paste into PTY / right-click paste |
+| **Wave Scope** | `Wheel` / `Ctrl+Wheel` / `Shift+Wheel` | Zoom X+Y / zoom X-axis only / zoom Y-axis only |
+| **Wave Scope** | `Left-Drag` / `Double-Click` / `Right-Click` | Pan view / Fit (`Auto Y` + `Follow Live`) / reset `Auto Y` |
+| **Wave Scope** | `Shift+Click` / `Shift+Right-Click` | Place or toggle reference cursor **A** (`Δt` & `1/\|Δt\|` vs crosshair) / clear **A** |
 
 ---
 

@@ -569,7 +569,7 @@ Page {
                 wrapMode: Text.Wrap
                 font.pixelSize: 12
                 color: AppleTheme.textSecondary
-                text: "Transport-agnostic: send any protocol below over UART, USB-CDC, J-Link RTT (TCP 127.0.0.1:19021), OpenOCD RTT (TCP 9090), or UDP."
+                text: "Transport-agnostic: send any protocol below over UART / USB-CDC, Native J-Link RTT, TCP (OpenOCD / RTT Telnet), UDP, USB HID, USB Raw (WinUSB), or Local Feeder (Named Pipe / UDP)."
             }
 
             Rectangle { Layout.fillWidth: true; height: 1; color: AppleTheme.hairline }

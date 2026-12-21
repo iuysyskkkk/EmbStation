@@ -364,9 +364,16 @@ ApplicationWindow {
     Shortcut { sequence: "Ctrl+4"; onActivated: selectToolByIndex(3) }
     Shortcut { sequence: "Ctrl+5"; onActivated: selectToolByIndex(4) }
     Shortcut { sequence: "Ctrl+6"; onActivated: selectToolByIndex(5) }
+    Shortcut { sequence: "Ctrl+7"; onActivated: selectToolByIndex(6) }
+    Shortcut { sequence: "Ctrl+8"; onActivated: selectToolByIndex(7) }
+    Shortcut { sequence: "Ctrl+9"; onActivated: selectToolByIndex(8) }
     Shortcut { sequence: "Ctrl+Tab"; context: Qt.ApplicationShortcut; onActivated: toggleSplit() }
     Shortcut { sequence: "Ctrl+\\"; context: Qt.ApplicationShortcut; onActivated: toggleSplit() }
-    Shortcut { sequence: "Ctrl+D"; onActivated: toggleTheme() }
+    Shortcut {
+        sequence: "Ctrl+D"
+        enabled: !(window.activeFocusItem && window.activeFocusItem.objectName === "sshTerminalKeySink")
+        onActivated: toggleTheme()
+    }
     Shortcut { sequence: "Ctrl+,"; onActivated: settingsPopup.open() }
 
     Connections {
@@ -1178,7 +1185,7 @@ ApplicationWindow {
                     }
 
                     Label {
-                        text: "Shortcuts: Ctrl+1..6 Switch Tools · Ctrl+Tab / Ctrl+\\ Split View · Ctrl+D Appearance · Ctrl+Enter Send"
+                        text: "Shortcuts: Ctrl+1..9 Switch Tools · Ctrl+Tab / Ctrl+\\ Split View · Ctrl+D Theme · Ctrl+, Settings · Enter Send"
                         font.pixelSize: 11
                         color: AppleTheme.textTertiary
                         wrapMode: Text.Wrap

@@ -2,6 +2,15 @@
 
 All notable changes to **EmbStation (Embedded Workstation)** are documented in this file.
 
+## [v4.2.4] - 2026-12-21
+
+### Improvements & Alignment
+- **Complete Tool Shortcuts (`Ctrl+1..9`) & SSH `Ctrl+D` Conflict Fix (`main.qml`, `SshToolPage.qml`)**:
+  - Extended sidebar tool switching shortcuts from `Ctrl+1..6` to `Ctrl+1..9` to cover all 7 built-in tools plus external plugins.
+  - Global `Ctrl+D` theme toggle now yields cleanly to the remote PTY (`EOF`) whenever the live SSH terminal input canvas is focused.
+  - Updated Settings shortcut hint (`Enter Send`, `Ctrl+, Settings`, `Ctrl+1..9`), Wave Scope protocol modal (all 8 sources), and MCP `app_switch_tool` schema description (`ssh` included).
+- **Documentation Alignment**: Reconciled keyboard shortcuts, mouse gestures (single reference cursor **A** vs hover crosshair, Groups-drawer right-click FFT, `Ctrl+Tab`, `Ctrl+,`), and `EmbPlot` `CMD`/`ACK` opcodes across `README.md`, `README.zh-CN.md`, and `docs/`.
+
 ## [v4.2.3] - 2026-12-21
 
 ### Bug Fixes

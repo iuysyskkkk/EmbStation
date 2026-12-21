@@ -636,7 +636,7 @@ QJsonArray McpServer::buildToolSchemas() const
     arr.append(makeToolSchema(QStringLiteral("app_switch_tool"),
                               QStringLiteral("Switch active tool or open a tool in side-by-side Split View."),
                               QJsonObject{
-                                  { QStringLiteral("tool_id"), prop(QStringLiteral("string"), QStringLiteral("Tool ID: ble, serial, wave-scope, protocol-lab, firmware-diff, crypto-lab, or plugin ID")) },
+                                  { QStringLiteral("tool_id"), prop(QStringLiteral("string"), QStringLiteral("Tool ID: ble, serial, ssh, wave-scope, protocol-lab, firmware-diff, crypto-lab, or plugin ID")) },
                                   { QStringLiteral("as_split"), prop(QStringLiteral("boolean"), QStringLiteral("If true, pin as secondary split pane")) }
                               },
                               { QStringLiteral("tool_id") }));

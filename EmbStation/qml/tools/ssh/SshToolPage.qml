@@ -1243,6 +1243,7 @@ Page {
                         // Dedicated invisible TextInput reliably captures all keyboard + Windows IME input
                         TextInput {
                             id: terminalKeySink
+                            objectName: "sshTerminalKeySink"
                             x: 0; y: 0
                             width: 1; height: 1
                             opacity: 0

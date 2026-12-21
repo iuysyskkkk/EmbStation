@@ -1,11 +1,17 @@
 # EmbPlot Protocol & Wave Scope Pluggable Codecs
 
-Wave Scope separates plotting (`IScopeDataSink` / `ScopeDataStore` / `WavePlotItem`) from data acquisition and protocol decoding (`ITelemetrySource` / `IProtocolCodec` / Local Feeder).
+Wave Scope separates plotting (`IScopeDataSink` / `ScopeDataStore` / `WavePlotItem`) from data acquisition and protocol decoding (`ITransportSource` / `IProtocolCodec` / Local Feeder).
 
 ## 1. Data Ingestion Paths
 
-1. **Built-in Sources + Pluggable Codecs**: UART / USB-CDC, J-Link RTT / OpenOCD (TCP), UDP, or built-in Motor FOC Sim → `IProtocolCodec` (`EmbPlot`, `CSV / Key:Val`, `JustFloat`, Declarative JSON, or pure C-ABI DLL) → `IScopeDataSink`.
+1. **Built-in Sources + Pluggable Codecs**:
+   - **UART / USB-CDC**
+   - **J-Link RTT (Native DLL)** — shares `JLinkSessionHub` with Serial/RTT Console so logs (e.g. Ch0) and waveform telemetry (e.g. Ch1/Ch2) run concurrently over a single J-Link probe
+   - **TCP Client** (OpenOCD / RTT Telnet), **UDP**, **USB HID**, **USB Raw (WinUSB)**
+   - **Built-in Motor FOC Multi-Stream Simulator**
+   - Decoded via `IProtocolCodec` (`EmbPlot`, `CSV / Key:Val`, `JustFloat`, Declarative JSON, or pure C-ABI DLL) → `IScopeDataSink`.
 2. **Local Feeder (External Script / App)**: Any Python/C++/Rust process pushes `EmbPlot` frames directly into Windows Named Pipe (`\\.\pipe\EmbStation.Scope`) or Local UDP (`127.0.0.1:28765`) with `HAS_CRC=0`.
+3. **Offline Capture & CSV Replay**: Load or save native `.embcap` multi-stream captures and standard `.csv` waveform files (auto-grouped by value range on import).
 
 ## 2. EmbPlot Binary Wire Format (Little-Endian)
 
@@ -51,3 +57,8 @@ Wave Scope separates plotting (`IScopeDataSink` / `ScopeDataStore` / `WavePlotIt
 - **Python local feeder SDK**: [sdk/embplot_py/embplot.py](../sdk/embplot_py/embplot.py)
 - **Declarative JSON codec (zero compile)**: Load via Wave Scope `Load Codec...` — see [sdk/examples/custom-codec-json/demo_frame_codec.json](../sdk/examples/custom-codec-json/demo_frame_codec.json)
 - **Pure C-ABI DLL codec (zero Qt dependency, works in static EXE)**: Implement [sdk/plugin_c/embstation_codec_api.h](../sdk/plugin_c/embstation_codec_api.h) — see [sdk/examples/sample-native-codec/sample_codec.c](../sdk/examples/sample-native-codec/sample_codec.c)
+
+## 4. Built-in Wave Scope Analysis Tools
+
+- **Radix-2 FFT Spectrum (`ScopeFft`)**: Right-click any analog channel in the floating `Groups` drawer or plot legend to open a lazy-loaded floating FFT panel (`ScopeFftPanel.qml`) computing Hann-windowed magnitude/dB spectrum and top peaks over the current view window.
+- **Lightweight A/B Time Cursors**: `Shift+Click` places/toggles cursor A (and B) to read `Δt` and `1/Δt` frequency directly on the canvas; `Shift+Right-Click` clears cursors (`Double-Click` stays mapped to Fit View).

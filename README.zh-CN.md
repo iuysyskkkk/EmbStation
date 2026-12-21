@@ -2,7 +2,7 @@
 
 > [简体中文](README.zh-CN.md) | [English](README.md)
 
-**EmbStation** 是一款面向嵌入式 / MCU / 物联网工程师的一体化 Windows 桌面调试工具箱。采用简洁清爽的 Apple 风格界面（支持浅色 / 深色模式与任意双工具分屏），把日常高频用到的 **BLE 蓝牙调试、高速串口助手、实时波形示波器、固件差异比对、协议计算器、加解密实验室** 整合在一个轻量级软件中，并支持按需插拔自定义协议和侧边栏插件。
+**EmbStation** 是一款面向嵌入式 / MCU / 物联网工程师的一体化 Windows 桌面调试工具箱。采用简洁清爽的 Apple 风格界面（支持浅色 / 深色模式与任意双工具分屏），把日常高频用到的 **BLE 蓝牙调试、高速串口与原生 J-Link RTT 终端、独立 SSH 终端与 SFTP 文件浏览、实时波形示波器、固件差异比对、协议计算器、加解密实验室** 整合在一个轻量级软件中，并支持按需插拔自定义协议和侧边栏插件。
 
 ---
 
@@ -10,7 +10,7 @@
 
 不需要配置 Qt 或编译环境，仓库内已提供**单文件静态版**：
 
-- 直接下载运行：[releases/static/EmbStation.exe](releases/static/EmbStation.exe)（约 36 MB，零 DLL 依赖，拷到任意 Windows 10/11 电脑双击即用）
+- 直接下载运行：[releases/static/EmbStation.exe](releases/static/EmbStation.exe)（约 37 MB，零 DLL 依赖，拷到任意 Windows 10/11 电脑双击即用）
 - 校验文件：[releases/static/SHA256SUMS.txt](releases/static/SHA256SUMS.txt)
 
 ---
@@ -23,40 +23,44 @@
 - **灵活筛选与置顶**：支持按名称/MAC/厂商、广播 HEX 数据、RSSI 信号阈值、仅可连接设备过滤，支持星标收藏置顶。
 - **GATT 全功能调试**：支持服务/特征/描述符发现（内置 SIG 标准与 Nordic NUS/DFU、BluFi 等常见厂商 UUID 名称表）、Read / Write / WriteNoResp、CCCD Notify/Indicate 订阅、实时 ATT MTU 显示、断线自动重连、以及 CSV / JSON 异步导出。
 
-### 2. 高速串口助手（921600+ 波特率不卡顿）
-- **独立后台收发线程**：大数据量高速刷屏下界面依然流畅，内置环形缓冲日志视图。
-- **二进制协议友好**：支持 HEX / ASCII 收发、可配帧空闲断包时间、DTR / RTS 硬件流控开关。
-- **自动校验与快捷指令**：发送时可自动追加 `CRC16-Modbus` / `CRC16-CCITT` / `Sum8` / `XOR8`；支持分组快捷发送指令（`quick-send.json`）、实时数据落盘与 TXT / CSV / JSON 导出。
+### 2. 高速串口与原生 J-Link RTT 终端
+- **串口 + 原生 SEGGER J-Link RTT 一体化**：独立后台收发线程，支持 UART / USB-CDC 以及免 Telnet 的原生 J-Link RTT（内置 14,000+ MCU 型号库、自动扫描或指定控制块地址、连接后动态读取与切换 Up/Down 通道，并支持与 Ozone / JLinkGDBServer 双向共存及瞬时总线异常自动恢复）。
+- **紧凑 ANSI 彩色日志与默认自动落盘**：完整支持 ANSI/VT100 彩色日志渲染、搜索关键字字符级高亮、默认自动保存日志文件、历史/收藏设备备注管理，以及单行输入框 `↑/↓` 历史回溯。
+- **二进制协议与快捷指令**：支持 HEX / ASCII 收发、可配帧空闲断包时间、DTR / RTS 硬件流控、发送自动追加 `CRC16-Modbus` / `CRC16-CCITT` / `Sum8` / `XOR8`、分组快捷指令（`quick-send.json`）与 TXT / CSV / JSON 异步导出。
 
-### 3. 实时波形示波器（Wave Scope）
-- **多数据源接入**：同时支持 **串口 (UART / USB-CDC)**、**J-Link RTT / OpenOCD (TCP)**、**UDP**、**本地管道/UDP 推流**，以及内置 **电机 FOC 多通道仿真源**（无硬件也能直接体验）。
-- **模拟 + 逻辑混合显示**：支持多采样流、60 FPS 流畅绘图、模拟曲线与数字逻辑/状态轨同屏时间对齐、以及故障/事件标记线（Marker）。
-- **分组与交互顺手**：
-  - 支持直接拖拽通道跨分组调整；即使当前只有 1 个分组，拖到新增落点也能自动创建新分组；
-  - 支持 **`Auto Group`** 一键按数值量级自动分组（例如电流、电压、转速自动分到独立 Y 轴），并提供自动分组模式开关；
-  - 支持 `Ctrl + 滚轮` 缩放时间轴、`Shift + 滚轮` 缩放纵轴、同步十字游标读数、下发自定义参数滑块指令、以及波形配置 `.json` 导入导出与 CSV 导出。
+### 3. 独立 SSH 终端与 SFTP 文件浏览
+- **交互式 OpenSSH 终端**：支持在终端区域直接键入命令、历史主机与别名备注管理、ANSI 彩色渲染与自动保存日志，可与串口/RTT 通过分屏同时使用。
+- **MobaXterm 风格 SFTP 浏览器**：支持路径栏与按钮目录切换、双击进入目录、文件拖拽上传以及直接拖出到 Windows 资源管理器任意位置下载。
 
-### 4. MCU 固件差异比对（BIN / HEX / S19）
+### 4. 实时波形示波器（Wave Scope）
+- **8 种数据源接入**：支持 **串口 (UART / USB-CDC)**、**原生 J-Link RTT（与串口/RTT 共享探针会话，可同探针一边看 Ch0 日志一边画 Ch1/Ch2 波形）**、**TCP 客户端 (OpenOCD / RTT Telnet)**、**UDP**、**USB HID**、**USB Raw (WinUSB)**、**本地管道/UDP 推流**，以及内置 **电机 FOC 多通道仿真源**。
+- **模拟 + 逻辑混合与离线录制回放**：支持多采样流、60 FPS 流畅绘图、模拟曲线与数字逻辑/状态轨同屏时间对齐、事件标记线（Marker），以及 `.embcap` / `.csv` 录制保存与回放（CSV 导入自动分组）。
+- **浮动分组、频谱与游标**：
+  - 浮动可自由拖拽与 8 方向缩放的 `Groups` 面板，支持拖拽通道跨分组与一键 **`Auto Group`** 按量级自动分组；
+  - 右键任意模拟通道即可打开浮动 **Radix-2 FFT 频谱分析**（对当前视野窗口做加窗频谱与峰值统计）；
+  - 支持 `Ctrl + 滚轮` 缩放时间轴、`Shift + 滚轮` 缩放纵轴、`Shift + 左键` 轻量 A/B 时间游标测 `Δt / 1/Δt`（`Shift + 右键` 清除，双击 Fit View）、同步十字游标、参数滑块下发指令与 `.json` 配置导入导出。
+
+### 5. MCU 固件差异比对（BIN / HEX / S19）
 - **跨格式按地址精准比对**：直接拖入两个文件即可对比，支持 **BIN（可自定义基地址）**、**Intel HEX**、**Motorola S19 / S28 / S37** 任意两两跨格式按真实 Flash 地址对齐比对。
 - **1B / 2B / 4B 与大小端切换**：工具栏一键切换 **1 字节 / 2 字节 / 4 字节** 显示宽度及 **LE（小端）/ BE（大端）** 模式，拼字查看 16/32 位指令或寄存器值的同时，仍保留**字内逐字节精准差异高亮**。
 - **高效定位与导出**：支持仅看差异行、上下跳转差异块、跳转到指定十六进制地址、点击行查看底部解析明细，并支持导出 TXT / CSV 差异报告。
 
-### 5. 协议计算器（Protocol Lab）
+### 6. 协议计算器（Protocol Lab）
 - **即时转换**：HEX 与 ASCII 实时互转。
 - **多校验同步计算**：输入一帧报文同时给出 `CRC16-Modbus`、`CRC16-CCITT`、`CRC32`、`Sum8`、`XOR8` 结果。
 - **字节序解析器**：一键按小端 / 大端解析 `UInt16` / `Int16` / `UInt32` / `Int32` / `Float32`。
 
-### 6. 加密与哈希实验室（Crypto Lab）
+### 7. 加密与哈希实验室（Crypto Lab）
 - 纯 C++17 零外部依赖实现，离线安全可用：
   - 对称加解密：**AES-128/192/256**（ECB / CBC / CTR）、**AES-CMAC**、**国密 SM4**、**XXTEA**；
   - 摘要与签名：**MD5 / SHA-1 / SHA-256 / SHA-512 / SHA3 / BLAKE2b** 及 **HMAC**，支持直接拖入固件文件并按指定字节区间计算校验值；
   - 编码转换：Base64 / Base64URL / HEX / UTF-8。
 
-### 7. 工作台通用体验与 AI 自动化（内置 MCP）
-- **任意双工具分屏**：按 `Ctrl + \` 或在左侧栏任意工具上右键，即可把两个工具并排同时使用（例如一边看串口/BLE，一边看波形或算校验）。
+### 8. 工作台通用体验与 AI 自动化（内置 MCP）
+- **任意双工具分屏**：按 `Ctrl + \` 或在左侧栏任意工具上右键即可并排双开，顶栏左右标题分别对齐对应分屏，点击左侧栏工具时自动切换焦点而不来回互换左右面板；窗口宽高重启自动记忆。
 - **明暗主题切换**：按 `Ctrl + D` 一键切换浅色 / 深色模式。
-- **按需插拔侧边栏工具**：点击左侧栏底部的 **`+ Tools & Plugins`**，可隐藏不常用的内置工具、调整顺序、休眠释放内存，或导入自己的外部插件。
-- **AI 助手直连（内置本地 MCP Server）**：点击顶部栏 **`AI · OFF`** 按钮即可开启仅本机回环（`127.0.0.1` + 随机 Bearer Token）的 MCP 服务，支持 **只读安全模式 / 读写模式** 分级与实时审计日志，一键复制配置即可让 Claude Code / Cursor / Antigravity 直接读串口、扫 BLE、分析波形统计、打波形异常标记或比对固件（详细规范见 [docs/ai-mcp-interface.md](docs/ai-mcp-interface.md)）。
+- **按需插拔侧边栏工具**：点击左侧栏底部的 **`+ Tools & Plugins`**，可隐藏不常用的内置工具、调整顺序、休眠释放内存，或挂载外部插件（支持 `--verify-plugin <dir>` 命令行校验）。
+- **AI 助手直连（内置本地 MCP Server）**：点击顶部栏 **`AI · OFF`** 按钮即可开启仅本机回环（`127.0.0.1` + 随机 Bearer Token）的 MCP 服务，支持 **只读安全模式 / 读写模式** 分级与实时审计日志，一键复制配置即可让 Claude Code / Cursor / Antigravity 直接读串口/RTT、扫 BLE、分析波形统计、打波形异常标记或比对固件（详细规范见 [docs/ai-mcp-interface.md](docs/ai-mcp-interface.md)）。
 
 | 快捷键 | 功能 |
 |---|---|
@@ -64,6 +68,7 @@
 | `Ctrl + \` | 开启 / 关闭任意双工具分屏 |
 | `Ctrl + 滚轮` | 波形图 X 轴（时间）缩放 |
 | `Shift + 滚轮` | 波形图 Y 轴（幅值）缩放 |
+| `Shift + 左键 / 右键` | 波形图放置 A/B 时间游标 / 清除游标 |
 
 ---
 
@@ -94,20 +99,22 @@ EmbStation/
 ├── EmbStation/                 # 主程序工程 (Qt 6 + QML + C++17)
 │   ├── EmbStation.pro
 │   ├── src/
-│   │   ├── app/                # 启动引导、ToolRegistry、plugin/PluginManager
+│   │   ├── app/                # 启动引导、AppVersion.h、ToolRegistry、plugin/、mcp/
 │   │   ├── core/               # 协议工具、异步导出、剪贴板、窗口外观
+│   │   ├── transport/          # 公共传输层：UART/TCP/UDP/Pipe、JLinkSessionHub、USB、SSH/SFTP、拖拽下载、会话存储
 │   │   └── tools/
 │   │       ├── ble/            # BleService、WinRtBleAdvWatcher、BleAdvParser、GattUuidRegistry
-│   │       ├── serial/         # SerialWorker、SerialLogModel、SerialViewModel
-│   │       ├── scope/          # ScopeDataStore、WavePlotItem、PluggableCodecs、TelemetrySource
+│   │       ├── serial/         # SerialWorker、SerialLogModel、SerialViewModel (UART + 原生 RTT)
+│   │       ├── ssh/            # SshViewModel (独立 SSH 终端 + SFTP 文件浏览)
+│   │       ├── scope/          # ScopeDataStore、WavePlotItem、PluggableCodecs、ScopeFft、TelemetrySource
 │   │       └── utility/        # protocol/、firmware_diff/、crypto/
-│   ├── qml/                    # Apple 风格界面与各工具页面
+│   ├── qml/                    # Apple 风格界面、EmbUI 组件库与各工具页面
 │   └── resources/              # qml.qrc 与应用图标
 ├── sdk/                        # 固件 C99 SDK、Python SDK、C-ABI 头文件与插件示例
 ├── scripts/                    # 通用自动检测编译、测试、便携打包与静态编译脚本
 ├── releases/static/            # 预编译单文件静态版 EmbStation.exe + SHA256SUMS.txt
-├── docs/                       # 架构与协议设计文档
-└── tests/unit/                 # Qt Test 自动化单元测试（20 项用例）
+├── docs/                       # 架构、协议、插件与 MCP 设计文档
+└── tests/unit/                 # Qt Test 自动化单元测试（22 项用例）
 ```
 
 ### 4. 从源码编译、测试与静态打包
@@ -120,7 +127,7 @@ EmbStation/
 # 1. 编译 Release（自动优先选择 MSVC，否则回退 MinGW）
 .\scripts\build.ps1
 
-# 2. 编译并运行全部 21 项单元测试
+# 2. 编译并运行全部 22 项单元测试
 .\scripts\build.ps1 -Test
 
 # 3. 仅运行测试 / 指定 MinGW / 编译并直接启动
@@ -134,7 +141,7 @@ EmbStation/
 # 5. 构建单文件静态 EXE（零 Qt/MSVC DLL 依赖，输出至 releases/static/）
 .\scripts\build-qt-static.ps1             # 每台机器首次运行一次：自动拉取并编译静态 Qt 6
 .\scripts\build-app-static.ps1            # 编译、校验零外部 DLL 依赖并生成 SHA256SUMS.txt
-.\scripts\build.ps1 -Kit static -Test     # 使用静态 Qt 套件运行 21 项单元测试
+.\scripts\build.ps1 -Kit static -Test     # 使用静态 Qt 套件运行 22 项单元测试
 ```
 
 如果本机存在多个 Qt 版本或自定义安装路径，可通过脚本参数（`-QtVersion`、`-QtBin`、`-VsVarsBat`、`-MirrorUrl`）或环境变量（`EMBSTATION_QT_ROOT`、`EMBSTATION_QT_MSVC_BIN`、`EMBSTATION_QT_STATIC_BIN`、`EMBSTATION_VSVARS_BAT`）覆盖。

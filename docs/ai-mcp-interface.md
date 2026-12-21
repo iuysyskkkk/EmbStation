@@ -21,8 +21,8 @@ EmbStation includes a built-in localhost **MCP Server (Model Context Protocol, J
 
 | Category | Read-Only Tools | Write Tools (requires `Read + Hardware Write`) |
 | :--- | :--- | :--- |
-| **Workbench** | `app_status`, `app_switch_tool` | — |
-| **Serial** | `serial_list_ports`, `serial_read_logs` | `serial_open`, `serial_close`, `serial_send` |
+| **Workbench** | `app_status`, `app_switch_tool` (`ble`, `serial`, `ssh`, `wave-scope`, `protocol-lab`, `firmware-diff`, `crypto-lab`, or plugin ID) | — |
+| **Serial / RTT** | `serial_list_ports`, `serial_read_logs` (UART & active J-Link RTT console logs) | `serial_open`, `serial_close`, `serial_send` |
 | **BLE** | `ble_scan_start`, `ble_scan_stop`, `ble_get_devices`, `ble_get_gatt`, `ble_read_char` | `ble_connect`, `ble_disconnect`, `ble_write_char` |
 | **Wave Scope** | `scope_get_channels`, `scope_get_stats`, `scope_push_marker`, `scope_auto_group` | `scope_send_command` |
 | **Utilities** | `diff_compare_files`, `protocol_crc`, `crypto_hash` | — |

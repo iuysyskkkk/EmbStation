@@ -2,7 +2,7 @@
 
 > [English](README.md) | [简体中文](README.zh-CN.md)
 
-**EmbStation** is an all-in-one, Apple-styled Windows desktop engineering workbench for embedded, MCU, and IoT developers. It brings together a **Bluetooth LE Debugger (nRF Connect style)**, **High-Throughput Serial Console**, **Real-Time Multi-Stream Wave Scope**, **MCU Firmware Diff (BIN / HEX / S19)**, **Protocol Lab**, and **Crypto Lab** inside one fast native app — with pluggable waveform protocol codecs and an extensible sidebar plugin framework.
+**EmbStation** is an all-in-one, Apple-styled Windows desktop engineering workbench for embedded, MCU, and IoT developers. It brings together a **Bluetooth LE Debugger (nRF Connect style)**, **High-Throughput Serial & Native J-Link RTT Console**, **Standalone SSH Terminal & SFTP Browser**, **Real-Time Multi-Stream Wave Scope**, **MCU Firmware Diff (BIN / HEX / S19)**, **Protocol Lab**, and **Crypto Lab** inside one fast native app — with pluggable waveform protocol codecs and an extensible sidebar plugin framework.
 
 ---
 
@@ -10,7 +10,7 @@
 
 No Qt installation or build setup required to try it:
 
-- Download and run: [releases/static/EmbStation.exe](releases/static/EmbStation.exe) (~36 MB standalone static executable, zero Qt/MSVC DLL dependencies on Windows 10/11)
+- Download and run: [releases/static/EmbStation.exe](releases/static/EmbStation.exe) (~37 MB standalone static executable, zero Qt/MSVC DLL dependencies on Windows 10/11)
 - Checksum: [releases/static/SHA256SUMS.txt](releases/static/SHA256SUMS.txt)
 
 ---
@@ -23,33 +23,38 @@ No Qt installation or build setup required to try it:
 - **Smart Filtering & Pinning**: Filter by name/MAC/vendor, raw HEX payload, RSSI threshold, or connectable-only; star devices to pin them to the top.
 - **Full GATT Client**: Service/Characteristic/Descriptor discovery with standard + vendor UUID names (SIG, Nordic NUS/DFU, BluFi), Read/Write/WriteNoResp, confirmed CCCD Notify/Indicate, live ATT MTU, auto-reconnect, and async CSV/JSON export.
 
-### 2. High-Throughput Serial Console (921600+ Baud)
-- Dedicated off-UI-thread `SerialWorker` with virtualized ring-buffered log view so high-speed streams stay smooth.
-- HEX/ASCII display & transmit, DTR/RTS controls, configurable RX frame-idle timeout for binary protocols, automatic checksum/CRC append (`CRC16-Modbus`, `CRC16-CCITT`, `Sum8`, `XOR8`), grouped Quick Send (`quick-send.json`), live file capture, and async TXT/CSV/JSON export.
+### 2. High-Throughput Serial & Native J-Link RTT Console
+- **UART / USB-CDC + Native SEGGER J-Link RTT**: Dedicated off-UI-thread `SerialWorker` with a shared `JLinkSessionHub` (14,000+ MCU database, auto CB scan or custom control block address, live Up/Down channel inspection & switching, and symmetric Ozone / JLinkGDBServer coexistence with transient bus-error recovery).
+- **Dense ANSI Terminal & Auto-Save**: Full ANSI/VT100 color rendering, virtualized ring-buffered log view with substring search highlighting, default auto-save to log files, saved/recent device presets with aliases, and single-line `↑/↓` command history input.
+- **Protocol-Friendly TX**: HEX/ASCII display & transmit, DTR/RTS controls, configurable RX frame-idle timeout, automatic checksum/CRC append (`CRC16-Modbus`, `CRC16-CCITT`, `Sum8`, `XOR8`), grouped Quick Send (`quick-send.json`), and async TXT/CSV/JSON export.
 
-### 3. Wave Scope (Real-Time Multi-Stream Plotter)
-- **Multiple Data Sources**: UART / USB-CDC, J-Link RTT / OpenOCD (TCP), UDP, Local Feeder (Windows Named Pipe / UDP), plus a built-in **Motor FOC Multi-Stream Simulator**.
-- **Analog + Logic/State + Markers**: 60 FPS native C++ Min-Max decimated plotting combining analog waveforms, logic/state tracks, and event markers on one synchronized timeline.
-- **Effortless Grouping & Interaction**:
-  - Drag channels smoothly across groups — or drop onto the bottom drop zone to auto-create a new plot group even from a single group;
-  - One-click **`Auto Group`** (plus `Auto` toggle) clusters channels automatically by numeric value range (e.g. current, voltage, RPM separated onto independent Y-axes);
-  - `Ctrl+Wheel` X-zoom, `Shift+Wheel` Y-zoom, synchronized crosshair, parameter-slider TX commands, CSV export, and `.json` workspace profiles.
+### 3. Standalone SSH Terminal & SFTP File Browser
+- **Direct Interactive OpenSSH Terminal**: Type commands directly in the terminal canvas, manage saved/recent hosts with custom aliases & notes, and run side-by-side with Serial/RTT via Split View.
+- **MobaXterm-Style SFTP Browser**: Built-in remote directory tree with breadcrumb/button navigation, double-click folder browsing, drag-and-drop upload, and native OS drag-out download directly to Windows Explorer.
 
-### 4. MCU Firmware Diff (BIN / HEX / S19)
+### 4. Wave Scope (Real-Time Multi-Stream Plotter)
+- **8 Data Sources**: `UART / USB-CDC`, `J-Link RTT (Native DLL)` (shares the probe session with Serial/RTT Console), `TCP Client` (OpenOCD / RTT Telnet), `UDP`, `USB HID`, `USB Raw (WinUSB)`, `Local Feeder` (Windows Named Pipe / UDP), plus a built-in **Motor FOC Multi-Stream Simulator**.
+- **Analog + Logic/State + Markers + Capture Replay**: 60 FPS native C++ Min-Max decimated plotting combining analog waveforms, logic/state tracks, and event markers on one synchronized timeline, plus `.embcap` / `.csv` save & replay (auto-grouped on CSV import).
+- **Floating Groups, FFT & Cursors**:
+  - Floating 8-edge resizable `Groups` drawer (`AppleFloatingPanel`), drag-and-drop cross-group channel reordering, and one-click **`Auto Group`** by numeric value range;
+  - Right-click any analog channel to open a floating **Radix-2 FFT** spectrum analyzer over the visible window;
+  - `Ctrl+Wheel` X-zoom, `Shift+Wheel` Y-zoom, `Shift+Click` lightweight A/B time cursors (`Shift+Right-Click` clear, `Double-Click` fit), synchronized crosshair, parameter-slider TX commands, and `.json` workspace profiles.
+
+### 5. MCU Firmware Diff (BIN / HEX / S19)
 - **Cross-Format Address-Level Diff**: Drag and drop any two files to compare **BIN (custom base address)**, **Intel HEX**, and **Motorola S19/S28/S37** aligned at real flash addresses.
 - **1B / 2B / 4B Width & LE / BE Endianness**: Switch word width (**1B / 2B / 4B**) and byte order (**Little-Endian / Big-Endian**) live in the toolbar while preserving pinpoint per-byte diff highlighting inside each 16/32-bit word.
 - Diffs-only filter, prev/next diff block navigation, jump-to-address, bottom row inspector, and TXT/CSV report export.
 
-### 5. Protocol Lab
+### 6. Protocol Lab
 - Instant HEX/ASCII conversion, simultaneous `CRC16-Modbus` / `CRC16-CCITT` / `CRC32` / `Sum8` / `XOR8` computation, and LE/BE integer/float inspector.
 
-### 6. Crypto Lab
+### 7. Crypto Lab
 - Pure C++17 zero-dependency offline engine: **AES-128/192/256** (ECB/CBC/CTR), **AES-CMAC**, **SM4 (GB/T 32907)**, **XXTEA**, **MD5 / SHA / SHA3 / BLAKE2b + HMAC** (text, HEX, or drag-and-drop file byte-range hashing), and Base64/Base64URL/HEX/UTF-8 codecs.
 
-### 7. Workbench Ergonomics & AI Automation (Built-in MCP)
-- **Generic Split View (`Ctrl+\` or right-click any sidebar item)**: Run any two tools side-by-side.
+### 8. Workbench Ergonomics & AI Automation (Built-in MCP)
+- **Generic Split View (`Ctrl+\` or right-click any sidebar item)**: Run any two tools side-by-side with aligned dual headers and steady active-pane focus switching (no pane flipping). Window dimensions persist automatically across restarts.
 - **Light & Dark Mode (`Ctrl+D`)**: Layered macOS / Apple.com palette.
-- **Modular Sidebar (`+ Tools & Plugins`)**: Enable/disable built-in tools, reorder, hibernate inactive pages to free memory, or load external plugins.
+- **Modular Sidebar (`+ Tools & Plugins`)**: Enable/disable built-in tools, reorder, hibernate inactive pages to free memory, or mount external plugins (verified via `--verify-plugin <dir>`).
 - **Built-in Local MCP Server (`AI · OFF` in top bar)**: Opt-in localhost-only (`127.0.0.1` + Bearer Token) Model Context Protocol server + `EmbStation.exe --mcp-stdio` bridge with **Read-Only / Read+Hardware-Write** safety policy and live audit log for Claude Code, Cursor, Antigravity, and custom agents (see [docs/ai-mcp-interface.md](docs/ai-mcp-interface.md)).
 
 ---
@@ -80,20 +85,22 @@ EmbStation/
 ├── EmbStation/
 │   ├── EmbStation.pro
 │   ├── src/
-│   │   ├── app/                # main.cpp, AppBootstrap, ToolRegistry, plugin/PluginManager
+│   │   ├── app/                # main.cpp, AppVersion.h, AppBootstrap, ToolRegistry, plugin/, mcp/
 │   │   ├── core/               # ProtocolUtils, ExportService, ClipboardHelper, WindowAppearanceHelper
+│   │   ├── transport/          # ITransportSource, StreamTransports, JLinkSessionHub, UsbTransports, SshTransport, SftpClient, NativeFileDrag, TerminalSessionStore
 │   │   └── tools/
 │   │       ├── ble/            # BleService, WinRtBleAdvWatcher, BleAdvParser, GattUuidRegistry
-│   │       ├── serial/         # SerialWorker, SerialLogModel, SerialViewModel
-│   │       ├── scope/          # ScopeTypes, ScopeDataStore, WavePlotItem, PluggableCodecs, TelemetrySource
+│   │       ├── serial/         # SerialWorker, SerialLogModel, SerialViewModel (UART + Native RTT)
+│   │       ├── ssh/            # SshViewModel (Standalone SSH + SFTP)
+│   │       ├── scope/          # ScopeTypes, ScopeDataStore, WavePlotItem, PluggableCodecs, ScopeFft, TelemetrySource
 │   │       └── utility/        # protocol/, firmware_diff/, crypto/
-│   ├── qml/                    # Apple-styled Workbench Shell, components, and tool pages
+│   ├── qml/                    # Apple-styled Workbench Shell, EmbUI components, and tool pages
 │   └── resources/              # qml.qrc & app icons
 ├── sdk/                        # C99 firmware SDK, Python SDK, C-ABI headers & examples
 ├── scripts/                    # Auto-detecting build, test, portable package & static Qt build scripts
 ├── releases/static/            # Prebuilt single-file static EmbStation.exe + SHA256SUMS.txt
-├── docs/                       # Architecture & protocol specifications
-└── tests/unit/                 # Qt Test automated suite (20 test cases)
+├── docs/                       # Architecture, protocol, plugin & MCP specifications
+└── tests/unit/                 # Qt Test automated suite (22 unit tests)
 ```
 
 ### 4. Build, Test & Static Packaging
@@ -106,7 +113,7 @@ All PowerShell scripts under `scripts/` auto-detect Qt 6, Visual Studio (2019 / 
 # Build Release (auto-selects MSVC if available, otherwise MinGW)
 .\scripts\build.ps1
 
-# Build + run all 21 unit tests
+# Build + run all 22 unit tests
 .\scripts\build.ps1 -Test
 
 # Run unit tests only / MinGW Debug / Launch app
@@ -120,7 +127,7 @@ All PowerShell scripts under `scripts/` auto-detect Qt 6, Visual Studio (2019 / 
 # Static single-file EXE (zero Qt/MSVC DLL dependencies -> releases/static/)
 .\scripts\build-qt-static.ps1             # One-time per machine: downloads & builds static Qt 6
 .\scripts\build-app-static.ps1            # Builds & verifies releases/static/EmbStation.exe + SHA256SUMS.txt
-.\scripts\build.ps1 -Kit static -Test     # Build & run all 21 unit tests with static Qt
+.\scripts\build.ps1 -Kit static -Test     # Build & run all 22 unit tests with static Qt
 ```
 
 Override non-standard install paths via script parameters (`-QtVersion`, `-QtBin`, `-VsVarsBat`, `-MirrorUrl`) or environment variables (`EMBSTATION_QT_ROOT`, `EMBSTATION_QT_MSVC_BIN`, `EMBSTATION_QT_MINGW_BIN`, `EMBSTATION_QT_STATIC_BIN`, `EMBSTATION_VSVARS_BAT`).

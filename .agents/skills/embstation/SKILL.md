@@ -79,8 +79,8 @@ Use this skill to interact with a running **EmbStation** instance over its built
 | Tool | Mode | Key Arguments |
 | :--- | :--- | :--- |
 | `app_status` | RO | *(none)* |
-| `app_switch_tool` | RO | `tool_id` (`ble`/`serial`/`wave-scope`/`protocol-lab`/`firmware-diff`/`crypto-lab`), `as_split` |
-| `serial_list_ports` / `serial_read_logs` | RO | `limit`, `tag` (`RX`/`TX`/`ERR`/`INFO`) |
+| `app_switch_tool` | RO | `tool_id` (`ble`/`serial`/`ssh`/`wave-scope`/`protocol-lab`/`firmware-diff`/`crypto-lab`/plugin ID), `as_split` |
+| `serial_list_ports` / `serial_read_logs` | RO | `limit`, `tag` (`RX`/`TX`/`ERR`/`INFO`; covers UART & active J-Link RTT logs) |
 | `serial_open` / `serial_close` / `serial_send` | **R/W** | `port`, `baud_rate`; `data`, `as_hex`, `newline`, `checksum` |
 | `ble_scan_start` / `ble_scan_stop` / `ble_get_devices` | RO | `name_filter`, `rssi_min`, `limit` |
 | `ble_get_gatt` / `ble_read_char` | RO | `node_key`, `node_type` |

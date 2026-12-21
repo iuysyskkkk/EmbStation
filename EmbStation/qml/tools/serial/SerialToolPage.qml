@@ -9,6 +9,7 @@ Page {
     id: serialPage
 
     readonly property bool connected: typeof serialapp !== "undefined" && serialapp && serialapp.connected
+    readonly property bool waitingReconnect: typeof serialapp !== "undefined" && serialapp && serialapp.waitingReconnect
     readonly property var logModel: typeof serialapp !== "undefined" && serialapp ? serialapp.logModel : null
     readonly property bool isRttMode: typeof serialapp !== "undefined" && serialapp && serialapp.transportMode === "J-Link RTT"
 
@@ -487,16 +488,22 @@ Page {
 
     function applySavedSession(session, autoConnect) {
         if (!session || !serialapp) return
+        var cfg = session.config || {}
+        var t = session.type || "Serial"
+        if (autoConnect && t === "Serial" && session.online === false) {
+            setToast((cfg.portName || session.name || "COM port") + " is offline — plug in device first", true)
+            return
+        }
         if (connected) {
             if (!autoConnect) {
                 setToast("Disconnect first to switch target", true)
                 return
             }
             serialapp.closePort()
+        } else if (waitingReconnect && autoConnect) {
+            serialapp.cancelReconnect()
         }
 
-        var cfg = session.config || {}
-        var t = session.type || "Serial"
         serialapp.transportMode = t
         serialUiSettings.lastTransportMode = t
 
@@ -569,6 +576,7 @@ Page {
                 pinned: true,
                 config: {
                     portName: pName,
+                    description: serialapp.portDescription(pName),
                     baudRate: Number(baudCombo.editText || baudCombo.currentText) || 115200,
                     dataBits: Number(dataBitsCombo.currentText) || 8,
                     stopBits: Number(stopBitsCombo.currentText) || 1,
@@ -583,6 +591,8 @@ Page {
     function toggleSerialConnect() {
         if (connected) {
             serialapp.closePort()
+        } else if (waitingReconnect) {
+            serialapp.cancelReconnect()
         } else if (serialapp && serialapp.transportMode === "J-Link RTT") {
             var dev = (serialRttBar.currentDeviceText || "").trim()
             var spd = serialRttBar.currentSpeedKhz || 4000
@@ -618,13 +628,31 @@ Page {
     }
 
     readonly property string compactConnSummary: {
+        if (waitingReconnect && serialapp)
+            return "Waiting " + serialapp.reconnectPort + "..."
         if (serialapp && serialapp.transportMode === "J-Link RTT") {
             var dev = (serialRttBar.currentDeviceText || serialUiSettings.lastRttDevice || "Select MCU").trim()
             return "RTT · " + dev + " · U" + serialUiSettings.lastRttUpCh + "/D" + serialUiSettings.lastRttDownCh
         }
         var p = connected ? serialapp.activePort : (currentPortName() || "Select Port")
         var b = connected ? String(serialapp.activeBaudRate) : (baudCombo.editText || serialUiSettings.lastBaud || "115200")
+        var desc = connected
+                   ? (serialapp ? serialapp.activePortDescription : "")
+                   : ((p !== "Select Port" && serialapp) ? serialapp.portDescription(p) : "")
+        if (desc && desc !== "") {
+            var shortDesc = desc.length > 22 ? (desc.slice(0, 21) + "…") : desc
+            return p + " · " + shortDesc + " · " + b
+        }
         return p + " · " + b
+    }
+
+    function serialFramingLabel(cfg) {
+        if (!cfg) return "115200 bps · 8N1"
+        var pChars = ["N", "E", "O", "S", "M"]
+        var pIdx = Number(cfg.parity || 0)
+        var pChar = (pIdx >= 0 && pIdx < pChars.length) ? pChars[pIdx] : "N"
+        return String(cfg.baudRate || 115200) + " bps · "
+               + String(cfg.dataBits || 8) + pChar + String(cfg.stopBits || 1)
     }
 
     background: Rectangle { color: AppleTheme.windowBg }
@@ -655,21 +683,32 @@ Page {
 
                         AppleButton {
                             id: connConfigBtn
-                            variant: connected ? "tinted" : "secondary"
+                            variant: (connected || waitingReconnect) ? "tinted" : "secondary"
                             implicitHeight: AppleTheme.controlHeight
                             font.pixelSize: 11
-                            text: (connected ? "● " : "⚙ ") + serialPage.compactConnSummary + " ▾"
+                            text: (connected ? "● " : (waitingReconnect ? "◌ " : "⚙ ")) + serialPage.compactConnSummary + " ▾"
                             ToolTip.visible: hovered && !connConfigPopup.visible
-                            ToolTip.text: "Configure Serial / J-Link RTT & Saved Devices"
+                            ToolTip.text: {
+                                if (waitingReconnect && serialapp)
+                                    return "Link lost — waiting for " + serialapp.reconnectPort + " to reconnect"
+                                if (!isRttMode && serialapp) {
+                                    var pName = connected ? serialapp.activePort : currentPortName()
+                                    var d = connected ? serialapp.activePortDescription : serialapp.portDescription(pName)
+                                    if (pName && d)
+                                        return pName + " — " + d + " (Click to configure)"
+                                }
+                                return "Configure Serial / J-Link RTT & Saved Devices"
+                            }
                             onClicked: connConfigPopup.open()
 
                             Popup {
                                 id: connConfigPopup
                                 x: 0
                                 y: parent.height + 6
-                                width: Math.min(620, Math.max(500, serialPage.width - 28))
+                                width: Math.min(640, Math.max(520, serialPage.width - 28))
                                 padding: 12
                                 closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent
+                                onOpened: if (serialapp) serialapp.refreshPorts()
 
                                 background: Rectangle {
                                     radius: AppleTheme.radiusMd
@@ -931,14 +970,26 @@ Page {
                                             text: connected
                                                   ? (isRttMode
                                                      ? "Connected (RTT Up/Down channels switch live)"
-                                                     : "Connected — click Disconnect to change target")
-                                                  : "Auto-saved to Recent Devices upon connect"
+                                                     : "Connected — monitoring COM link health")
+                                                  : (waitingReconnect && serialapp
+                                                     ? ("Waiting for " + serialapp.reconnectPort + " to return...")
+                                                     : "Auto-saved to Recent Devices upon connect")
                                             font.pixelSize: 11
-                                            color: AppleTheme.textTertiary
+                                            color: waitingReconnect ? AppleTheme.warning : AppleTheme.textTertiary
                                             elide: Text.ElideRight
                                         }
                                         AppleButton {
-                                            visible: !connected
+                                            visible: !isRttMode
+                                            variant: "secondary"
+                                            active: serialapp && serialapp.autoReconnect
+                                            font.pixelSize: 11
+                                            text: (serialapp && serialapp.autoReconnect) ? "↻ Auto-Reconnect" : "Auto-Reconnect"
+                                            ToolTip.visible: hovered
+                                            ToolTip.text: "Monitor COM disconnect and auto-reconnect when USB/UART returns"
+                                            onClicked: if (serialapp) serialapp.autoReconnect = !serialapp.autoReconnect
+                                        }
+                                        AppleButton {
+                                            visible: !connected && !waitingReconnect
                                             variant: "secondary"
                                             Layout.preferredWidth: 72
                                             text: "★ Save"
@@ -947,9 +998,9 @@ Page {
                                             onClicked: saveCurrentFormAsSession()
                                         }
                                         AppleButton {
-                                            variant: connected ? "danger" : "primary"
+                                            variant: (connected || waitingReconnect) ? "danger" : "primary"
                                             Layout.preferredWidth: 96
-                                            text: connected ? "Disconnect" : "Connect"
+                                            text: connected ? "Disconnect" : (waitingReconnect ? "Cancel" : "Connect")
                                             onClicked: {
                                                 toggleSerialConnect()
                                                 connConfigPopup.close()
@@ -1080,7 +1131,7 @@ Page {
                                             Layout.fillWidth: true
                                             Layout.preferredHeight: filteredSavedSessions.length === 0
                                                                     ? 40
-                                                                    : Math.min(200, filteredSavedSessions.length * 42 + 6)
+                                                                    : Math.min(220, filteredSavedSessions.length * 46 + 6)
                                             radius: AppleTheme.radiusSm
                                             color: AppleTheme.surfaceSubtle
                                             border.width: 1
@@ -1106,8 +1157,14 @@ Page {
 
                                                 delegate: Rectangle {
                                                     readonly property var sess: modelData
+                                                    readonly property bool isSerialRow: sess.type === "Serial"
+                                                    readonly property bool isOnlineRow: !isSerialRow || sess.online !== false
+                                                    readonly property bool isActiveRow: !!sess.isActive
+                                                    readonly property bool isWaitingRow: !!sess.isWaitingReconnect
+                                                    readonly property string rowDesc: (sess.portDescription || "").trim()
+
                                                     width: savedSessionsList.width - 4
-                                                    height: 38
+                                                    height: 44
                                                     radius: 6
                                                     color: editingSessionId === sess.id
                                                            ? AppleTheme.accentTint
@@ -1122,6 +1179,15 @@ Page {
                                                         onDoubleClicked: applySavedSession(sess, true)
                                                     }
 
+                                                    ToolTip.visible: sessRowMouse.containsMouse && isSerialRow
+                                                    ToolTip.delay: 450
+                                                    ToolTip.text: (sess.portName || sess.name || "")
+                                                                  + (rowDesc !== "" ? (" — " + rowDesc) : " — No device description")
+                                                                  + "\n" + serialFramingLabel(sess.config)
+                                                                  + (isActiveRow ? " · Connected"
+                                                                     : (isWaitingRow ? " · Waiting to reconnect"
+                                                                        : (isOnlineRow ? " · Online" : " · Offline (unplugged)")))
+
                                                     RowLayout {
                                                         anchors.fill: parent
                                                         anchors.leftMargin: 8
@@ -1132,20 +1198,26 @@ Page {
                                                             Layout.preferredWidth: 34
                                                             Layout.preferredHeight: 18
                                                             radius: 4
-                                                            color: sess.type === "J-Link RTT" ? AppleTheme.accentTint : AppleTheme.successTint
+                                                            color: sess.type === "J-Link RTT"
+                                                                   ? AppleTheme.accentTint
+                                                                   : (isWaitingRow ? AppleTheme.warningTint
+                                                                      : (isOnlineRow ? AppleTheme.successTint : AppleTheme.surfaceHover))
                                                             Label {
                                                                 anchors.centerIn: parent
                                                                 text: sess.type === "J-Link RTT" ? "RTT" : "COM"
                                                                 font.family: AppleTheme.fontMono
                                                                 font.pixelSize: 9
                                                                 font.bold: true
-                                                                color: sess.type === "J-Link RTT" ? AppleTheme.accent : AppleTheme.success
+                                                                color: sess.type === "J-Link RTT"
+                                                                       ? AppleTheme.accent
+                                                                       : (isWaitingRow ? AppleTheme.warning
+                                                                          : (isOnlineRow ? AppleTheme.success : AppleTheme.textTertiary))
                                                             }
                                                         }
 
                                                         ColumnLayout {
                                                             Layout.fillWidth: true
-                                                            spacing: 1
+                                                            spacing: 2
                                                             RowLayout {
                                                                 Layout.fillWidth: true
                                                                 spacing: 5
@@ -1153,20 +1225,55 @@ Page {
                                                                     text: sess.name || sess.id
                                                                     font.pixelSize: 12
                                                                     font.weight: Font.DemiBold
-                                                                    color: AppleTheme.textPrimary
+                                                                    color: (isOnlineRow || isActiveRow || isWaitingRow)
+                                                                           ? AppleTheme.textPrimary
+                                                                           : AppleTheme.textSecondary
                                                                     elide: Text.ElideRight
-                                                                    Layout.maximumWidth: 210
+                                                                    Layout.maximumWidth: 160
+                                                                }
+                                                                Label {
+                                                                    visible: isSerialRow && rowDesc !== ""
+                                                                    Layout.fillWidth: true
+                                                                    Layout.minimumWidth: 36
+                                                                    text: rowDesc
+                                                                    font.pixelSize: 11
+                                                                    color: isOnlineRow ? AppleTheme.textSecondary : AppleTheme.textTertiary
+                                                                    elide: Text.ElideRight
+                                                                }
+                                                                Rectangle {
+                                                                    visible: isSerialRow
+                                                                    implicitWidth: statePillLbl.implicitWidth + 10
+                                                                    implicitHeight: 16
+                                                                    radius: 8
+                                                                    color: isActiveRow
+                                                                           ? AppleTheme.successTint
+                                                                           : (isWaitingRow ? AppleTheme.warningTint
+                                                                              : (isOnlineRow ? AppleTheme.successTint : AppleTheme.surfaceHover))
+                                                                    Label {
+                                                                        id: statePillLbl
+                                                                        anchors.centerIn: parent
+                                                                        text: isActiveRow
+                                                                              ? "● Active"
+                                                                              : (isWaitingRow ? "◌ Waiting"
+                                                                                 : (isOnlineRow ? "● Online" : "○ Offline"))
+                                                                        font.pixelSize: 9
+                                                                        font.bold: true
+                                                                        color: isActiveRow
+                                                                               ? AppleTheme.success
+                                                                               : (isWaitingRow ? AppleTheme.warning
+                                                                                  : (isOnlineRow ? AppleTheme.success : AppleTheme.textTertiary))
+                                                                    }
                                                                 }
                                                                 Rectangle {
                                                                     visible: !!sess.note && sess.note !== ""
-                                                                    implicitWidth: Math.min(130, devNoteLbl.implicitWidth + 10)
+                                                                    implicitWidth: Math.min(110, devNoteLbl.implicitWidth + 10)
                                                                     implicitHeight: 16
                                                                     radius: 8
                                                                     color: AppleTheme.accentTint
                                                                     Label {
                                                                         id: devNoteLbl
                                                                         anchors.centerIn: parent
-                                                                        width: Math.min(implicitWidth, 120)
+                                                                        width: Math.min(implicitWidth, 100)
                                                                         text: sess.note || ""
                                                                         font.pixelSize: 9
                                                                         font.bold: true
@@ -1174,11 +1281,19 @@ Page {
                                                                         elide: Text.ElideRight
                                                                     }
                                                                 }
-                                                                Item { Layout.fillWidth: true }
+                                                                Item {
+                                                                    visible: !(isSerialRow && rowDesc !== "")
+                                                                    Layout.fillWidth: true
+                                                                }
                                                             }
                                                             Label {
                                                                 Layout.fillWidth: true
-                                                                text: sess.subtitle || ""
+                                                                text: {
+                                                                    if (!isSerialRow) return sess.subtitle || ""
+                                                                    var prefix = (sess.customName && sess.portName) ? (sess.portName + " · ") : ""
+                                                                    var suffix = rowDesc === "" ? " · No device description" : ""
+                                                                    return prefix + serialFramingLabel(sess.config) + suffix
+                                                                }
                                                                 font.family: AppleTheme.fontMono
                                                                 font.pixelSize: 10
                                                                 color: AppleTheme.textTertiary
@@ -1216,12 +1331,28 @@ Page {
                                                         }
 
                                                         AppleButton {
-                                                            variant: "tinted"
-                                                            Layout.preferredWidth: 64
+                                                            variant: (isActiveRow || isWaitingRow)
+                                                                     ? "danger"
+                                                                     : (isOnlineRow ? "tinted" : "secondary")
+                                                            Layout.preferredWidth: isActiveRow ? 74 : 64
                                                             implicitHeight: 24
                                                             font.pixelSize: 10
-                                                            text: "Connect"
-                                                            onClicked: applySavedSession(sess, true)
+                                                            enabled: isActiveRow || isWaitingRow || isOnlineRow
+                                                            text: isActiveRow
+                                                                  ? "Disconnect"
+                                                                  : (isWaitingRow ? "Cancel"
+                                                                     : (isOnlineRow ? "Connect" : "Offline"))
+                                                            ToolTip.visible: hovered && !enabled
+                                                            ToolTip.text: "Port unplugged — waiting for device"
+                                                            onClicked: {
+                                                                if (isActiveRow && serialapp) {
+                                                                    serialapp.closePort()
+                                                                } else if (isWaitingRow && serialapp) {
+                                                                    serialapp.cancelReconnect()
+                                                                } else {
+                                                                    applySavedSession(sess, true)
+                                                                }
+                                                            }
                                                         }
 
                                                         AppleButton {
@@ -1247,11 +1378,11 @@ Page {
                         }
 
                         AppleButton {
-                            variant: connected ? "danger" : "primary"
+                            variant: (connected || waitingReconnect) ? "danger" : "primary"
                             implicitHeight: AppleTheme.controlHeight
                             implicitWidth: connected ? 82 : 74
                             font.pixelSize: 11
-                            text: connected ? "Disconnect" : "Connect"
+                            text: connected ? "Disconnect" : (waitingReconnect ? "Cancel" : "Connect")
                             onClicked: toggleSerialConnect()
                         }
 
@@ -1589,11 +1720,14 @@ Page {
                             visible: logListView.count === 0
                             text: connected
                                   ? ("Listening on " + serialapp.activePort
+                                     + (serialapp.activePortDescription ? (" (" + serialapp.activePortDescription + ")") : "")
                                      + (serialapp.activeBaudRate > 0 ? (" · " + serialapp.activeBaudRate + " bps") : ""))
-                                  : "Choose a Serial port or J-Link RTT target above and click Connect."
+                                  : (waitingReconnect && serialapp
+                                     ? ("Link lost — waiting for " + serialapp.reconnectPort + " to reconnect...")
+                                     : "Choose a Serial port or J-Link RTT target above and click Connect.")
                             font.family: AppleTheme.fontSans
                             font.pixelSize: 13
-                            color: AppleTheme.textTertiary
+                            color: waitingReconnect ? AppleTheme.warning : AppleTheme.textTertiary
                         }
                     }
 
@@ -1623,6 +1757,34 @@ Page {
                     Row {
                         spacing: 6
                         height: AppleTheme.controlHeight
+
+                        Rectangle {
+                            visible: waitingReconnect && serialapp
+                            anchors.verticalCenter: parent.verticalCenter
+                            implicitWidth: waitPillLbl.implicitWidth + 14
+                            height: 20
+                            radius: 10
+                            color: AppleTheme.warningTint
+                            border.width: 1
+                            border.color: AppleTheme.warning
+                            Label {
+                                id: waitPillLbl
+                                anchors.centerIn: parent
+                                text: "◌ Waiting " + (serialapp ? serialapp.reconnectPort : "") + "…"
+                                font.family: AppleTheme.fontMono
+                                font.pixelSize: 10
+                                font.bold: true
+                                color: AppleTheme.warning
+                            }
+                            MouseArea {
+                                anchors.fill: parent
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: if (serialapp) serialapp.cancelReconnect()
+                            }
+                            ToolTip.visible: waitPillHover.hovered
+                            ToolTip.text: "Click to cancel auto-reconnect"
+                            HoverHandler { id: waitPillHover }
+                        }
 
                         Label {
                             anchors.verticalCenter: parent.verticalCenter

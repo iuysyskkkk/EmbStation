@@ -113,7 +113,11 @@ QString TerminalSessionStore::makeSubtitle(const QString &type, const QVariantMa
     const int db = config.value(QStringLiteral("dataBits"), 8).toInt();
     const int sb = config.value(QStringLiteral("stopBits"), 1).toInt();
     const int par = config.value(QStringLiteral("parity"), 0).toInt();
-    return QStringLiteral("%1 bps · %2%3%4").arg(baud).arg(db).arg(parityShort(par)).arg(sb);
+    const QString desc = config.value(QStringLiteral("description")).toString().trimmed();
+    QString base = QStringLiteral("%1 bps · %2%3%4").arg(baud).arg(db).arg(parityShort(par)).arg(sb);
+    if (!desc.isEmpty())
+        base += QStringLiteral(" · ") + desc;
+    return base;
 }
 
 void TerminalSessionStore::load()
@@ -256,6 +260,12 @@ QString TerminalSessionStore::upsertSession(const QVariantMap &profile,
 
     if (foundIdx >= 0) {
         Entry &e = m_entries[foundIdx];
+        if (type == QStringLiteral("Serial")
+            && cfg.value(QStringLiteral("description")).toString().trimmed().isEmpty()) {
+            const QString prevDesc = e.config.value(QStringLiteral("description")).toString().trimmed();
+            if (!prevDesc.isEmpty())
+                cfg.insert(QStringLiteral("description"), prevDesc);
+        }
         e.type = type;
         e.config = cfg;
         e.lastUsedMs = nowMs;

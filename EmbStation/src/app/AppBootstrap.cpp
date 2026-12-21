@@ -156,6 +156,11 @@ void AppBootstrap::bindToolStatuses()
             else
                 label = m_serialVm.activePort();
             m_toolRegistry.updateToolStatus(QStringLiteral("serial"), label, phase == QStringLiteral("Connected"));
+        } else if (m_serialVm.waitingReconnect()) {
+            m_toolRegistry.updateToolStatus(
+                QStringLiteral("serial"),
+                QStringLiteral("Waiting %1").arg(m_serialVm.reconnectPort()),
+                false);
         } else {
             m_toolRegistry.updateToolStatus(QStringLiteral("serial"), QStringLiteral("Closed"), false);
         }

@@ -62,9 +62,12 @@ SerialViewModel::SerialViewModel(ExportService *exportService,
     connect(&m_rateTimer, &QTimer::timeout, this, &SerialViewModel::onRateTick);
     m_rateTimer.start();
 
-    m_hotplugTimer.setInterval(2500);
+    m_hotplugTimer.setInterval(1000);
     connect(&m_hotplugTimer, &QTimer::timeout, this, &SerialViewModel::onHotplugTick);
     m_hotplugTimer.start();
+
+    m_reconnectDelayTimer.setSingleShot(true);
+    connect(&m_reconnectDelayTimer, &QTimer::timeout, this, &SerialViewModel::onReconnectDelayTimeout);
 
     loadAutoSaveSettings();
     refreshPorts();
@@ -74,6 +77,7 @@ SerialViewModel::~SerialViewModel()
 {
     m_rateTimer.stop();
     m_hotplugTimer.stop();
+    m_reconnectDelayTimer.stop();
     m_rttFlushTimer.stop();
     stopAutoSaveSession();
     if (m_rttCaptureFile.isOpen())
@@ -92,6 +96,7 @@ void SerialViewModel::refreshPorts()
     QStringList nextPorts;
     QStringList nextDisplay;
     QHash<QString, QString> nextHints;
+    QHash<QString, QString> nextDescriptions;
 
     const auto ports = DeviceDiscovery::enumerateSerialPorts();
     nextPorts.reserve(ports.size());
@@ -101,13 +106,79 @@ void SerialViewModel::refreshPorts()
         nextPorts << portInfo.portName;
         nextHints.insert(portInfo.portName, portInfo.description + QStringLiteral(" ") + portInfo.manufacturer);
         nextDisplay << portInfo.displayName;
+
+        QString desc = portInfo.description.trimmed();
+        const QString mfg = portInfo.manufacturer.trimmed();
+        if (desc.isEmpty()) {
+            desc = mfg;
+        } else if (!mfg.isEmpty()
+                   && !desc.contains(mfg, Qt::CaseInsensitive)
+                   && mfg.compare(QStringLiteral("Microsoft"), Qt::CaseInsensitive) != 0
+                   && !mfg.startsWith(QLatin1Char('('))) {
+            desc += QStringLiteral(" (%1)").arg(mfg);
+        }
+        nextDescriptions.insert(portInfo.portName.toUpper(), desc);
     }
 
+    const QString prevActiveDesc = (!m_rttActive && !m_activePort.isEmpty())
+                                       ? m_portDescriptions.value(m_activePort.toUpper())
+                                       : QString();
+
     m_portHints = nextHints;
-    if (nextPorts != m_ports || nextDisplay != m_portDisplay) {
+    if (nextPorts != m_ports || nextDisplay != m_portDisplay || nextDescriptions != m_portDescriptions) {
         m_ports = nextPorts;
         m_portDisplay = nextDisplay;
+        m_portDescriptions = nextDescriptions;
         emit availablePortsChanged();
+        emit savedSessionsChanged();
+        if (!m_rttActive && !m_activePort.isEmpty()
+            && m_portDescriptions.value(m_activePort.toUpper()) != prevActiveDesc) {
+            emit activePortChanged();
+        }
+    }
+}
+
+QString SerialViewModel::activePortDescription() const
+{
+    if (m_rttActive || m_activePort.isEmpty())
+        return QString();
+    return portDescription(m_activePort);
+}
+
+QString SerialViewModel::portDescription(const QString &portName) const
+{
+    const QString key = portName.trimmed().toUpper();
+    if (key.isEmpty())
+        return QString();
+    return m_portDescriptions.value(key);
+}
+
+void SerialViewModel::setAutoReconnect(bool enabled)
+{
+    if (m_autoReconnect == enabled)
+        return;
+    m_autoReconnect = enabled;
+    saveAutoSaveSettings();
+    emit settingsChanged();
+    if (!m_autoReconnect && m_waitingReconnect)
+        cancelReconnect();
+}
+
+void SerialViewModel::cancelReconnect()
+{
+    m_reconnectDelayTimer.stop();
+    const bool wasWaiting = m_waitingReconnect;
+    m_waitingReconnect = false;
+    m_attemptingAutoReconnect = false;
+    m_reconnectRetries = 0;
+    m_reconnectPort.clear();
+    if (!m_connected)
+        setConnectionState(QStringLiteral("Idle"));
+    if (wasWaiting) {
+        recordLogEntry(SerialLogEntry{
+            nowTimestamp(), QStringLiteral("INFO"), {}, QStringLiteral("Auto-reconnect cancelled"), false
+        });
+        emit savedSessionsChanged();
     }
 }
 
@@ -144,19 +215,30 @@ bool SerialViewModel::openPort(const QString &portName,
     }
 
     setLastError(QString());
+    if (!m_attemptingAutoReconnect && m_waitingReconnect) {
+        m_reconnectDelayTimer.stop();
+        m_waitingReconnect = false;
+        m_reconnectRetries = 0;
+        m_reconnectPort.clear();
+        setConnectionState(QStringLiteral("Idle"));
+        emit savedSessionsChanged();
+    }
+    m_disconnectPending = false;
     if (m_rttActive)
         closePort();
     if (m_transportMode != QStringLiteral("Serial")) {
         m_transportMode = QStringLiteral("Serial");
         emit transportModeChanged();
     }
+    const QString desc = portDescription(trimmed);
     m_pendingSerialConfig = QVariantMap{
         { QStringLiteral("portName"), trimmed },
         { QStringLiteral("baudRate"), baudRate },
         { QStringLiteral("dataBits"), dataBits },
         { QStringLiteral("stopBits"), stopBits },
         { QStringLiteral("parity"), parity },
-        { QStringLiteral("flowControl"), flowControl }
+        { QStringLiteral("flowControl"), flowControl },
+        { QStringLiteral("description"), desc }
     };
     const QString hint = m_portHints.value(trimmed);
     QMetaObject::invokeMethod(m_worker, "openPort", Qt::QueuedConnection,
@@ -208,16 +290,61 @@ QVariantList SerialViewModel::savedSessions() const
 {
     QVariantList out;
     for (const QVariant &v : m_sessionStore.sessions()) {
-        if (v.toMap().value(QStringLiteral("type")).toString() != QStringLiteral("SSH"))
-            out.push_back(v);
+        QVariantMap item = v.toMap();
+        const QString type = item.value(QStringLiteral("type")).toString();
+        if (type == QStringLiteral("SSH"))
+            continue;
+
+        if (type == QStringLiteral("Serial")) {
+            const QVariantMap cfg = item.value(QStringLiteral("config")).toMap();
+            const QString portName = cfg.value(QStringLiteral("portName")).toString().trimmed();
+            const bool online = (indexOfPort(portName) >= 0);
+            const QString liveDesc = portDescription(portName);
+            const QString savedDesc = cfg.value(QStringLiteral("description")).toString().trimmed();
+            const QString effectiveDesc = !liveDesc.isEmpty() ? liveDesc : savedDesc;
+            const bool isActive = m_connected && !m_rttActive
+                                  && m_activePort.compare(portName, Qt::CaseInsensitive) == 0;
+            const bool isWaiting = m_waitingReconnect && !m_connected && !m_rttActive
+                                   && m_reconnectPort.compare(portName, Qt::CaseInsensitive) == 0;
+
+            item.insert(QStringLiteral("portName"), portName);
+            item.insert(QStringLiteral("portDescription"), effectiveDesc);
+            item.insert(QStringLiteral("online"), online);
+            item.insert(QStringLiteral("isActive"), isActive);
+            item.insert(QStringLiteral("isWaitingReconnect"), isWaiting);
+
+            QVariantMap enrichedCfg = cfg;
+            if (!effectiveDesc.isEmpty())
+                enrichedCfg.insert(QStringLiteral("description"), effectiveDesc);
+            item.insert(QStringLiteral("subtitle"),
+                        TerminalSessionStore::makeSubtitle(type, enrichedCfg, false));
+        } else {
+            item.insert(QStringLiteral("online"), true);
+            item.insert(QStringLiteral("isActive"), m_connected && m_rttActive);
+            item.insert(QStringLiteral("isWaitingReconnect"), false);
+        }
+        out.push_back(item);
     }
     return out;
 }
 
 void SerialViewModel::saveSessionProfile(const QVariantMap &profile)
 {
+    QVariantMap enriched = profile;
+    const QString type = enriched.value(QStringLiteral("type")).toString();
+    if (type.isEmpty() || type.compare(QStringLiteral("Serial"), Qt::CaseInsensitive) == 0) {
+        QVariantMap cfg = enriched.value(QStringLiteral("config")).toMap();
+        const QString portName = cfg.value(QStringLiteral("portName")).toString().trimmed();
+        if (!portName.isEmpty() && cfg.value(QStringLiteral("description")).toString().trimmed().isEmpty()) {
+            const QString liveDesc = portDescription(portName);
+            if (!liveDesc.isEmpty()) {
+                cfg.insert(QStringLiteral("description"), liveDesc);
+                enriched.insert(QStringLiteral("config"), cfg);
+            }
+        }
+    }
     m_sessionStore.load();
-    if (!m_sessionStore.upsertSession(profile).isEmpty())
+    if (!m_sessionStore.upsertSession(enriched).isEmpty())
         emit savedSessionsChanged();
 }
 
@@ -341,6 +468,17 @@ void SerialViewModel::setRttChannels(int upChannel, int downChannel)
 
 void SerialViewModel::closePort()
 {
+    if (m_waitingReconnect && !m_connected && !m_rttActive) {
+        cancelReconnect();
+        return;
+    }
+    m_reconnectDelayTimer.stop();
+    m_waitingReconnect = false;
+    m_attemptingAutoReconnect = false;
+    m_reconnectRetries = 0;
+    m_reconnectPort.clear();
+    m_disconnectPending = false;
+
     if (m_rttActive || m_rttSource.isConnected()) {
         m_rttFlushTimer.stop();
         onRttFlushTick();
@@ -534,6 +672,7 @@ void SerialViewModel::loadAutoSaveSettings()
     s.beginGroup(QStringLiteral("SerialTools"));
     m_autoSaveEnabled = s.value(QStringLiteral("autoSaveEnabled"), true).toBool();
     m_autoSaveDir = s.value(QStringLiteral("autoSaveDir"), defaultAutoSaveDir()).toString().trimmed();
+    m_autoReconnect = s.value(QStringLiteral("autoReconnect"), true).toBool();
     if (m_autoSaveDir.isEmpty())
         m_autoSaveDir = defaultAutoSaveDir();
     s.endGroup();
@@ -545,6 +684,7 @@ void SerialViewModel::saveAutoSaveSettings() const
     s.beginGroup(QStringLiteral("SerialTools"));
     s.setValue(QStringLiteral("autoSaveEnabled"), m_autoSaveEnabled);
     s.setValue(QStringLiteral("autoSaveDir"), m_autoSaveDir);
+    s.setValue(QStringLiteral("autoReconnect"), m_autoReconnect);
     s.endGroup();
 }
 
@@ -850,6 +990,13 @@ void SerialViewModel::copyToClipboard(const QString &text) const
 
 void SerialViewModel::onWorkerOpened(const QString &portName, int baudRate)
 {
+    m_reconnectDelayTimer.stop();
+    m_waitingReconnect = false;
+    m_attemptingAutoReconnect = false;
+    m_disconnectPending = false;
+    m_reconnectRetries = 0;
+    m_reconnectPort.clear();
+
     m_connected = true;
     m_activePort = portName;
     m_activeBaudRate = baudRate;
@@ -862,6 +1009,11 @@ void SerialViewModel::onWorkerOpened(const QString &portName, int baudRate)
     QVariantMap cfg = m_pendingSerialConfig;
     cfg.insert(QStringLiteral("portName"), portName);
     cfg.insert(QStringLiteral("baudRate"), baudRate);
+    const QString desc = portDescription(portName);
+    if (!desc.isEmpty())
+        cfg.insert(QStringLiteral("description"), desc);
+    m_lastSerialConfig = cfg;
+
     m_sessionStore.load();
     m_sessionStore.upsertSession(QVariantMap{
         { QStringLiteral("type"), QStringLiteral("Serial") },
@@ -872,19 +1024,61 @@ void SerialViewModel::onWorkerOpened(const QString &portName, int baudRate)
 
 void SerialViewModel::onWorkerClosed(const QString &portName, const QString &reason)
 {
-    Q_UNUSED(portName)
+    m_disconnectPending = false;
+    m_attemptingAutoReconnect = false;
     stopAutoSaveSession();
     m_connected = false;
     m_activePort.clear();
-    setConnectionState(QStringLiteral("Idle"));
-    if (!reason.isEmpty())
+
+    const bool unexpectedLoss = !reason.isEmpty();
+    if (unexpectedLoss)
         setLastError(reason);
+
+    if (unexpectedLoss && m_autoReconnect && !m_lastSerialConfig.isEmpty() && !portName.isEmpty()) {
+        m_waitingReconnect = true;
+        m_reconnectPort = portName;
+        m_reconnectRetries = 0;
+        setConnectionState(QStringLiteral("Reconnecting"));
+        recordLogEntry(SerialLogEntry{
+            nowTimestamp(),
+            QStringLiteral("INFO"),
+            {},
+            QStringLiteral("Link lost on %1 — waiting for device to return (Auto-Reconnect ON)...").arg(portName),
+            false
+        });
+    } else {
+        m_waitingReconnect = false;
+        m_reconnectPort.clear();
+        setConnectionState(QStringLiteral("Idle"));
+    }
+
     emit connectedChanged();
     emit activePortChanged();
+    emit savedSessionsChanged();
     refreshPorts();
 }
 
-void SerialViewModel::onWorkerError(const QString &message) { setLastError(message); }
+void SerialViewModel::onWorkerError(const QString &message)
+{
+    setLastError(message);
+    if (m_attemptingAutoReconnect && !m_connected) {
+        m_attemptingAutoReconnect = false;
+        ++m_reconnectRetries;
+        if (m_reconnectRetries >= 8) {
+            m_waitingReconnect = false;
+            m_reconnectPort.clear();
+            setConnectionState(QStringLiteral("Idle"));
+            recordLogEntry(SerialLogEntry{
+                nowTimestamp(),
+                QStringLiteral("ERR"),
+                {},
+                QStringLiteral("Auto-reconnect gave up after %1 attempts: %2").arg(m_reconnectRetries).arg(message),
+                false
+            });
+            emit savedSessionsChanged();
+        }
+    }
+}
 
 void SerialViewModel::onRttConnectedChanged(bool isConn)
 {
@@ -1035,8 +1229,50 @@ void SerialViewModel::onRateTick()
 
 void SerialViewModel::onHotplugTick()
 {
-    if (!m_connected)
-        refreshPorts();
+    refreshPorts();
+
+    // Active COM link monitor: detect USB-UART/CDC unplug even when driver doesn't fail ClearCommError
+    if (m_connected && !m_rttActive && !m_activePort.isEmpty()) {
+        if (indexOfPort(m_activePort) < 0 && !m_disconnectPending) {
+            m_disconnectPending = true;
+            QMetaObject::invokeMethod(
+                m_worker, "forceCloseExternal", Qt::QueuedConnection,
+                Q_ARG(QString, QStringLiteral("%1 disconnected (device removed)").arg(m_activePort)));
+        }
+        return;
+    }
+
+    // Auto-reconnect monitor: wait for the lost COM port to re-enumerate
+    if (m_waitingReconnect && !m_connected && !m_rttActive && !m_attemptingAutoReconnect && !m_reconnectPort.isEmpty()) {
+        if (indexOfPort(m_reconnectPort) >= 0 && !m_reconnectDelayTimer.isActive())
+            m_reconnectDelayTimer.start(350);
+    }
+}
+
+void SerialViewModel::onReconnectDelayTimeout()
+{
+    if (!m_waitingReconnect || m_connected || m_rttActive || m_lastSerialConfig.isEmpty())
+        return;
+    if (indexOfPort(m_reconnectPort) < 0)
+        return;
+
+    const QString portName = m_lastSerialConfig.value(QStringLiteral("portName"), m_reconnectPort).toString();
+    const int baudRate = m_lastSerialConfig.value(QStringLiteral("baudRate"), 115200).toInt();
+    const int dataBits = m_lastSerialConfig.value(QStringLiteral("dataBits"), 8).toInt();
+    const int stopBits = m_lastSerialConfig.value(QStringLiteral("stopBits"), 1).toInt();
+    const int parity = m_lastSerialConfig.value(QStringLiteral("parity"), 0).toInt();
+    const int flowControl = m_lastSerialConfig.value(QStringLiteral("flowControl"), 0).toInt();
+
+    recordLogEntry(SerialLogEntry{
+        nowTimestamp(),
+        QStringLiteral("INFO"),
+        {},
+        QStringLiteral("Detected %1 — reconnecting @ %2 bps...").arg(portName).arg(baudRate),
+        false
+    });
+    m_attemptingAutoReconnect = true;
+    if (!openPort(portName, baudRate, dataBits, stopBits, parity, flowControl))
+        m_attemptingAutoReconnect = false;
 }
 
 void SerialViewModel::setLastError(const QString &error)

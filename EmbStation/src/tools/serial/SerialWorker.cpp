@@ -332,6 +332,19 @@ void SerialWorker::closePort()
     emit portClosed(closed, QString());
 }
 
+void SerialWorker::forceCloseExternal(const QString &reason)
+{
+    initTimers();
+#ifdef Q_OS_WIN
+    if (m_winHandle == INVALID_HANDLE_VALUE)
+        return;
+#else
+    if (!m_serial || !m_serial->isOpen())
+        return;
+#endif
+    forceCloseOnDeviceLoss(reason.isEmpty() ? QStringLiteral("Serial device disconnected") : reason);
+}
+
 void SerialWorker::sendBytes(const QByteArray &payload)
 {
     initTimers();

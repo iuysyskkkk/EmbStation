@@ -33,6 +33,7 @@ public slots:
                   bool rts,
                   const QString &portHint);
     void closePort();
+    void forceCloseExternal(const QString &reason);
     void sendBytes(const QByteArray &payload);
     void setDtr(bool enabled);
     void setRts(bool enabled);

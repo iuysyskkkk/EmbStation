@@ -23,6 +23,7 @@ class SerialViewModel : public QObject
     Q_PROPERTY(QStringList availablePortsDisplay READ availablePortsDisplay NOTIFY availablePortsChanged)
     Q_PROPERTY(bool connected READ connected NOTIFY connectedChanged)
     Q_PROPERTY(QString activePort READ activePort NOTIFY activePortChanged)
+    Q_PROPERTY(QString activePortDescription READ activePortDescription NOTIFY activePortChanged)
     Q_PROPERTY(int activeBaudRate READ activeBaudRate NOTIFY activePortChanged)
     Q_PROPERTY(qint64 rxBytes READ rxBytes NOTIFY statsChanged)
     Q_PROPERTY(qint64 txBytes READ txBytes NOTIFY statsChanged)
@@ -32,6 +33,7 @@ class SerialViewModel : public QObject
     Q_PROPERTY(bool rts READ rts WRITE setRts NOTIFY lineControlChanged)
     Q_PROPERTY(int frameTimeoutMs READ frameTimeoutMs WRITE setFrameTimeoutMs NOTIFY settingsChanged)
     Q_PROPERTY(int batchFlushMs READ batchFlushMs WRITE setBatchFlushMs NOTIFY settingsChanged)
+    Q_PROPERTY(bool autoReconnect READ autoReconnect WRITE setAutoReconnect NOTIFY settingsChanged)
     Q_PROPERTY(bool capturing READ capturing NOTIFY captureChanged)
     Q_PROPERTY(QString capturePath READ capturePath NOTIFY captureChanged)
     Q_PROPERTY(bool autoSaveEnabled READ autoSaveEnabled WRITE setAutoSaveEnabled NOTIFY autoSaveChanged)
@@ -44,6 +46,8 @@ class SerialViewModel : public QObject
     Q_PROPERTY(QString rttDllPath READ rttDllPath WRITE setRttDllPath NOTIFY rttConfigChanged)
     Q_PROPERTY(bool rttDllDetected READ rttDllDetected NOTIFY rttConfigChanged)
     Q_PROPERTY(QString connectionState READ connectionState NOTIFY connectionStateChanged)
+    Q_PROPERTY(bool waitingReconnect READ waitingReconnect NOTIFY connectionStateChanged)
+    Q_PROPERTY(QString reconnectPort READ reconnectPort NOTIFY connectionStateChanged)
     Q_PROPERTY(QVariantList savedSessions READ savedSessions NOTIFY savedSessionsChanged)
 
 public:
@@ -56,6 +60,7 @@ public:
     QStringList availablePortsDisplay() const { return m_portDisplay; }
     bool connected() const { return m_connected; }
     QString activePort() const { return m_activePort; }
+    QString activePortDescription() const;
     int activeBaudRate() const { return m_activeBaudRate; }
     qint64 rxBytes() const { return m_rxBytes; }
     qint64 txBytes() const { return m_txBytes; }
@@ -65,6 +70,8 @@ public:
     bool rts() const { return m_rts; }
     int frameTimeoutMs() const { return m_frameTimeoutMs; }
     int batchFlushMs() const { return m_batchFlushMs; }
+    bool autoReconnect() const { return m_autoReconnect; }
+    void setAutoReconnect(bool enabled);
     bool capturing() const { return m_capturing; }
     QString capturePath() const { return m_capturePath; }
     bool autoSaveEnabled() const { return m_autoSaveEnabled; }
@@ -79,6 +86,8 @@ public:
     QString rttDllPath() const { return m_rttDllPath; }
     bool rttDllDetected() const { return !m_rttDllPath.isEmpty(); }
     QString connectionState() const { return m_connectionState; }
+    bool waitingReconnect() const { return m_waitingReconnect; }
+    QString reconnectPort() const { return m_reconnectPort; }
     QVariantList savedSessions() const;
 
     void setTransportMode(const QString &mode);
@@ -87,6 +96,8 @@ public:
     Q_INVOKABLE void refreshPorts();
     Q_INVOKABLE QString portNameAt(int index) const;
     Q_INVOKABLE int indexOfPort(const QString &portName) const;
+    Q_INVOKABLE QString portDescription(const QString &portName) const;
+    Q_INVOKABLE void cancelReconnect();
     Q_INVOKABLE bool openPort(const QString &portName,
                               int baudRate,
                               int dataBits,
@@ -167,6 +178,7 @@ private slots:
     void onRttFlushTick();
     void onRateTick();
     void onHotplugTick();
+    void onReconnectDelayTimeout();
 
 private:
     void setLastError(const QString &error);
@@ -195,6 +207,7 @@ private:
     QStringList m_ports;
     QStringList m_portDisplay;
     QHash<QString, QString> m_portHints;
+    QHash<QString, QString> m_portDescriptions;
 
     bool m_connected = false;
     QString m_activePort;
@@ -211,6 +224,14 @@ private:
     bool m_rts = false;
     int m_frameTimeoutMs = 25;
     int m_batchFlushMs = 25;
+    bool m_autoReconnect = true;
+    bool m_waitingReconnect = false;
+    bool m_attemptingAutoReconnect = false;
+    bool m_disconnectPending = false;
+    int m_reconnectRetries = 0;
+    QString m_reconnectPort;
+    QVariantMap m_lastSerialConfig;
+    QTimer m_reconnectDelayTimer;
 
     bool m_capturing = false;
     QString m_capturePath;

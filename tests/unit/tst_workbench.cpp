@@ -1627,6 +1627,7 @@ void TestWorkbench::testSshTransportAndSavedSessions()
         { QStringLiteral("type"), QStringLiteral("Serial") },
         { QStringLiteral("config"), QVariantMap{
             { QStringLiteral("portName"), QStringLiteral("COM7") },
+            { QStringLiteral("description"), QStringLiteral("USB-SERIAL CH340 (wch.cn)") },
             { QStringLiteral("baudRate"), 921600 },
             { QStringLiteral("dataBits"), 8 },
             { QStringLiteral("stopBits"), 1 },
@@ -1635,6 +1636,30 @@ void TestWorkbench::testSshTransportAndSavedSessions()
         } }
     });
     QCOMPARE(serialId, QStringLiteral("serial:COM7"));
+    QCOMPARE(store.sessions().first().toMap().value(QStringLiteral("subtitle")).toString(),
+             QStringLiteral("921600 bps · 8N1 · USB-SERIAL CH340 (wch.cn)"));
+
+    // Re-upserting an offline Serial port with empty description must preserve its saved description
+    store.upsertSession(QVariantMap{
+        { QStringLiteral("type"), QStringLiteral("Serial") },
+        { QStringLiteral("config"), QVariantMap{
+            { QStringLiteral("portName"), QStringLiteral("COM7") },
+            { QStringLiteral("description"), QString() },
+            { QStringLiteral("baudRate"), 115200 },
+            { QStringLiteral("dataBits"), 8 },
+            { QStringLiteral("stopBits"), 1 },
+            { QStringLiteral("parity"), 0 },
+            { QStringLiteral("flowControl"), 0 }
+        } }
+    });
+    QCOMPARE(store.sessions().first().toMap().value(QStringLiteral("subtitle")).toString(),
+             QStringLiteral("115200 bps · 8N1 · USB-SERIAL CH340 (wch.cn)"));
+    QCOMPARE(TerminalSessionStore::makeSubtitle(
+                 QStringLiteral("Serial"),
+                 QVariantMap{ { QStringLiteral("baudRate"), 115200 }, { QStringLiteral("dataBits"), 8 },
+                              { QStringLiteral("stopBits"), 1 }, { QStringLiteral("parity"), 0 } },
+                 false),
+             QStringLiteral("115200 bps · 8N1"));
 
     const QString rttId = store.upsertSession(QVariantMap{
         { QStringLiteral("type"), QStringLiteral("J-Link RTT") },

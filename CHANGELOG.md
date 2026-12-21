@@ -2,6 +2,11 @@
 
 All notable changes to **EmbStation (Embedded Workstation)** are documented in this file.
 
+## [v4.2.1] - 2026-12-21
+
+### Bug Fixes
+- **External Plugin Host/Backend Binding Order (`main.qml`)**: Delayed plugin `pageLoader` activation until `toolPane.toolHost` is resolved (`active: toolPane.isLoaded && (toolPane.isBuiltin || toolPane.toolHost !== null)`), ensuring `toolHost` and `backend` are always non-null during every plugin's `Component.onCompleted`.
+
 ## [v4.2.0] - 2026-12-21
 
 ### Highlights

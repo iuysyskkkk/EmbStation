@@ -2,6 +2,6 @@
 
 namespace EmbStation {
 
-inline constexpr const char *kAppVersion = "4.2.0";
+inline constexpr const char *kAppVersion = "4.2.1";
 
 } // namespace EmbStation

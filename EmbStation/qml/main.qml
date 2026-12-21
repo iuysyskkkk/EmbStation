@@ -497,8 +497,8 @@ ApplicationWindow {
                         Loader {
                             id: pageLoader
                             anchors.fill: parent
-                            active: toolPane.isLoaded
-                            source: toolPane.isLoaded ? (model.qmlSource + (toolPane.rev > 0 ? ("?r=" + toolPane.rev) : "")) : ""
+                            active: toolPane.isLoaded && (toolPane.isBuiltin || toolPane.toolHost !== null)
+                            source: active ? (model.qmlSource + (toolPane.rev > 0 ? ("?r=" + toolPane.rev) : "")) : ""
                         }
 
                         // Error Boundary for external QML plugins (prevents broken plugin from crashing Workbench Shell)
@@ -1060,7 +1060,7 @@ ApplicationWindow {
             }
 
             Label {
-                text: "Version " + (typeof appVersion !== "undefined" ? appVersion : "4.2.0")
+                text: "Version " + (typeof appVersion !== "undefined" ? appVersion : "4.2.1")
                 font.pixelSize: 12
                 color: AppleTheme.textSecondary
                 Layout.alignment: Qt.AlignHCenter

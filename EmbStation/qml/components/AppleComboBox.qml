@@ -9,6 +9,32 @@ ComboBox {
     implicitHeight: AppleTheme.controlHeight
     hoverEnabled: true
 
+    property real popupMinWidth: 0
+    property real popupMaxWidth: 520
+    property real computedPopupWidth: Math.max(control.width, control.popupMinWidth, 140)
+
+    TextMetrics {
+        id: itemMetrics
+        font.family: control.font.family
+        font.pixelSize: control.font.pixelSize
+        font.weight: Font.DemiBold
+    }
+
+    function recalcPopupWidth() {
+        var maxW = Math.max(control.width, control.popupMinWidth, 140)
+        var limit = Math.min(control.count, 200)
+        for (var i = 0; i < limit; ++i) {
+            var s = control.textAt(i)
+            if (s && s.length > 0) {
+                itemMetrics.text = s
+                var w = Math.ceil(itemMetrics.advanceWidth) + 38
+                if (w > maxW)
+                    maxW = w
+            }
+        }
+        computedPopupWidth = Math.min(control.popupMaxWidth, maxW)
+    }
+
     background: Rectangle {
         radius: AppleTheme.radiusSm
         border.width: control.activeFocus ? 2 : 0
@@ -29,6 +55,7 @@ ComboBox {
         implicitHeight: control.implicitHeight
 
         Text {
+            id: closedLabel
             visible: !control.editable
             anchors.fill: parent
             anchors.leftMargin: 9
@@ -40,6 +67,9 @@ ComboBox {
             verticalAlignment: Text.AlignVCenter
             elide: Text.ElideRight
             opacity: control.enabled ? 1.0 : 0.5
+            ToolTip.visible: control.hovered && !control.popup.visible && truncated && !control.ToolTip.visible
+            ToolTip.delay: 300
+            ToolTip.text: control.displayText
         }
 
         TextInput {
@@ -64,7 +94,7 @@ ComboBox {
 
     delegate: ItemDelegate {
         id: comboDelegate
-        width: ListView.view ? ListView.view.width : control.popup.width
+        width: ListView.view ? ListView.view.width : control.popup.availableWidth
         height: 30
         highlighted: control.highlightedIndex === index
         hoverEnabled: true
@@ -81,6 +111,10 @@ ComboBox {
             return ""
         }
 
+        ToolTip.visible: comboDelegate.hovered && delegateText.truncated
+        ToolTip.delay: 250
+        ToolTip.text: comboDelegate.resolvedText
+
         background: Rectangle {
             radius: 6
             color: comboDelegate.highlighted
@@ -89,6 +123,7 @@ ComboBox {
         }
 
         contentItem: Text {
+            id: delegateText
             text: comboDelegate.resolvedText
             color: comboDelegate.highlighted ? AppleTheme.accent : AppleTheme.textPrimary
             font.family: control.font.family
@@ -103,9 +138,11 @@ ComboBox {
 
     popup: Popup {
         y: control.height + 4
-        width: Math.max(control.width, 140)
+        width: Math.max(control.width, control.computedPopupWidth)
+        margins: 8
         implicitHeight: Math.min(contentItem.implicitHeight + 12, 300)
         padding: 4
+        onAboutToShow: control.recalcPopupWidth()
 
         contentItem: ListView {
             clip: true

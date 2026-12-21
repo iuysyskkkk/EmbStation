@@ -430,35 +430,70 @@ Page {
                                     ColumnLayout {
                                         Layout.fillWidth: true
                                         Layout.fillHeight: false
-                                        spacing: 6
+                                        spacing: 8
 
                                         RowLayout {
                                             Layout.fillWidth: true
                                             Layout.fillHeight: false
                                             spacing: 6
 
-                                            AppleTextField {
-                                                id: sshHostField
+                                            ColumnLayout {
                                                 Layout.fillWidth: true
-                                                enabled: !connected
-                                                placeholderText: "Host / IP (e.g. 192.168.92.199)"
-                                                onAccepted: { toggleSshConnect(); connConfigPopup.close() }
+                                                spacing: 3
+
+                                                Label {
+                                                    text: "Host / IP"
+                                                    font.pixelSize: 10
+                                                    color: AppleTheme.textSecondary
+                                                }
+
+                                                AppleTextField {
+                                                    id: sshHostField
+                                                    Layout.fillWidth: true
+                                                    enabled: !connected
+                                                    placeholderText: "e.g. 192.168.92.199"
+                                                    onAccepted: { toggleSshConnect(); connConfigPopup.close() }
+                                                }
                                             }
-                                            AppleTextField {
-                                                id: sshPortField
-                                                Layout.preferredWidth: 64
-                                                enabled: !connected
-                                                text: "22"
-                                                validator: IntValidator { bottom: 1; top: 65535 }
-                                                horizontalAlignment: Text.AlignHCenter
-                                                placeholderText: "22"
+
+                                            ColumnLayout {
+                                                Layout.preferredWidth: 68
+                                                spacing: 3
+
+                                                Label {
+                                                    text: "Port"
+                                                    font.pixelSize: 10
+                                                    color: AppleTheme.textSecondary
+                                                }
+
+                                                AppleTextField {
+                                                    id: sshPortField
+                                                    Layout.fillWidth: true
+                                                    enabled: !connected
+                                                    text: "22"
+                                                    validator: IntValidator { bottom: 1; top: 65535 }
+                                                    horizontalAlignment: Text.AlignHCenter
+                                                    placeholderText: "22"
+                                                }
                                             }
-                                            AppleTextField {
-                                                id: sshUserField
-                                                Layout.preferredWidth: 118
-                                                enabled: !connected
-                                                placeholderText: "User (root)"
-                                                onAccepted: { toggleSshConnect(); connConfigPopup.close() }
+
+                                            ColumnLayout {
+                                                Layout.preferredWidth: 124
+                                                spacing: 3
+
+                                                Label {
+                                                    text: "Username"
+                                                    font.pixelSize: 10
+                                                    color: AppleTheme.textSecondary
+                                                }
+
+                                                AppleTextField {
+                                                    id: sshUserField
+                                                    Layout.fillWidth: true
+                                                    enabled: !connected
+                                                    placeholderText: "root"
+                                                    onAccepted: { toggleSshConnect(); connConfigPopup.close() }
+                                                }
                                             }
                                         }
 
@@ -467,35 +502,63 @@ Page {
                                             Layout.fillHeight: false
                                             spacing: 6
 
-                                            AppleTextField {
-                                                id: sshPasswordField
+                                            ColumnLayout {
                                                 Layout.fillWidth: true
-                                                enabled: !connected
-                                                echoMode: showSshPassword ? TextInput.Normal : TextInput.Password
-                                                placeholderText: "Password (optional — or type directly in terminal)"
-                                                onAccepted: { toggleSshConnect(); connConfigPopup.close() }
+                                                spacing: 3
+
+                                                Label {
+                                                    text: "Password (Optional)"
+                                                    font.pixelSize: 10
+                                                    color: AppleTheme.textSecondary
+                                                }
+
+                                                RowLayout {
+                                                    Layout.fillWidth: true
+                                                    spacing: 4
+
+                                                    AppleTextField {
+                                                        id: sshPasswordField
+                                                        Layout.fillWidth: true
+                                                        enabled: !connected
+                                                        echoMode: showSshPassword ? TextInput.Normal : TextInput.Password
+                                                        placeholderText: "Leave blank to type in terminal"
+                                                        onAccepted: { toggleSshConnect(); connConfigPopup.close() }
+                                                    }
+                                                    AppleButton {
+                                                        variant: "ghost"
+                                                        pill: false
+                                                        Layout.preferredWidth: 42
+                                                        implicitHeight: AppleTheme.controlHeight
+                                                        text: showSshPassword ? "Hide" : "Show"
+                                                        font.pixelSize: 10
+                                                        onClicked: showSshPassword = !showSshPassword
+                                                    }
+                                                    AppleCheckBox {
+                                                        id: sshRememberPwdCheck
+                                                        enabled: !connected
+                                                        text: "Remember"
+                                                        ToolTip.visible: hovered
+                                                        ToolTip.text: "Encrypted with Windows DPAPI for your current user"
+                                                    }
+                                                }
                                             }
-                                            AppleButton {
-                                                variant: "ghost"
-                                                pill: false
-                                                Layout.preferredWidth: 42
-                                                implicitHeight: AppleTheme.controlHeight
-                                                text: showSshPassword ? "Hide" : "Show"
-                                                font.pixelSize: 10
-                                                onClicked: showSshPassword = !showSshPassword
-                                            }
-                                            AppleCheckBox {
-                                                id: sshRememberPwdCheck
-                                                enabled: !connected
-                                                text: "Remember"
-                                                ToolTip.visible: hovered
-                                                ToolTip.text: "Encrypted with Windows DPAPI for your current user"
-                                            }
-                                            AppleTextField {
-                                                id: sshAliasField
-                                                Layout.preferredWidth: 118
-                                                enabled: !connected
-                                                placeholderText: "Alias (optional)"
+
+                                            ColumnLayout {
+                                                Layout.preferredWidth: 124
+                                                spacing: 3
+
+                                                Label {
+                                                    text: "Alias (Optional)"
+                                                    font.pixelSize: 10
+                                                    color: AppleTheme.textSecondary
+                                                }
+
+                                                AppleTextField {
+                                                    id: sshAliasField
+                                                    Layout.fillWidth: true
+                                                    enabled: !connected
+                                                    placeholderText: "e.g. Dev Board #1"
+                                                }
                                             }
                                         }
 
@@ -504,13 +567,26 @@ Page {
                                             Layout.fillHeight: false
                                             spacing: 6
 
-                                            AppleTextField {
-                                                id: sshKeyField
+                                            ColumnLayout {
                                                 Layout.fillWidth: true
-                                                enabled: !connected
-                                                placeholderText: "Private Key (optional, e.g. ~/.ssh/id_ed25519)"
+                                                spacing: 3
+
+                                                Label {
+                                                    text: "Private Key (Optional)"
+                                                    font.pixelSize: 10
+                                                    color: AppleTheme.textSecondary
+                                                }
+
+                                                AppleTextField {
+                                                    id: sshKeyField
+                                                    Layout.fillWidth: true
+                                                    enabled: !connected
+                                                    placeholderText: "e.g. ~/.ssh/id_ed25519"
+                                                }
                                             }
+
                                             AppleButton {
+                                                Layout.alignment: Qt.AlignBottom
                                                 variant: "secondary"
                                                 Layout.preferredWidth: 68
                                                 enabled: !connected

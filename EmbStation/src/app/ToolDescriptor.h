@@ -2,6 +2,7 @@
 #define TOOLDESCRIPTOR_H
 
 #include <QString>
+#include "app/AppVersion.h"
 #include <QStringList>
 
 struct ToolDescriptor {
@@ -18,7 +19,7 @@ struct ToolDescriptor {
     bool builtin = true;
     bool enabled = true;
     bool loaded = false;
-    QString version = QStringLiteral("3.0.0");
+    QString version = QLatin1String(EmbStation::kAppVersion);
     QString author = QStringLiteral("EmbStation");
     QString pluginDir;
     QString backendType = QStringLiteral("builtin"); // "builtin", "none", "c-abi"

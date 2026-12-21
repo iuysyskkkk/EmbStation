@@ -269,9 +269,17 @@ Item {
                     }
                 }
 
+                Label {
+                    text: "Sort"
+                    font.pixelSize: 11
+                    color: AppleTheme.textSecondary
+                }
+
                 AppleComboBox {
-                    Layout.preferredWidth: 116
+                    Layout.preferredWidth: 128
                     model: ["RSSI Strongest", "Name A–Z", "Interval"]
+                    ToolTip.visible: hovered && !popup.visible
+                    ToolTip.text: "Sort scanned BLE devices"
                     onActivated: {
                         if (currentIndex === 0) sortMode = "RSSI_DESC"
                         else if (currentIndex === 1) sortMode = "NAME_ASC"

@@ -10,6 +10,7 @@
 #include <cstring>
 
 #include "AppBootstrap.h"
+#include "AppVersion.h"
 #include "mcp/McpServer.h"
 
 int main(int argc, char *argv[])
@@ -21,7 +22,7 @@ int main(int argc, char *argv[])
             QCoreApplication::setOrganizationName(QStringLiteral("EmbStation"));
             QCoreApplication::setOrganizationDomain(QStringLiteral("local.embstation"));
             QCoreApplication::setApplicationName(QStringLiteral("EmbStation"));
-            QCoreApplication::setApplicationVersion(QStringLiteral("4.0.0"));
+            QCoreApplication::setApplicationVersion(QLatin1String(EmbStation::kAppVersion));
             return McpServer::runStdioBridge();
         }
         if (std::strcmp(argv[i], "--verify-qml") == 0)
@@ -40,7 +41,7 @@ int main(int argc, char *argv[])
     QCoreApplication::setOrganizationName(QStringLiteral("EmbStation"));
     QCoreApplication::setOrganizationDomain(QStringLiteral("local.embstation"));
     QCoreApplication::setApplicationName(QStringLiteral("EmbStation"));
-    QCoreApplication::setApplicationVersion(QStringLiteral("4.0.0"));
+    QCoreApplication::setApplicationVersion(QLatin1String(EmbStation::kAppVersion));
 
     QQmlApplicationEngine engine;
     AppBootstrap bootstrap;

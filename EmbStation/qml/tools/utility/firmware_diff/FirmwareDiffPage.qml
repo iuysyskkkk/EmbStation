@@ -394,7 +394,7 @@ Page {
 
                 Flow {
                     Layout.fillWidth: true
-                    spacing: 8
+                    spacing: 6
 
                     AppleSegmentedControl {
                         model: ["All Rows", "Diffs Only"]
@@ -431,32 +431,36 @@ Page {
                     }
 
                     Row {
-                        spacing: 6
+                        spacing: 4
                         AppleButton {
                             variant: "secondary"
                             implicitHeight: 28
-                            text: "↑ Prev Diff"
+                            text: "↑ Prev"
+                            ToolTip.visible: hovered
+                            ToolTip.text: "Jump to previous differing row"
                             enabled: fwDiff && fwDiff.diffRows > 0
                             onClicked: selectAndScrollTo(fwDiff.prevDiffRow(selectedRow))
                         }
                         AppleButton {
                             variant: "secondary"
                             implicitHeight: 28
-                            text: "↓ Next Diff"
+                            text: "↓ Next"
+                            ToolTip.visible: hovered
+                            ToolTip.text: "Jump to next differing row"
                             enabled: fwDiff && fwDiff.diffRows > 0
                             onClicked: selectAndScrollTo(fwDiff.nextDiffRow(selectedRow))
                         }
                     }
 
                     Row {
-                        spacing: 6
+                        spacing: 4
                         AppleTextField {
                             id: jumpAddrField
-                            width: 122
+                            width: 108
                             implicitHeight: 28
                             font.family: AppleTheme.fontMono
                             font.pixelSize: 11
-                            placeholderText: "Jump 0x0000..."
+                            placeholderText: "Jump 0x..."
                             onAccepted: {
                                 if (!fwDiff) return
                                 var r = fwDiff.jumpToAddress(text)
@@ -487,6 +491,8 @@ Page {
                         variant: "secondary"
                         implicitHeight: 28
                         text: "Export"
+                        ToolTip.visible: hovered
+                        ToolTip.text: "Export firmware diff report"
                         enabled: fwDiff && fwDiff.hasComparison
                         onClicked: if (fwDiff) fwDiff.exportDiffReport()
                     }
@@ -494,7 +500,9 @@ Page {
                     AppleButton {
                         variant: "secondary"
                         implicitHeight: 28
-                        text: "Copy Summary"
+                        text: "Copy"
+                        ToolTip.visible: hovered
+                        ToolTip.text: "Copy diff summary to clipboard"
                         enabled: fwDiff && fwDiff.hasComparison
                         onClicked: if (fwDiff) fwDiff.copySummary()
                     }

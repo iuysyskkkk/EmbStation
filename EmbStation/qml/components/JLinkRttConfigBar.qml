@@ -5,9 +5,9 @@ import AppleTheme 1.0
 
 // Reusable SEGGER J-Link RTT configuration bar shared between Serial / RTT and Wave Scope.
 // Single unified MCU input with inline real-time filtering over 14,000+ J-Link MCUs + MRU history.
-Flow {
+ColumnLayout {
     id: rttBar
-    spacing: 5
+    spacing: 8
 
     property bool controlsEnabled: true
     property bool channelsEnabled: true
@@ -89,45 +89,67 @@ Flow {
     }
 
     // Compact Shared Session Badge (when another tool like Serial/RTT already opened the J-Link probe)
-    AppleBadge {
+    RowLayout {
         visible: rttBar.usingSharedSession
-        height: AppleTheme.controlHeight
-        tone: "success"
-        showDot: true
-        text: {
-            if (typeof jlinkHub === "undefined" || !jlinkHub)
-                return "Shared J-Link"
-            var addr = jlinkHub.activeRttAddress || ""
-            return "Shared · " + (jlinkHub.activeDevice || rttBar.device || "J-Link")
-                   + " (" + (jlinkHub.activeInterface || "SWD") + " " + (jlinkHub.activeSpeedKhz || 4000) + "k"
-                   + (addr !== "" ? (" · " + addr) : "") + ")"
+        Layout.fillWidth: true
+        spacing: 6
+
+        AppleBadge {
+            height: AppleTheme.controlHeight
+            tone: "success"
+            showDot: true
+            text: {
+                if (typeof jlinkHub === "undefined" || !jlinkHub)
+                    return "Shared J-Link"
+                var addr = jlinkHub.activeRttAddress || ""
+                return "Shared · " + (jlinkHub.activeDevice || rttBar.device || "J-Link")
+                       + " (" + (jlinkHub.activeInterface || "SWD") + " " + (jlinkHub.activeSpeedKhz || 4000) + "k"
+                       + (addr !== "" ? (" · " + addr) : "") + ")"
+            }
+            ToolTip.visible: sharedBadgeMouse.containsMouse
+            ToolTip.text: (typeof jlinkHub !== "undefined" && jlinkHub)
+                          ? ("Reusing active J-Link probe: " + jlinkHub.activeDevice
+                             + " (" + jlinkHub.activeInterface + " " + jlinkHub.activeSpeedKhz + " kHz"
+                             + (jlinkHub.activeRttAddress ? (" · " + jlinkHub.activeRttAddress) : "") + ")")
+                          : "Reusing active J-Link probe"
+            MouseArea {
+                id: sharedBadgeMouse
+                anchors.fill: parent
+                hoverEnabled: true
+                acceptedButtons: Qt.NoButton
+            }
         }
-        ToolTip.visible: sharedBadgeMouse.containsMouse
-        ToolTip.text: (typeof jlinkHub !== "undefined" && jlinkHub)
-                      ? ("Reusing active J-Link probe: " + jlinkHub.activeDevice
-                         + " (" + jlinkHub.activeInterface + " " + jlinkHub.activeSpeedKhz + " kHz"
-                         + (jlinkHub.activeRttAddress ? (" · " + jlinkHub.activeRttAddress) : "") + ")")
-                      : "Reusing active J-Link probe"
-        MouseArea {
-            id: sharedBadgeMouse
-            anchors.fill: parent
-            hoverEnabled: true
-            acceptedButtons: Qt.NoButton
-        }
+        Item { Layout.fillWidth: true }
     }
 
-    // ── Unified Autocomplete MCU Input (History + Live SEGGER DB Filter) ─
-    AppleTextField {
-        id: devField
+    // Row 1: Target MCU, Interface, Clock Speed, J-Link DLL
+    RowLayout {
         visible: !rttBar.usingSharedSession
-        width: 162
-        rightPadding: devField.text.length > 0 ? 40 : 24
-        enabled: rttBar.controlsEnabled
-        font.family: AppleTheme.fontMono
-        text: rttBar.device
-        placeholderText: "MCU (type to search)"
-        ToolTip.visible: hovered && !suggestPopup.visible
-        ToolTip.text: "Type any MCU name/vendor to filter SEGGER J-Link database, or click to pick from Recent targets."
+        Layout.fillWidth: true
+        spacing: 6
+
+        ColumnLayout {
+            Layout.fillWidth: true
+            Layout.minimumWidth: 165
+            spacing: 3
+
+            Label {
+                text: "MCU Target"
+                font.pixelSize: 10
+                color: AppleTheme.textSecondary
+            }
+
+            // ── Unified Autocomplete MCU Input (History + Live SEGGER DB Filter) ─
+            AppleTextField {
+                id: devField
+                Layout.fillWidth: true
+                rightPadding: devField.text.length > 0 ? 40 : 24
+                enabled: rttBar.controlsEnabled
+                font.family: AppleTheme.fontMono
+                text: rttBar.device
+                placeholderText: "Type MCU to search (e.g. STM32F407VG)"
+                ToolTip.visible: hovered && !suggestPopup.visible
+                ToolTip.text: "Type any MCU name/vendor to filter SEGGER J-Link database, or click to pick from Recent targets."
 
         onActiveFocusChanged: {
             if (activeFocus) {
@@ -464,6 +486,83 @@ Flow {
                 }
             }
         }
+            }
+        }
+
+        ColumnLayout {
+            Layout.preferredWidth: 76
+            spacing: 3
+
+            Label {
+                text: "Interface"
+                font.pixelSize: 10
+                color: AppleTheme.textSecondary
+            }
+
+            AppleComboBox {
+                id: ifaceCombo
+                Layout.fillWidth: true
+                enabled: rttBar.controlsEnabled
+                model: ["SWD", "JTAG"]
+                currentIndex: rttBar.iface === "JTAG" ? 1 : 0
+                onActivated: rttBar.ifaceEdited(currentText)
+            }
+        }
+
+        ColumnLayout {
+            Layout.preferredWidth: 78
+            spacing: 3
+
+            Label {
+                text: "Speed (kHz)"
+                font.pixelSize: 10
+                color: AppleTheme.textSecondary
+            }
+
+            AppleTextField {
+                id: spdField
+                Layout.fillWidth: true
+                enabled: rttBar.controlsEnabled
+                font.family: AppleTheme.fontMono
+                text: String(rttBar.speedKhz)
+                validator: IntValidator { bottom: 10; top: 50000 }
+                ToolTip.visible: hovered
+                ToolTip.text: "SWD/JTAG clock speed (kHz)"
+                onTextChanged: {
+                    if (activeFocus) {
+                        var v = Number(text)
+                        if (v >= 10 && v <= 50000)
+                            rttBar.speedKhzEdited(v)
+                    }
+                }
+                onEditingFinished: rttBar.speedKhzEdited(Number(text) || 4000)
+            }
+        }
+
+        ColumnLayout {
+            Layout.preferredWidth: 68
+            spacing: 3
+
+            Label {
+                text: "J-Link DLL"
+                font.pixelSize: 10
+                color: AppleTheme.textSecondary
+            }
+
+            AppleButton {
+                Layout.fillWidth: true
+                variant: rttBar.dllDetected ? "secondary" : "tinted"
+                implicitHeight: AppleTheme.controlHeight
+                font.pixelSize: 11
+                enabled: rttBar.controlsEnabled
+                text: rttBar.dllDetected ? "DLL ✓" : "DLL…"
+                ToolTip.visible: hovered
+                ToolTip.text: rttBar.dllPath !== ""
+                              ? ("SEGGER DLL: " + rttBar.dllPath + " (click to change)")
+                              : "Locate SEGGER JLink_x64.dll"
+                onClicked: rttBar.locateDllClicked()
+            }
+        }
     }
 
     Connections {
@@ -483,39 +582,6 @@ Flow {
         function onRttAddressChanged() {
             if (!addrField.activeFocus && addrField.text !== rttBar.rttAddress)
                 addrField.text = rttBar.rttAddress
-        }
-    }
-
-    Row {
-        visible: !rttBar.usingSharedSession
-        spacing: 4
-
-        AppleComboBox {
-            id: ifaceCombo
-            width: 64
-            enabled: rttBar.controlsEnabled
-            model: ["SWD", "JTAG"]
-            currentIndex: rttBar.iface === "JTAG" ? 1 : 0
-            onActivated: rttBar.ifaceEdited(currentText)
-        }
-
-        AppleTextField {
-            id: spdField
-            width: 56
-            enabled: rttBar.controlsEnabled
-            font.family: AppleTheme.fontMono
-            text: String(rttBar.speedKhz)
-            validator: IntValidator { bottom: 10; top: 50000 }
-            ToolTip.visible: hovered
-            ToolTip.text: "SWD/JTAG clock speed (kHz)"
-            onTextChanged: {
-                if (activeFocus) {
-                    var v = Number(text)
-                    if (v >= 10 && v <= 50000)
-                        rttBar.speedKhzEdited(v)
-                }
-            }
-            onEditingFinished: rttBar.speedKhzEdited(Number(text) || 4000)
         }
     }
 
@@ -541,300 +607,310 @@ Flow {
         return out
     }
 
-    // Atomic Up Channel pair (Label + ComboBox never split across lines)
-    Row {
-        spacing: 4
+    // Row 2: RTT Up/Down Channels, RTT Control Block Address & Live Channel Inspector
+    RowLayout {
+        Layout.fillWidth: true
+        spacing: 6
 
-        Label {
-            height: AppleTheme.controlHeight
-            verticalAlignment: Text.AlignVCenter
-            text: rttBar.showDownChannel ? "Up" : "Ch"
-            font.pixelSize: 11
-            color: AppleTheme.textSecondary
-        }
+        ColumnLayout {
+            Layout.fillWidth: true
+            Layout.minimumWidth: 112
+            spacing: 3
 
-        AppleComboBox {
-            id: upChCombo
-            width: (rttBar.liveUpInfo && rttBar.liveUpInfo.length > 0) ? 124 : 52
-            enabled: rttBar.channelsEnabled
-            model: rttBar.upChannelModel
-            currentIndex: Math.max(0, Math.min(model.length - 1, rttBar.upChannel))
-            ToolTip.visible: hovered
-            ToolTip.text: {
-                if (rttBar.liveUpInfo && rttBar.upChannel >= 0 && rttBar.upChannel < rttBar.liveUpInfo.length) {
-                    var c = rttBar.liveUpInfo[rttBar.upChannel]
-                    return "Up Ch" + c.index + (c.name ? (" · " + c.name) : "")
-                           + " · " + c.size + " B · " + c.mode + " (live switchable)"
-                }
-                return "SEGGER RTT Up Channel (live switchable while connected)"
-            }
-            onActivated: rttBar.upChannelEdited(currentIndex)
-        }
-    }
-
-    // Atomic Down Channel pair (Label + ComboBox never split across lines)
-    Row {
-        visible: rttBar.showDownChannel
-        spacing: 4
-
-        Label {
-            height: AppleTheme.controlHeight
-            verticalAlignment: Text.AlignVCenter
-            text: "Down"
-            font.pixelSize: 11
-            color: AppleTheme.textSecondary
-        }
-
-        AppleComboBox {
-            id: downChCombo
-            width: (rttBar.liveDownInfo && rttBar.liveDownInfo.length > 0) ? 120 : 52
-            enabled: rttBar.channelsEnabled
-            model: rttBar.downChannelModel
-            currentIndex: Math.max(0, Math.min(model.length - 1, rttBar.downChannel))
-            ToolTip.visible: hovered
-            ToolTip.text: {
-                if (rttBar.liveDownInfo && rttBar.downChannel >= 0 && rttBar.downChannel < rttBar.liveDownInfo.length) {
-                    var c = rttBar.liveDownInfo[rttBar.downChannel]
-                    return "Down Ch" + c.index + (c.name ? (" · " + c.name) : "")
-                           + " · " + c.size + " B · " + c.mode + " (live switchable)"
-                }
-                return "SEGGER RTT Down Channel (live switchable while connected)"
-            }
-            onActivated: rttBar.downChannelEdited(currentIndex)
-        }
-    }
-
-    // Live RTT Control Block Info button (shows all discovered Up/Down buffers & modes)
-    AppleButton {
-        visible: rttBar.sessionConnected || (typeof jlinkHub !== "undefined" && jlinkHub && jlinkHub.sessionConnected)
-        variant: (rttBar.liveUpInfo && rttBar.liveUpInfo.length > 0) ? "tinted" : "secondary"
-        implicitHeight: 28
-        font.pixelSize: 11
-        text: (rttBar.liveUpInfo && rttBar.liveUpInfo.length > 0)
-              ? ("RTT " + rttBar.liveUpInfo.length + "U/" + rttBar.liveDownInfo.length + "D")
-              : "RTT Info"
-        ToolTip.visible: hovered
-        ToolTip.text: (typeof jlinkHub !== "undefined" && jlinkHub && jlinkHub.rttSummaryText !== "")
-                      ? (jlinkHub.rttSummaryText + " — Click for details")
-                      : "Inspect or refresh RTT Control Block channels"
-        onClicked: {
-            if (typeof jlinkHub !== "undefined" && jlinkHub)
-                jlinkHub.refreshRttChannels()
-            rttInfoPopup.open()
-        }
-
-        Popup {
-            id: rttInfoPopup
-            y: parent.height + 6
-            x: Math.min(0, parent.width - width)
-            width: 380
-            padding: 12
-            closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
-
-            background: Rectangle {
-                color: AppleTheme.cardBg
-                border.color: AppleTheme.border
-                border.width: 1
-                radius: AppleTheme.radiusMd
+            Label {
+                text: rttBar.showDownChannel ? "Up Channel" : "RTT Channel"
+                font.pixelSize: 10
+                color: AppleTheme.textSecondary
             }
 
-            contentItem: ColumnLayout {
-                spacing: 8
-
-                RowLayout {
-                    Layout.fillWidth: true
-                    Label {
-                        text: "SEGGER RTT Channels"
-                        font.family: AppleTheme.fontDisplay
-                        font.pixelSize: 13
-                        font.weight: Font.DemiBold
-                        color: AppleTheme.textPrimary
+            AppleComboBox {
+                id: upChCombo
+                Layout.fillWidth: true
+                popupMinWidth: 210
+                enabled: rttBar.channelsEnabled
+                model: rttBar.upChannelModel
+                currentIndex: Math.max(0, Math.min(model.length - 1, rttBar.upChannel))
+                ToolTip.visible: hovered
+                ToolTip.text: {
+                    if (rttBar.liveUpInfo && rttBar.upChannel >= 0 && rttBar.upChannel < rttBar.liveUpInfo.length) {
+                        var c = rttBar.liveUpInfo[rttBar.upChannel]
+                        return "Up Ch" + c.index + (c.name ? (" · " + c.name) : "")
+                               + " · " + c.size + " B · " + c.mode + " (live switchable)"
                     }
-                    Item { Layout.fillWidth: true }
-                    AppleButton {
-                        variant: "secondary"
-                        implicitHeight: 24
-                        font.pixelSize: 11
-                        text: "Refresh"
-                        onClicked: if (typeof jlinkHub !== "undefined" && jlinkHub) jlinkHub.refreshRttChannels()
+                    return "SEGGER RTT Up Channel (live switchable while connected)"
+                }
+                onActivated: rttBar.upChannelEdited(currentIndex)
+            }
+        }
+
+        ColumnLayout {
+            visible: rttBar.showDownChannel
+            Layout.fillWidth: true
+            Layout.minimumWidth: 112
+            spacing: 3
+
+            Label {
+                text: "Down Channel"
+                font.pixelSize: 10
+                color: AppleTheme.textSecondary
+            }
+
+            AppleComboBox {
+                id: downChCombo
+                Layout.fillWidth: true
+                popupMinWidth: 210
+                enabled: rttBar.channelsEnabled
+                model: rttBar.downChannelModel
+                currentIndex: Math.max(0, Math.min(model.length - 1, rttBar.downChannel))
+                ToolTip.visible: hovered
+                ToolTip.text: {
+                    if (rttBar.liveDownInfo && rttBar.downChannel >= 0 && rttBar.downChannel < rttBar.liveDownInfo.length) {
+                        var c = rttBar.liveDownInfo[rttBar.downChannel]
+                        return "Down Ch" + c.index + (c.name ? (" · " + c.name) : "")
+                               + " · " + c.size + " B · " + c.mode + " (live switchable)"
                     }
+                    return "SEGGER RTT Down Channel (live switchable while connected)"
+                }
+                onActivated: rttBar.downChannelEdited(currentIndex)
+            }
+        }
+
+        ColumnLayout {
+            visible: !rttBar.usingSharedSession
+            Layout.preferredWidth: 132
+            spacing: 3
+
+            Label {
+                text: "RTT Address"
+                font.pixelSize: 10
+                color: AppleTheme.textSecondary
+            }
+
+            AppleTextField {
+                id: addrField
+                Layout.fillWidth: true
+                enabled: rttBar.controlsEnabled
+                font.family: AppleTheme.fontMono
+                text: rttBar.rttAddress
+                placeholderText: "Auto / 0x..."
+                ToolTip.visible: hovered
+                ToolTip.text: "Optional: blank = Auto RAM search, or 0x9fec0, or range 0x20000000 0x20000"
+                onTextChanged: {
+                    if (activeFocus)
+                        rttBar.rttAddressEdited(text)
+                }
+                onEditingFinished: rttBar.rttAddressEdited(text)
+            }
+        }
+
+        // Live RTT Control Block Info button (shows all discovered Up/Down buffers & modes)
+        ColumnLayout {
+            visible: rttBar.sessionConnected || (typeof jlinkHub !== "undefined" && jlinkHub && jlinkHub.sessionConnected)
+            spacing: 3
+
+            Label {
+                text: "Probe RTT"
+                font.pixelSize: 10
+                color: AppleTheme.textSecondary
+            }
+
+            AppleButton {
+                variant: (rttBar.liveUpInfo && rttBar.liveUpInfo.length > 0) ? "tinted" : "secondary"
+                implicitHeight: AppleTheme.controlHeight
+                font.pixelSize: 11
+                text: (rttBar.liveUpInfo && rttBar.liveUpInfo.length > 0)
+                      ? ("RTT " + rttBar.liveUpInfo.length + "U/" + rttBar.liveDownInfo.length + "D")
+                      : "RTT Info"
+                ToolTip.visible: hovered
+                ToolTip.text: (typeof jlinkHub !== "undefined" && jlinkHub && jlinkHub.rttSummaryText !== "")
+                              ? (jlinkHub.rttSummaryText + " — Click for details")
+                              : "Inspect or refresh RTT Control Block channels"
+                onClicked: {
+                    if (typeof jlinkHub !== "undefined" && jlinkHub)
+                        jlinkHub.refreshRttChannels()
+                    rttInfoPopup.open()
                 }
 
-                Label {
-                    visible: rttBar.liveUpInfo.length === 0 && rttBar.liveDownInfo.length === 0
-                    Layout.fillWidth: true
-                    wrapMode: Text.Wrap
-                    font.pixelSize: 11
-                    color: AppleTheme.textTertiary
-                    text: "RTT Control Block not found yet. Verify target is running or check RTT Address."
-                }
+                Popup {
+                    id: rttInfoPopup
+                    y: parent.height + 6
+                    x: Math.min(0, parent.width - width)
+                    width: 380
+                    padding: 12
+                    closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
 
-                Label {
-                    visible: rttBar.liveUpInfo.length > 0
-                    text: "UP CHANNELS (Target → PC)  ·  Click to switch"
-                    font.pixelSize: 10
-                    font.weight: Font.DemiBold
-                    color: AppleTheme.textSecondary
-                }
+                    background: Rectangle {
+                        color: AppleTheme.cardBg
+                        border.color: AppleTheme.border
+                        border.width: 1
+                        radius: AppleTheme.radiusMd
+                    }
 
-                Repeater {
-                    model: rttBar.liveUpInfo
-                    delegate: Rectangle {
-                        Layout.fillWidth: true
-                        height: 28
-                        radius: 6
-                        readonly property bool isCur: modelData.index === rttBar.upChannel
-                        color: isCur ? AppleTheme.accentTint : (upRowMouse.containsMouse ? AppleTheme.surfaceHover : AppleTheme.surfaceSubtle)
-
-                        MouseArea {
-                            id: upRowMouse
-                            anchors.fill: parent
-                            hoverEnabled: true
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: {
-                                rttBar.upChannelEdited(modelData.index)
-                                rttInfoPopup.close()
-                            }
-                        }
+                    contentItem: ColumnLayout {
+                        spacing: 8
 
                         RowLayout {
-                            anchors.fill: parent
-                            anchors.leftMargin: 8
-                            anchors.rightMargin: 8
-                            spacing: 6
+                            Layout.fillWidth: true
                             Label {
-                                text: "Ch " + modelData.index
-                                font.family: AppleTheme.fontMono
-                                font.pixelSize: 11
+                                text: "SEGGER RTT Channels"
+                                font.family: AppleTheme.fontDisplay
+                                font.pixelSize: 13
                                 font.weight: Font.DemiBold
-                                color: isCur ? AppleTheme.accent : AppleTheme.textPrimary
-                                Layout.preferredWidth: 38
-                            }
-                            Label {
-                                text: modelData.name || "(unnamed)"
-                                font.family: AppleTheme.fontMono
-                                font.pixelSize: 11
                                 color: AppleTheme.textPrimary
-                                elide: Text.ElideRight
-                                Layout.fillWidth: true
                             }
-                            Label {
-                                text: modelData.size + " B"
-                                font.family: AppleTheme.fontMono
-                                font.pixelSize: 10
-                                color: AppleTheme.textSecondary
-                            }
-                            Label {
-                                text: modelData.mode || ""
-                                font.family: AppleTheme.fontMono
-                                font.pixelSize: 10
-                                color: AppleTheme.textTertiary
+                            Item { Layout.fillWidth: true }
+                            AppleButton {
+                                variant: "secondary"
+                                implicitHeight: 24
+                                font.pixelSize: 11
+                                text: "Refresh"
+                                onClicked: if (typeof jlinkHub !== "undefined" && jlinkHub) jlinkHub.refreshRttChannels()
                             }
                         }
-                    }
-                }
 
-                Label {
-                    visible: rttBar.liveDownInfo.length > 0
-                    text: "DOWN CHANNELS (PC → Target)" + (rttBar.showDownChannel ? "  ·  Click to switch" : "")
-                    font.pixelSize: 10
-                    font.weight: Font.DemiBold
-                    color: AppleTheme.textSecondary
-                }
+                        Label {
+                            visible: rttBar.liveUpInfo.length === 0 && rttBar.liveDownInfo.length === 0
+                            Layout.fillWidth: true
+                            wrapMode: Text.Wrap
+                            font.pixelSize: 11
+                            color: AppleTheme.textTertiary
+                            text: "RTT Control Block not found yet. Verify target is running or check RTT Address."
+                        }
 
-                Repeater {
-                    model: rttBar.liveDownInfo
-                    delegate: Rectangle {
-                        Layout.fillWidth: true
-                        height: 28
-                        radius: 6
-                        readonly property bool isCur: rttBar.showDownChannel && modelData.index === rttBar.downChannel
-                        color: isCur ? AppleTheme.accentTint : (dnRowMouse.containsMouse ? AppleTheme.surfaceHover : AppleTheme.surfaceSubtle)
+                        Label {
+                            visible: rttBar.liveUpInfo.length > 0
+                            text: "UP CHANNELS (Target → PC)  ·  Click to switch"
+                            font.pixelSize: 10
+                            font.weight: Font.DemiBold
+                            color: AppleTheme.textSecondary
+                        }
 
-                        MouseArea {
-                            id: dnRowMouse
-                            anchors.fill: parent
-                            hoverEnabled: true
-                            cursorShape: rttBar.showDownChannel ? Qt.PointingHandCursor : Qt.ArrowCursor
-                            onClicked: {
-                                if (rttBar.showDownChannel) {
-                                    rttBar.downChannelEdited(modelData.index)
-                                    rttInfoPopup.close()
+                        Repeater {
+                            model: rttBar.liveUpInfo
+                            delegate: Rectangle {
+                                Layout.fillWidth: true
+                                height: 28
+                                radius: 6
+                                readonly property bool isCur: modelData.index === rttBar.upChannel
+                                color: isCur ? AppleTheme.accentTint : (upRowMouse.containsMouse ? AppleTheme.surfaceHover : AppleTheme.surfaceSubtle)
+
+                                MouseArea {
+                                    id: upRowMouse
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: {
+                                        rttBar.upChannelEdited(modelData.index)
+                                        rttInfoPopup.close()
+                                    }
+                                }
+
+                                RowLayout {
+                                    anchors.fill: parent
+                                    anchors.leftMargin: 8
+                                    anchors.rightMargin: 8
+                                    spacing: 6
+                                    Label {
+                                        text: "Ch " + modelData.index
+                                        font.family: AppleTheme.fontMono
+                                        font.pixelSize: 11
+                                        font.weight: Font.DemiBold
+                                        color: isCur ? AppleTheme.accent : AppleTheme.textPrimary
+                                        Layout.preferredWidth: 38
+                                    }
+                                    Label {
+                                        text: modelData.name || "(unnamed)"
+                                        font.family: AppleTheme.fontMono
+                                        font.pixelSize: 11
+                                        color: AppleTheme.textPrimary
+                                        elide: Text.ElideRight
+                                        Layout.fillWidth: true
+                                    }
+                                    Label {
+                                        text: modelData.size + " B"
+                                        font.family: AppleTheme.fontMono
+                                        font.pixelSize: 10
+                                        color: AppleTheme.textSecondary
+                                    }
+                                    Label {
+                                        text: modelData.mode || ""
+                                        font.family: AppleTheme.fontMono
+                                        font.pixelSize: 10
+                                        color: AppleTheme.textTertiary
+                                    }
                                 }
                             }
                         }
 
-                        RowLayout {
-                            anchors.fill: parent
-                            anchors.leftMargin: 8
-                            anchors.rightMargin: 8
-                            spacing: 6
-                            Label {
-                                text: "Ch " + modelData.index
-                                font.family: AppleTheme.fontMono
-                                font.pixelSize: 11
-                                font.weight: Font.DemiBold
-                                color: isCur ? AppleTheme.accent : AppleTheme.textPrimary
-                                Layout.preferredWidth: 38
-                            }
-                            Label {
-                                text: modelData.name || "(unnamed)"
-                                font.family: AppleTheme.fontMono
-                                font.pixelSize: 11
-                                color: AppleTheme.textPrimary
-                                elide: Text.ElideRight
+                        Label {
+                            visible: rttBar.liveDownInfo.length > 0
+                            text: "DOWN CHANNELS (PC → Target)" + (rttBar.showDownChannel ? "  ·  Click to switch" : "")
+                            font.pixelSize: 10
+                            font.weight: Font.DemiBold
+                            color: AppleTheme.textSecondary
+                        }
+
+                        Repeater {
+                            model: rttBar.liveDownInfo
+                            delegate: Rectangle {
                                 Layout.fillWidth: true
-                            }
-                            Label {
-                                text: modelData.size + " B"
-                                font.family: AppleTheme.fontMono
-                                font.pixelSize: 10
-                                color: AppleTheme.textSecondary
-                            }
-                            Label {
-                                text: modelData.mode || ""
-                                font.family: AppleTheme.fontMono
-                                font.pixelSize: 10
-                                color: AppleTheme.textTertiary
+                                height: 28
+                                radius: 6
+                                readonly property bool isCur: rttBar.showDownChannel && modelData.index === rttBar.downChannel
+                                color: isCur ? AppleTheme.accentTint : (dnRowMouse.containsMouse ? AppleTheme.surfaceHover : AppleTheme.surfaceSubtle)
+
+                                MouseArea {
+                                    id: dnRowMouse
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: rttBar.showDownChannel ? Qt.PointingHandCursor : Qt.ArrowCursor
+                                    onClicked: {
+                                        if (rttBar.showDownChannel) {
+                                            rttBar.downChannelEdited(modelData.index)
+                                            rttInfoPopup.close()
+                                        }
+                                    }
+                                }
+
+                                RowLayout {
+                                    anchors.fill: parent
+                                    anchors.leftMargin: 8
+                                    anchors.rightMargin: 8
+                                    spacing: 6
+                                    Label {
+                                        text: "Ch " + modelData.index
+                                        font.family: AppleTheme.fontMono
+                                        font.pixelSize: 11
+                                        font.weight: Font.DemiBold
+                                        color: isCur ? AppleTheme.accent : AppleTheme.textPrimary
+                                        Layout.preferredWidth: 38
+                                    }
+                                    Label {
+                                        text: modelData.name || "(unnamed)"
+                                        font.family: AppleTheme.fontMono
+                                        font.pixelSize: 11
+                                        color: AppleTheme.textPrimary
+                                        elide: Text.ElideRight
+                                        Layout.fillWidth: true
+                                    }
+                                    Label {
+                                        text: modelData.size + " B"
+                                        font.family: AppleTheme.fontMono
+                                        font.pixelSize: 10
+                                        color: AppleTheme.textSecondary
+                                    }
+                                    Label {
+                                        text: modelData.mode || ""
+                                        font.family: AppleTheme.fontMono
+                                        font.pixelSize: 10
+                                        color: AppleTheme.textTertiary
+                                    }
+                                }
                             }
                         }
                     }
                 }
             }
-        }
-    }
-
-    Row {
-        visible: !rttBar.usingSharedSession
-        spacing: 4
-
-        AppleTextField {
-            id: addrField
-            width: 108
-            enabled: rttBar.controlsEnabled
-            font.family: AppleTheme.fontMono
-            text: rttBar.rttAddress
-            placeholderText: "RTT Addr (Auto)"
-            ToolTip.visible: hovered
-            ToolTip.text: "Optional: blank = Auto RAM search, or 0x9fec0, or range 0x20000000 0x20000"
-            onTextChanged: {
-                if (activeFocus)
-                    rttBar.rttAddressEdited(text)
-            }
-            onEditingFinished: rttBar.rttAddressEdited(text)
-        }
-
-        AppleButton {
-            variant: rttBar.dllDetected ? "secondary" : "tinted"
-            implicitHeight: AppleTheme.controlHeight
-            font.pixelSize: 11
-            enabled: rttBar.controlsEnabled
-            text: rttBar.dllDetected ? "DLL ✓" : "DLL…"
-            ToolTip.visible: hovered
-            ToolTip.text: rttBar.dllPath !== ""
-                          ? ("SEGGER DLL: " + rttBar.dllPath + " (click to change)")
-                          : "Locate SEGGER JLink_x64.dll"
-            onClicked: rttBar.locateDllClicked()
         }
     }
 }

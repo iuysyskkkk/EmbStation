@@ -1,4 +1,5 @@
 #include "McpServer.h"
+#include "app/AppVersion.h"
 
 #include "app/ToolRegistry.h"
 #include "core/ClipboardHelper.h"
@@ -529,7 +530,7 @@ QJsonObject McpServer::handleJsonRpc(const QJsonObject &req, bool *isNotificatio
         QJsonObject serverInfo;
         serverInfo.insert(QStringLiteral("name"), QStringLiteral("EmbStation"));
         serverInfo.insert(QStringLiteral("version"), QCoreApplication::applicationVersion().isEmpty()
-                                                         ? QStringLiteral("4.0.0")
+                                                         ? QLatin1String(EmbStation::kAppVersion)
                                                          : QCoreApplication::applicationVersion());
         QJsonObject caps;
         caps.insert(QStringLiteral("tools"), QJsonObject{ { QStringLiteral("listChanged"), false } });

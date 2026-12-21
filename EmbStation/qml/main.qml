@@ -7,7 +7,7 @@ import "qrc:/components"
 
 ApplicationWindow {
     id: window
-    visible: true
+    visible: false
     width: 1320
     height: 820
     minimumWidth: splitEnabled ? 1160 : 960
@@ -15,6 +15,7 @@ ApplicationWindow {
     title: "EmbStation"
     color: AppleTheme.windowBg
 
+    property bool geometryReady: false
     property string activeToolId: "serial"
     property string secondaryToolId: "ble"
     property bool splitEnabled: false
@@ -30,6 +31,7 @@ ApplicationWindow {
     Settings {
         id: appUiSettings
         category: "WorkbenchV3"
+        property bool hasWinPos: false
         property int winX: -1
         property int winY: -1
         property int winWidth: 1320
@@ -197,25 +199,52 @@ ApplicationWindow {
         }
     }
 
-    function saveWindowGeometry() {
-        if (window.visibility === Window.Maximized || window.visibility === Window.FullScreen)
+    function saveWindowGeometry(syncNow) {
+        if (!window.geometryReady)
             return
-        if (window.width < 720 || window.height < 500)
+        if (window.visibility === Window.Maximized) {
+            appUiSettings.winMaximized = true
+            if (syncNow) appUiSettings.sync()
             return
-        appUiSettings.winX = window.x
-        appUiSettings.winY = window.y
-        appUiSettings.winWidth = window.width
-        appUiSettings.winHeight = window.height
+        }
+        if (window.visibility !== Window.Windowed)
+            return
+        appUiSettings.winMaximized = false
+        if (window.width >= 720 && window.height >= 500) {
+            appUiSettings.winX = Math.round(window.x)
+            appUiSettings.winY = Math.round(window.y)
+            appUiSettings.hasWinPos = true
+            appUiSettings.winWidth = Math.round(window.width)
+            appUiSettings.winHeight = Math.round(window.height)
+        }
+        if (syncNow)
+            appUiSettings.sync()
+    }
+
+    Timer {
+        id: geometrySaveTimer
+        interval: 250
+        repeat: false
+        onTriggered: window.saveWindowGeometry(true)
+    }
+
+    Timer {
+        id: geometryReadyTimer
+        interval: 300
+        repeat: false
+        onTriggered: window.geometryReady = true
     }
 
     Component.onCompleted: {
+        // Snapshot persisted geometry BEFORE anything modifies window state
+        var savedW = appUiSettings.winWidth
+        var savedH = appUiSettings.winHeight
+        var savedX = appUiSettings.winX
+        var savedY = appUiSettings.winY
+        var savedHasPos = appUiSettings.hasWinPos || (savedX >= 0 && savedY >= 0)
+        var savedMax = appUiSettings.winMaximized
+
         applyBackendSettings()
-        Qt.callLater(syncNativeTitleBar)
-        if (appUiSettings.winWidth >= 920) window.width = appUiSettings.winWidth
-        if (appUiSettings.winHeight >= 600) window.height = appUiSettings.winHeight
-        if (appUiSettings.winX >= 0) window.x = appUiSettings.winX
-        if (appUiSettings.winY >= 0) window.y = appUiSettings.winY
-        if (appUiSettings.winMaximized) window.showMaximized()
 
         sidebarCollapsed = appUiSettings.lastSidebarCollapsed
         var initialId = appUiSettings.lastToolId
@@ -232,16 +261,55 @@ ApplicationWindow {
             splitEnabled = true
             markLoaded(secondaryToolId)
         }
+
+        // Restore window size & position cleanly before showing
+        var availW = Screen.desktopAvailableWidth
+        var availH = Screen.desktopAvailableHeight
+        var targetW = Math.max(window.minimumWidth, savedW >= 720 ? savedW : 1320)
+        var targetH = Math.max(window.minimumHeight, savedH >= 500 ? savedH : 820)
+        if (availW >= window.minimumWidth)
+            targetW = Math.min(targetW, availW)
+        if (availH >= window.minimumHeight)
+            targetH = Math.min(targetH, availH)
+
+        window.width = targetW
+        window.height = targetH
+
+        if (savedHasPos) {
+            var vx = Screen.virtualX
+            var vy = Screen.virtualY
+            var vw = Math.max(availW, 1920) * 4
+            var vh = Math.max(availH, 1080) * 4
+            if (savedX >= vx - targetW + 80 && savedX <= vx + vw
+                && savedY >= vy - 40 && savedY <= vy + vh) {
+                window.x = savedX
+                window.y = savedY
+            }
+        }
+
+        if (savedMax) {
+            window.showMaximized()
+        } else {
+            window.visible = true
+        }
+
+        Qt.callLater(syncNativeTitleBar)
+        geometryReadyTimer.start()
     }
 
-    onWidthChanged: saveWindowGeometry()
-    onHeightChanged: saveWindowGeometry()
-    onXChanged: saveWindowGeometry()
-    onYChanged: saveWindowGeometry()
+    onWidthChanged: if (geometryReady) geometrySaveTimer.restart()
+    onHeightChanged: if (geometryReady) geometrySaveTimer.restart()
+    onXChanged: if (geometryReady) geometrySaveTimer.restart()
+    onYChanged: if (geometryReady) geometrySaveTimer.restart()
     onVisibilityChanged: {
-        appUiSettings.winMaximized = (window.visibility === Window.Maximized)
-        if (!appUiSettings.winMaximized)
-            saveWindowGeometry()
+        if (!geometryReady)
+            return
+        if (window.visibility === Window.Maximized || window.visibility === Window.Windowed)
+            geometrySaveTimer.restart()
+    }
+    onClosing: {
+        geometrySaveTimer.stop()
+        saveWindowGeometry(true)
     }
 
     function setSidebarCollapsed(collapsedState) {
@@ -982,7 +1050,7 @@ ApplicationWindow {
             }
 
             Label {
-                text: "Version " + (typeof appVersion !== "undefined" ? appVersion : "3.0.0")
+                text: "Version " + (typeof appVersion !== "undefined" ? appVersion : "4.1.0")
                 font.pixelSize: 12
                 color: AppleTheme.textSecondary
                 Layout.alignment: Qt.AlignHCenter

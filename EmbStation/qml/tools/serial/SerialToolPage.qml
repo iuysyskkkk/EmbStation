@@ -667,7 +667,7 @@ Page {
                                 id: connConfigPopup
                                 x: 0
                                 y: parent.height + 6
-                                width: Math.min(580, Math.max(450, serialPage.width - 28))
+                                width: Math.min(620, Math.max(500, serialPage.width - 28))
                                 padding: 12
                                 closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent
 
@@ -710,20 +710,39 @@ Page {
                                     Rectangle { Layout.fillWidth: true; height: 1; color: AppleTheme.hairline }
 
                                     // COM / UART Serial Settings
-                                    Flow {
+                                    ColumnLayout {
                                         visible: !isRttMode
                                         Layout.fillWidth: true
-                                        spacing: 6
+                                        Layout.fillHeight: false
+                                        spacing: 8
 
-                                        Row {
-                                            spacing: 5
-                                            AppleComboBox {
-                                                id: portCombo
-                                                width: 220
-                                                enabled: !connected
-                                                model: serialapp ? serialapp.availablePortsDisplay : []
+                                        // Row 1: Port selector (full width, auto-sized dropdown) + Refresh
+                                        RowLayout {
+                                            Layout.fillWidth: true
+                                            Layout.fillHeight: false
+                                            spacing: 6
+
+                                            ColumnLayout {
+                                                Layout.fillWidth: true
+                                                spacing: 3
+
+                                                Label {
+                                                    text: "Serial Port"
+                                                    font.pixelSize: 10
+                                                    color: AppleTheme.textSecondary
+                                                }
+
+                                                AppleComboBox {
+                                                    id: portCombo
+                                                    Layout.fillWidth: true
+                                                    popupMinWidth: 360
+                                                    enabled: !connected
+                                                    model: serialapp ? serialapp.availablePortsDisplay : []
+                                                }
                                             }
+
                                             AppleButton {
+                                                Layout.alignment: Qt.AlignBottom
                                                 variant: "secondary"
                                                 text: "Refresh"
                                                 enabled: !connected
@@ -734,40 +753,134 @@ Page {
                                             }
                                         }
 
-                                        Row {
-                                            spacing: 5
-                                            AppleComboBox {
-                                                id: baudCombo
-                                                width: 96
-                                                enabled: !connected
-                                                editable: true
-                                                model: ["9600", "19200", "38400", "57600", "115200", "230400", "460800", "921600", "1500000", "2000000"]
-                                                currentIndex: 4
-                                            }
-                                            AppleComboBox { id: dataBitsCombo; width: 50; enabled: !connected; model: ["8", "7", "6", "5"] }
-                                            AppleComboBox { id: stopBitsCombo; width: 50; enabled: !connected; model: ["1", "2"] }
-                                            AppleComboBox { id: parityCombo; width: 72; enabled: !connected; model: ["None", "Even", "Odd", "Space", "Mark"] }
-                                            AppleComboBox { id: flowCombo; width: 84; enabled: !connected; model: ["None", "Hardware", "Software"] }
-                                        }
+                                        // Row 2: Clearly labeled UART framing & modem control lines
+                                        RowLayout {
+                                            Layout.fillWidth: true
+                                            Layout.fillHeight: false
+                                            spacing: 6
 
-                                        Row {
-                                            spacing: 5
-                                            AppleButton {
-                                                text: "DTR"
-                                                active: serialapp && serialapp.dtr
-                                                onClicked: {
-                                                    var next = !serialapp.dtr
-                                                    serialapp.setDtr(next)
-                                                    serialUiSettings.lastDtr = next
+                                            ColumnLayout {
+                                                Layout.preferredWidth: 102
+                                                spacing: 3
+
+                                                Label {
+                                                    text: "Baud Rate"
+                                                    font.pixelSize: 10
+                                                    color: AppleTheme.textSecondary
+                                                }
+
+                                                AppleComboBox {
+                                                    id: baudCombo
+                                                    Layout.fillWidth: true
+                                                    enabled: !connected
+                                                    editable: true
+                                                    model: ["9600", "19200", "38400", "57600", "115200", "230400", "460800", "921600", "1500000", "2000000"]
+                                                    currentIndex: 4
                                                 }
                                             }
-                                            AppleButton {
-                                                text: "RTS"
-                                                active: serialapp && serialapp.rts
-                                                onClicked: {
-                                                    var next = !serialapp.rts
-                                                    serialapp.setRts(next)
-                                                    serialUiSettings.lastRts = next
+
+                                            ColumnLayout {
+                                                Layout.preferredWidth: 54
+                                                spacing: 3
+
+                                                Label {
+                                                    text: "Data"
+                                                    font.pixelSize: 10
+                                                    color: AppleTheme.textSecondary
+                                                }
+
+                                                AppleComboBox {
+                                                    id: dataBitsCombo
+                                                    Layout.fillWidth: true
+                                                    enabled: !connected
+                                                    model: ["8", "7", "6", "5"]
+                                                }
+                                            }
+
+                                            ColumnLayout {
+                                                Layout.preferredWidth: 52
+                                                spacing: 3
+
+                                                Label {
+                                                    text: "Stop"
+                                                    font.pixelSize: 10
+                                                    color: AppleTheme.textSecondary
+                                                }
+
+                                                AppleComboBox {
+                                                    id: stopBitsCombo
+                                                    Layout.fillWidth: true
+                                                    enabled: !connected
+                                                    model: ["1", "2"]
+                                                }
+                                            }
+
+                                            ColumnLayout {
+                                                Layout.preferredWidth: 78
+                                                spacing: 3
+
+                                                Label {
+                                                    text: "Parity"
+                                                    font.pixelSize: 10
+                                                    color: AppleTheme.textSecondary
+                                                }
+
+                                                AppleComboBox {
+                                                    id: parityCombo
+                                                    Layout.fillWidth: true
+                                                    enabled: !connected
+                                                    model: ["None", "Even", "Odd", "Space", "Mark"]
+                                                }
+                                            }
+
+                                            ColumnLayout {
+                                                Layout.fillWidth: true
+                                                Layout.minimumWidth: 88
+                                                spacing: 3
+
+                                                Label {
+                                                    text: "Flow Control"
+                                                    font.pixelSize: 10
+                                                    color: AppleTheme.textSecondary
+                                                }
+
+                                                AppleComboBox {
+                                                    id: flowCombo
+                                                    Layout.fillWidth: true
+                                                    enabled: !connected
+                                                    model: ["None", "Hardware", "Software"]
+                                                }
+                                            }
+
+                                            ColumnLayout {
+                                                spacing: 3
+
+                                                Label {
+                                                    text: "Lines"
+                                                    font.pixelSize: 10
+                                                    color: AppleTheme.textSecondary
+                                                }
+
+                                                Row {
+                                                    spacing: 4
+                                                    AppleButton {
+                                                        text: "DTR"
+                                                        active: serialapp && serialapp.dtr
+                                                        onClicked: {
+                                                            var next = !serialapp.dtr
+                                                            serialapp.setDtr(next)
+                                                            serialUiSettings.lastDtr = next
+                                                        }
+                                                    }
+                                                    AppleButton {
+                                                        text: "RTS"
+                                                        active: serialapp && serialapp.rts
+                                                        onClicked: {
+                                                            var next = !serialapp.rts
+                                                            serialapp.setRts(next)
+                                                            serialUiSettings.lastRts = next
+                                                        }
+                                                    }
                                                 }
                                             }
                                         }
@@ -1834,7 +1947,7 @@ Page {
 
                     // Inline TX Options (Serial/RTT)
                     Row {
-                        spacing: 5
+                        spacing: 8
                         height: AppleTheme.controlHeight
 
                         AppleCheckBox {
@@ -1843,17 +1956,37 @@ Page {
                             text: "HEX"
                             onToggled: serialUiSettings.lastTxHex = checked
                         }
-                        AppleComboBox {
-                            id: newlineCombo
-                            width: 72
-                            model: ["None", "CR", "LF", "CRLF"]
-                            onActivated: serialUiSettings.lastNewlineIdx = currentIndex
+                        Row {
+                            spacing: 4
+                            Label {
+                                height: AppleTheme.controlHeight
+                                verticalAlignment: Text.AlignVCenter
+                                text: "EOL"
+                                font.pixelSize: 11
+                                color: AppleTheme.textTertiary
+                            }
+                            AppleComboBox {
+                                id: newlineCombo
+                                width: 68
+                                model: ["None", "CR", "LF", "CRLF"]
+                                onActivated: serialUiSettings.lastNewlineIdx = currentIndex
+                            }
                         }
-                        AppleComboBox {
-                            id: checksumCombo
-                            width: 122
-                            model: ["None", "CRC16-Modbus", "CRC16-Modbus-BE", "CRC16-CCITT", "Sum8", "XOR8"]
-                            onActivated: serialUiSettings.lastChecksumIdx = currentIndex
+                        Row {
+                            spacing: 4
+                            Label {
+                                height: AppleTheme.controlHeight
+                                verticalAlignment: Text.AlignVCenter
+                                text: "CRC"
+                                font.pixelSize: 11
+                                color: AppleTheme.textTertiary
+                            }
+                            AppleComboBox {
+                                id: checksumCombo
+                                width: 118
+                                model: ["None", "CRC16-Modbus", "CRC16-Modbus-BE", "CRC16-CCITT", "Sum8", "XOR8"]
+                                onActivated: serialUiSettings.lastChecksumIdx = currentIndex
+                            }
                         }
                         AppleBadge {
                             visible: previewChecksum !== ""
@@ -1861,23 +1994,33 @@ Page {
                             tone: "accent"
                             text: "+" + previewChecksum
                         }
-                        AppleTextField {
-                            id: intervalField
-                            text: "200"
-                            validator: IntValidator { bottom: 20; top: 600000 }
-                            width: 54
-                            horizontalAlignment: Text.AlignHCenter
-                            ToolTip.visible: hovered
-                            ToolTip.text: "Periodic loop interval (ms)"
-                            onEditingFinished: serialUiSettings.lastLoopMs = Math.max(20, Number(text) || 200)
-                        }
-                        AppleButton {
-                            variant: periodicSending ? "danger" : "secondary"
-                            implicitHeight: AppleTheme.controlHeight
-                            font.pixelSize: 11
-                            text: periodicSending ? "Stop Loop" : "Loop"
-                            enabled: connected
-                            onClicked: periodicSending = !periodicSending
+                        Row {
+                            spacing: 4
+                            AppleTextField {
+                                id: intervalField
+                                text: "200"
+                                validator: IntValidator { bottom: 20; top: 600000 }
+                                width: 52
+                                horizontalAlignment: Text.AlignHCenter
+                                ToolTip.visible: hovered
+                                ToolTip.text: "Periodic loop interval (ms)"
+                                onEditingFinished: serialUiSettings.lastLoopMs = Math.max(20, Number(text) || 200)
+                            }
+                            Label {
+                                height: AppleTheme.controlHeight
+                                verticalAlignment: Text.AlignVCenter
+                                text: "ms"
+                                font.pixelSize: 11
+                                color: AppleTheme.textTertiary
+                            }
+                            AppleButton {
+                                variant: periodicSending ? "danger" : "secondary"
+                                implicitHeight: AppleTheme.controlHeight
+                                font.pixelSize: 11
+                                text: periodicSending ? "Stop Loop" : "Loop"
+                                enabled: connected
+                                onClicked: periodicSending = !periodicSending
+                            }
                         }
                     }
                 }
@@ -2059,6 +2202,11 @@ Page {
                         Layout.maximumHeight: 32
                         spacing: 6
 
+                        Label {
+                            text: "Group"
+                            font.pixelSize: 11
+                            color: AppleTheme.textSecondary
+                        }
                         AppleComboBox {
                             Layout.preferredWidth: 92
                             model: quickGroups()

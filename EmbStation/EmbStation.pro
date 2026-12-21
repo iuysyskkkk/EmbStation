@@ -1,6 +1,9 @@
 QT += quick quickcontrols2 bluetooth serialport network
 
 TARGET = EmbStation
+VERSION = 4.1.0
+QMAKE_TARGET_PRODUCT = EmbStation
+QMAKE_TARGET_DESCRIPTION = EmbStation Embedded Workstation
 CONFIG += c++17
 
 lessThan(QT_MAJOR_VERSION, 6) {
@@ -54,6 +57,7 @@ SOURCES += \
     src/tools/utility/crypto/CryptoCalcViewModel.cpp
 
 HEADERS += \
+    src/app/AppVersion.h \
     src/app/AppBootstrap.h \
     src/app/ToolDescriptor.h \
     src/app/ToolRegistry.h \

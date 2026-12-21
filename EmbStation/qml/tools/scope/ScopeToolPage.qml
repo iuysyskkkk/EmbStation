@@ -190,6 +190,12 @@ Page {
                     }
                 }
 
+                Label {
+                    text: "Speed"
+                    font.pixelSize: 11
+                    color: AppleTheme.textSecondary
+                }
+
                 AppleComboBox {
                     Layout.preferredWidth: 74
                     model: ["0.25x", "0.5x", "1x", "2x", "4x"]

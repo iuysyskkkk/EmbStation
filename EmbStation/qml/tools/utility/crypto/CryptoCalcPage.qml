@@ -805,7 +805,7 @@ Page {
                             Label { text: "Source Format"; font.pixelSize: 12; color: AppleTheme.textSecondary }
                             AppleComboBox {
                                 id: encSrcFormat
-                                width: 120
+                                Layout.preferredWidth: 120
                                 model: ["UTF-8", "HEX", "Base64", "Base64URL"]
                                 onCurrentTextChanged: refreshEncoding()
                             }

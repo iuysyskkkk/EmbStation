@@ -2,6 +2,24 @@
 
 All notable changes to **EmbStation (Embedded Workstation)** are documented in this file.
 
+## [v4.1.0] - 2026-12-21
+
+### Highlights
+- **Standalone SSH Terminal (`Ctrl+3`)**: Native Windows ConPTY (`ssh.exe`) interactive terminal with direct keyboard/IME input, ANSI color rendering, inline session alias & note annotations, Windows DPAPI encrypted password persistence, and side-by-side MobaXterm-style SFTP browser (`sftp.exe` ConPTY) with native Windows OLE drag-out download (`CFSTR_FILEDESCRIPTORW` + `IStream` / `CF_HDROP`) and drag-in upload.
+- **Unified Port Configuration UX**:
+  - `AppleComboBox` dropdowns now auto-size to fit long COM port, USB HID/WinUSB, and SEGGER RTT channel labels without clipping, with elided-item hover tooltips.
+  - Added clear, compact field labels across all port/connection popovers (`Serial / RTT`, `J-Link RTT`, `SSH`, `Wave Scope` all 8 sources, `BLE`, `Firmware Diff`, and `Crypto Lab`).
+- **Reliable Window Geometry Persistence**: Fixed startup race and maximized-close clobbering so window size, multi-monitor position, and maximized state persist cleanly across restarts.
+- **Version Metadata**: Embedded Windows EXE `VERSION` (`4.1.0`) and centralized C++ `EmbStation::kAppVersion`.
+
+## [v4.0.0] - 2026-12-18
+
+### Highlights
+- **Native SEGGER J-Link RTT Integration**: Shared `JLinkSessionHub` (`JLink_x64.dll`) powering both `Serial / RTT` (replacing standalone RTT Viewer with ANSI colors, live Up/Down channel switching, 14,000+ MCU autocomplete, and RTT Control Block inspector) and `Wave Scope` simultaneously on a single probe.
+- **Local AI MCP Server & EmbStation Skill**: Built-in localhost HTTP JSON-RPC (`2025-03-26`) + `--mcp-stdio` bridge for AI agents with read-only / read-write permission control, BLE/Serial/Scope/Firmware Diff/Crypto tools, and workspace `.agents/skills/embstation/SKILL.md`.
+- **Wave Scope Upgrades**: Native USB HID & WinUSB Bulk transports, Local Feeder (Named Pipe / UDP), EmbPlot multi-stream + Logic/FSM lanes, `.eswave` capture save/load & CSV replay, and declarative JSON / native C-ABI `.dll` codecs.
+- **BLE & Firmware Diff Enhancements**: Full `ADV_IND` + `SCAN_RSP` merging with `0xFF` vendor data parsing, `1B / 2B / 4B` Little/Big-Endian Firmware Diff inspection, automatic log file saving, and canvas-first compact UI layout.
+
 ## [v3.0.0] - 2026-12-18
 
 ### Highlights

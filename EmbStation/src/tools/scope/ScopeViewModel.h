@@ -231,6 +231,11 @@ public:
     Q_INVOKABLE void clearWaveforms();
     Q_INVOKABLE void resetAllAxes();
     Q_INVOKABLE void zoomX(double factor);
+    Q_INVOKABLE void setAllChannelsVisible(bool visible, const QString &nameFilter = QString());
+    Q_INVOKABLE QVariantMap computeChannelFft(int channelIndex,
+                                              bool visibleRangeOnly = true,
+                                              bool hannWindow = true,
+                                              bool removeDc = true) const;
 
     // Group & Channel drag-and-drop management
     Q_INVOKABLE int addGroup(const QString &name = QString(), bool asLogic = false);

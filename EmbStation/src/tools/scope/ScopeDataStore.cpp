@@ -741,6 +741,15 @@ void ScopeDataStore::setCrosshair(bool active, double xSec)
     emit crosshairChanged();
 }
 
+void ScopeDataStore::setAnchor(bool active, double xSec)
+{
+    if (m_anchorActive == active && (!active || qFuzzyCompare(m_anchorX, xSec)))
+        return;
+    m_anchorActive = active;
+    m_anchorX = xSec;
+    emit crosshairChanged();
+}
+
 void ScopeDataStore::setPlaybackLimit(bool active, double limitSec)
 {
     if (m_playbackLimitActive == active && (!active || qFuzzyCompare(m_playbackLimitSec, limitSec)))

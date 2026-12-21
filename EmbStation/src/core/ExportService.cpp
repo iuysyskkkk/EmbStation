@@ -317,6 +317,11 @@ QString ExportService::pickOpenFile(const QString &title,
             L"PEM / Key Files (*.pem;*.key)\0*.pem;*.key\0"
             L"All Files (*.*)\0*.*\0\0";
         filterIdx = 1;
+    } else if (fmt == QStringLiteral("LOG")) {
+        filterStr =
+            L"Log Files (*.log;*.txt)\0*.log;*.txt\0"
+            L"All Files (*.*)\0*.*\0\0";
+        filterIdx = 1;
     } else if (fmt == QStringLiteral("ALL")) {
         filterStr =
             L"All Files (*.*)\0*.*\0"

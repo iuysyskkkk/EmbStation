@@ -36,15 +36,18 @@ my-tool/
 
 - `backend.type`: `"none"` (pure QML) or `"c-abi"` (with `"path": "bin/backend.dll"` implementing [sdk/plugin_c/embstation_plugin_api.h](../sdk/plugin_c/embstation_plugin_api.h)).
 
-## 3. Host Services (`pluginHost`) & UI Module (`EmbUI 1.0`)
+## 3. Host Services (`toolHost`) & UI Module (`EmbUI 1.0`)
 
-Every external QML tool receives a `pluginHost` (`PluginHostBridge`) context object:
+Every external QML tool receives `toolHost` (`PluginHostBridge`) and `backend` (`NativeToolBackend`) in its scope:
 
-- `pluginHost.setStatus(text, active)` — updates the sidebar status badge & green indicator dot.
-- `pluginHost.copyText(text)` — copies to clipboard (requires `clipboard` permission).
-- `pluginHost.pickSaveFile(...)` / `pluginHost.writeTextFile(...)` — async/safe file export (requires `export` permission).
-- `pluginHost.configureScopeSchema(streamId, schemaJson)` / `pushScopeSample(streamId, tsSec, values)` / `pushScopeMarker(tsSec, level, label)` — push live data directly into Wave Scope (requires `scope.sink` permission).
-- `pluginHost.invokeBackend(method, jsonArgs)` — calls a loaded C-ABI DLL backend.
+- `toolHost.setStatus(text, active)` — updates the sidebar status badge & green indicator dot.
+- `toolHost.copyText(text)` — copies to clipboard (requires `clipboard` permission).
+- `toolHost.exportText(suggestedName, content, formatHint)` — opens native Save dialog and writes UTF-8 text asynchronously (requires `export` or `filesystem.export` permission).
+- `toolHost.pickOpenFile(title, formatHint, initialDir)` / `toolHost.pickDirectory(title, initialDir)` — opens native Windows file (`CSV`, `LOG`, `JSON`, `TXT`, `ALL`) or folder selector.
+- `toolHost.openTool(toolId, asSplit)` — switches to or opens another tool (e.g. `"scope"`) in Split View.
+- `toolHost.getSetting(key, defaultVal)` / `toolHost.setSetting(key, value)` — persists plugin-scoped preferences.
+- `toolHost.configureScopeSchema(streamId, schemaJson)` / `pushScopeSample(streamId, tsSec, values)` / `pushScopeMarker(tsSec, level, label)` — push live data directly into Wave Scope (requires `scope.sink` permission).
+- `backend.invoke(method, jsonArgs)` — calls a loaded C-ABI DLL backend (supports large JSON responses up to 32 MB automatically).
 
 Built-in Apple-styled components (`AppleButton`, `AppleCard`, `AppleBadge`, `AppleSwitch`, `AppleSegmentedControl`, `AppleSlider`, `AppleTextField`, `AppleComboBox`, `AppleCheckBox`) are exposed to external QML files via `import EmbUI 1.0`.
 

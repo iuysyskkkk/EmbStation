@@ -8,6 +8,7 @@
         <file alias="components/AppleCard.qml">../qml/components/AppleCard.qml</file>
         <file alias="components/AppleCheckBox.qml">../qml/components/AppleCheckBox.qml</file>
         <file alias="components/AppleComboBox.qml">../qml/components/AppleComboBox.qml</file>
+        <file alias="components/AppleFloatingPanel.qml">../qml/components/AppleFloatingPanel.qml</file>
         <file alias="components/AppleSegmentedControl.qml">../qml/components/AppleSegmentedControl.qml</file>
         <file alias="components/AppleSlider.qml">../qml/components/AppleSlider.qml</file>
         <file alias="components/AppleSwitch.qml">../qml/components/AppleSwitch.qml</file>
@@ -27,6 +28,7 @@
         <file alias="tools/scope/ScopeToolPage.qml">../qml/tools/scope/ScopeToolPage.qml</file>
         <file alias="tools/scope/ScopeSourceBar.qml">../qml/tools/scope/ScopeSourceBar.qml</file>
         <file alias="tools/scope/ScopeChannelSidebar.qml">../qml/tools/scope/ScopeChannelSidebar.qml</file>
+        <file alias="tools/scope/ScopeFftPanel.qml">../qml/tools/scope/ScopeFftPanel.qml</file>
         <file alias="tools/scope/ScopeCommandDrawer.qml">../qml/tools/scope/ScopeCommandDrawer.qml</file>
         <file alias="tools/utility/protocol/ProtocolCalcPage.qml">../qml/tools/utility/protocol/ProtocolCalcPage.qml</file>
         <file alias="tools/utility/firmware_diff/FirmwareDiffPage.qml">../qml/tools/utility/firmware_diff/FirmwareDiffPage.qml</file>

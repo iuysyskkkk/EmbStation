@@ -221,6 +221,7 @@ void AppBootstrap::initialize(QQmlApplicationEngine &engine)
     qmlRegisterType(QUrl(QStringLiteral("qrc:/components/AppleCard.qml")),             "EmbUI", 1, 0, "AppleCard");
     qmlRegisterType(QUrl(QStringLiteral("qrc:/components/AppleCheckBox.qml")),         "EmbUI", 1, 0, "AppleCheckBox");
     qmlRegisterType(QUrl(QStringLiteral("qrc:/components/AppleComboBox.qml")),         "EmbUI", 1, 0, "AppleComboBox");
+    qmlRegisterType(QUrl(QStringLiteral("qrc:/components/AppleFloatingPanel.qml")),    "EmbUI", 1, 0, "AppleFloatingPanel");
     qmlRegisterType(QUrl(QStringLiteral("qrc:/components/AppleSegmentedControl.qml")), "EmbUI", 1, 0, "AppleSegmentedControl");
     qmlRegisterType(QUrl(QStringLiteral("qrc:/components/AppleSlider.qml")),           "EmbUI", 1, 0, "AppleSlider");
     qmlRegisterType(QUrl(QStringLiteral("qrc:/components/AppleSwitch.qml")),           "EmbUI", 1, 0, "AppleSwitch");

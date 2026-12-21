@@ -1,7 +1,7 @@
 QT += quick quickcontrols2 bluetooth serialport network
 
 TARGET = EmbStation
-VERSION = 4.1.0
+VERSION = 4.2.0
 QMAKE_TARGET_PRODUCT = EmbStation
 QMAKE_TARGET_DESCRIPTION = EmbStation Embedded Workstation
 CONFIG += c++17
@@ -47,6 +47,7 @@ SOURCES += \
     src/tools/scope/PluggableCodecs.cpp \
     src/tools/scope/TelemetrySource.cpp \
     src/tools/scope/ScopeDataStore.cpp \
+    src/tools/scope/ScopeFft.cpp \
     src/tools/scope/WavePlotItem.cpp \
     src/tools/scope/ScopeViewModel.cpp \
     src/tools/utility/protocol/ProtocolCalcViewModel.cpp \
@@ -89,6 +90,7 @@ HEADERS += \
     src/tools/scope/PluggableCodecs.h \
     src/tools/scope/TelemetrySource.h \
     src/tools/scope/ScopeDataStore.h \
+    src/tools/scope/ScopeFft.h \
     src/tools/scope/WavePlotItem.h \
     src/tools/scope/ScopeViewModel.h \
     src/tools/utility/protocol/ProtocolCalcViewModel.h \

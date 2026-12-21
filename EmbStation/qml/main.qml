@@ -474,6 +474,16 @@ ApplicationWindow {
                         readonly property var backend: (!isBuiltin && isLoaded && typeof pluginManager !== "undefined" && pluginManager)
                                                        ? pluginManager.backendFor(tid) : null
 
+                        Connections {
+                            target: toolPane.toolHost
+                            function onOpenToolRequested(targetId, asSplit) {
+                                if (asSplit)
+                                    window.pinSecondaryTool(targetId)
+                                else
+                                    window.selectTool(targetId)
+                            }
+                        }
+
                         readonly property bool isPrimaryPane: tid === window.activeToolId
                         readonly property bool isSecondaryPane: window.splitEnabled
                                                                 && tid === window.secondaryToolId
@@ -1050,7 +1060,7 @@ ApplicationWindow {
             }
 
             Label {
-                text: "Version " + (typeof appVersion !== "undefined" ? appVersion : "4.1.0")
+                text: "Version " + (typeof appVersion !== "undefined" ? appVersion : "4.2.0")
                 font.pixelSize: 12
                 color: AppleTheme.textSecondary
                 Layout.alignment: Qt.AlignHCenter

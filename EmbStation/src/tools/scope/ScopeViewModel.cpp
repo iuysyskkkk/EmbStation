@@ -1,4 +1,5 @@
 #include "ScopeViewModel.h"
+#include "ScopeFft.h"
 
 #include "PluggableCodecs.h"
 #include "core/ProtocolUtils.h"
@@ -858,10 +859,29 @@ void ScopeViewModel::onMetricsTimer()
 void ScopeViewModel::clearWaveforms()
 {
     m_store.clearData();
+    m_store.clearAnchor();
     m_clock.restart();
     m_lastMetricsFrames = totalFrames();
     setStatus(QStringLiteral("Waveforms cleared"), false);
     emit metricsChanged();
+}
+
+void ScopeViewModel::setAllChannelsVisible(bool visible, const QString &nameFilter)
+{
+    const QString q = nameFilter.trimmed().toLower();
+    const auto &chs = m_store.channels();
+    for (int i = 0; i < chs.size(); ++i) {
+        if (q.isEmpty() || chs.at(i).name.toLower().contains(q))
+            m_store.setChannelVisible(i, visible);
+    }
+}
+
+QVariantMap ScopeViewModel::computeChannelFft(int channelIndex,
+                                              bool visibleRangeOnly,
+                                              bool hannWindow,
+                                              bool removeDc) const
+{
+    return ScopeFft::compute(m_store, channelIndex, visibleRangeOnly, hannWindow, removeDc);
 }
 
 void ScopeViewModel::resetAllAxes()
@@ -1383,7 +1403,8 @@ bool ScopeViewModel::loadCaptureFromUrl(const QString &pathOrUrl)
 
     QString err;
     bool ok = false;
-    if (raw.startsWith("EMBCAP01") || local.endsWith(QStringLiteral(".embcap"), Qt::CaseInsensitive))
+    const bool isEmbcap = raw.startsWith("EMBCAP01") || local.endsWith(QStringLiteral(".embcap"), Qt::CaseInsensitive);
+    if (isEmbcap)
         ok = m_store.loadCaptureArchive(raw, &err);
     else
         ok = m_store.loadCsvCapture(raw, &err);
@@ -1392,6 +1413,10 @@ bool ScopeViewModel::loadCaptureFromUrl(const QString &pathOrUrl)
         setStatus(err.isEmpty() ? QStringLiteral("Failed to load capture") : err, true);
         return false;
     }
+
+    // CSV files carry no group metadata — automatically cluster channels by value range
+    if (!isEmbcap && m_store.channels().size() > 1)
+        m_store.autoGroupByValueRange();
 
     m_replayLoaded = true;
     m_replayFileName = QFileInfo(local).fileName();

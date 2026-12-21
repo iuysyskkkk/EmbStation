@@ -228,17 +228,21 @@ Page {
             }
         }
 
-        // ── 2. Main Split Stage: Stacked Plots + Channels + Commands ─
-        RowLayout {
+        // ── 2. Main Split Stage: Full-Width Plots + Optional Command Drawer + Floating Groups Panel ─
+        Item {
+            id: stageContainer
             Layout.fillWidth: true
             Layout.fillHeight: true
-            spacing: 6
 
-            // Center Stacked Multi-Group Oscilloscope Canvas
-            ColumnLayout {
-                Layout.fillWidth: true
-                Layout.fillHeight: true
+            RowLayout {
+                anchors.fill: parent
                 spacing: 6
+
+                // Center Stacked Multi-Group Oscilloscope Canvas (100% full width!)
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    spacing: 6
 
                 Repeater {
                     model: scopeapp ? scopeapp.groupsList : []
@@ -403,27 +407,88 @@ Page {
                 }
             }
 
-            // Right Panel 1: Drag-and-Drop Channel Grouping
-            ScopeChannelSidebar {
-                id: channelPanel
-                visible: scopePage.showChannelsPanel
-                Layout.fillHeight: true
-                Layout.preferredWidth: 208
-                scope: scopeapp
-                dragOverlayParent: dragOverlay
-                draggingChannelIndex: scopePage.draggingChannelIndex
-                onBeginChannelDrag: function(chIdx, chName, chColor, pt) { scopePage.beginChannelDrag(chIdx, chName, chColor, pt) }
-                onUpdateChannelDrag: function(pt) { scopePage.updateChannelDrag(pt) }
-                onFinishChannelDrag: scopePage.finishChannelDrag()
-                onCancelChannelDrag: scopePage.cancelChannelDrag()
+                // Right Panel 2: Custom Commands & Parameter Sliders
+                ScopeCommandDrawer {
+                    visible: scopePage.showCommandsPanel
+                    Layout.fillHeight: true
+                    Layout.preferredWidth: 236
+                    scope: scopeapp
+                }
             }
 
-            // Right Panel 2: Custom Commands & Parameter Sliders
-            ScopeCommandDrawer {
-                visible: scopePage.showCommandsPanel
-                Layout.fillHeight: true
-                Layout.preferredWidth: 236
-                scope: scopeapp
+            // Floating Draggable (full title bar), 8-Edge Resizable, Collapsible & Semi-Transparent Groups Panel
+            AppleFloatingPanel {
+                id: floatingGroupsWrap
+                visible: scopePage.showChannelsPanel
+                z: 20
+                boundsItem: stageContainer
+                title: "Groups"
+                minPanelWidth: 220
+                minPanelHeight: 180
+                defaultWidth: 268
+                defaultHeight: 360
+                defaultRightMargin: scopePage.showCommandsPanel ? 250 : 14
+                defaultBottomMargin: 14
+                idleOpacity: 0.48
+                forceOpaque: scopePage.draggingChannelIndex >= 0
+                onCloseRequested: scopePage.showChannelsPanel = false
+
+                headerExtraData: [
+                    AppleButton {
+                        variant: "tinted"
+                        implicitHeight: 22
+                        font.pixelSize: 10
+                        text: "+ Group"
+                        onClicked: if (scopeapp) scopeapp.addGroup("", false)
+                    },
+                    AppleButton {
+                        variant: "secondary"
+                        implicitHeight: 22
+                        font.pixelSize: 10
+                        text: "+ Logic"
+                        onClicked: if (scopeapp) scopeapp.addGroup("", true)
+                    }
+                ]
+
+                ScopeChannelSidebar {
+                    id: channelPanel
+                    anchors.fill: parent
+                    scope: scopeapp
+                    dragOverlayParent: dragOverlay
+                    draggingChannelIndex: scopePage.draggingChannelIndex
+                    onBeginChannelDrag: function(chIdx, chName, chColor, pt) { scopePage.beginChannelDrag(chIdx, chName, chColor, pt) }
+                    onUpdateChannelDrag: function(pt) { scopePage.updateChannelDrag(pt) }
+                    onFinishChannelDrag: scopePage.finishChannelDrag()
+                    onCancelChannelDrag: scopePage.cancelChannelDrag()
+                    onFftRequested: function(chIdx, chName) {
+                        scopeFftLoader.pendingChannelIdx = chIdx
+                        scopeFftLoader.pendingChannelName = chName
+                        if (scopeFftLoader.active && scopeFftLoader.item) {
+                            scopeFftLoader.item.openForChannel(chIdx, chName)
+                        } else {
+                            scopeFftLoader.active = true
+                        }
+                    }
+                }
+            }
+
+            // Lazy-loaded FFT Spectrum floating panel (zero startup overhead when unused)
+            Loader {
+                id: scopeFftLoader
+                anchors.fill: parent
+                z: 28
+                active: false
+                source: "qrc:/tools/scope/ScopeFftPanel.qml"
+                property int pendingChannelIdx: -1
+                property string pendingChannelName: ""
+
+                onLoaded: {
+                    item.scope = Qt.binding(function() { return scopeapp })
+                    item.boundsItem = stageContainer
+                    item.closeRequested.connect(function() { scopeFftLoader.active = false })
+                    if (pendingChannelIdx >= 0)
+                        item.openForChannel(pendingChannelIdx, pendingChannelName)
+                }
             }
         }
 
@@ -464,9 +529,9 @@ Page {
                     color: (scopeapp && scopeapp.statusIsError) ? AppleTheme.danger : AppleTheme.textSecondary
                     text: (scopeapp && scopeapp.statusMessage !== "")
                           ? scopeapp.statusMessage
-                          : "Ctrl+Wheel: Zoom X  ·  Shift+Wheel: Zoom Y  ·  Drag: Pan  ·  Double-Click: Fit"
+                          : "Ctrl+Wheel: Zoom X  ·  Shift+Wheel: Zoom Y  ·  Shift+Click: A Cursor  ·  Double-Click: Fit"
                     elide: Text.ElideRight
-                    Layout.maximumWidth: 480
+                    Layout.maximumWidth: 540
                 }
             }
         }

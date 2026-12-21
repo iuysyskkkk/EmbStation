@@ -12,10 +12,12 @@
 #include "AppBootstrap.h"
 #include "AppVersion.h"
 #include "mcp/McpServer.h"
+#include "plugin/PluginManager.h"
 
 int main(int argc, char *argv[])
 {
     bool verifyQmlOnly = false;
+    QStringList verifyPluginDirs;
     for (int i = 1; i < argc; ++i) {
         if (std::strcmp(argv[i], "--mcp-stdio") == 0) {
             QCoreApplication app(argc, argv);
@@ -27,6 +29,8 @@ int main(int argc, char *argv[])
         }
         if (std::strcmp(argv[i], "--verify-qml") == 0)
             verifyQmlOnly = true;
+        if (std::strcmp(argv[i], "--verify-plugin") == 0 && i + 1 < argc)
+            verifyPluginDirs.append(QString::fromLocal8Bit(argv[++i]));
     }
 
     QQuickStyle::setStyle(QStringLiteral("Basic"));
@@ -47,6 +51,40 @@ int main(int argc, char *argv[])
     AppBootstrap bootstrap;
     bootstrap.initialize(engine);
 
+    if (!verifyPluginDirs.isEmpty()) {
+        QTextStream out(stdout);
+        int failures = 0;
+        for (const QString &dir : verifyPluginDirs) {
+            ToolDescriptor desc;
+            QString err;
+            if (!PluginManager::parseManifest(dir, &desc, &err)) {
+                ++failures;
+                out << "FAIL MANIFEST: " << dir << " -> " << err << "\n";
+                continue;
+            }
+            QQmlComponent comp(&engine, QUrl(desc.qmlSource));
+            if (comp.status() != QQmlComponent::Ready) {
+                ++failures;
+                out << "FAIL QML: " << desc.id << " (" << desc.qmlSource << ")\n" << comp.errorString() << "\n";
+                continue;
+            }
+            if (desc.backendType == QStringLiteral("c-abi")) {
+                auto backend = NativeToolBackend::load(desc.backendPath, desc.id, nullptr, nullptr, false, &err);
+                if (!backend) {
+                    ++failures;
+                    out << "FAIL DLL: " << desc.id << " (" << desc.backendPath << ") -> " << err << "\n";
+                    continue;
+                }
+                const QString ping = backend->invoke(QStringLiteral("get_state"), QStringLiteral("{}"));
+                out << "OK  PLUGIN: " << desc.id << " (QML + DLL, state=" << ping.left(96) << ")\n";
+            } else {
+                out << "OK  PLUGIN: " << desc.id << " (QML)\n";
+            }
+        }
+        out.flush();
+        return failures == 0 ? 0 : 1;
+    }
+
     if (verifyQmlOnly) {
         const QStringList pages = {
             QStringLiteral("qrc:/main.qml"),
@@ -56,6 +94,7 @@ int main(int argc, char *argv[])
             QStringLiteral("qrc:/tools/serial/SftpBrowserPane.qml"),
             QStringLiteral("qrc:/tools/ssh/SshToolPage.qml"),
             QStringLiteral("qrc:/tools/scope/ScopeToolPage.qml"),
+            QStringLiteral("qrc:/tools/scope/ScopeFftPanel.qml"),
             QStringLiteral("qrc:/tools/utility/protocol/ProtocolCalcPage.qml"),
             QStringLiteral("qrc:/tools/utility/firmware_diff/FirmwareDiffPage.qml"),
             QStringLiteral("qrc:/tools/utility/crypto/CryptoCalcPage.qml")

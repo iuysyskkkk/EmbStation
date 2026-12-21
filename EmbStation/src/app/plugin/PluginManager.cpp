@@ -51,7 +51,9 @@ void PluginHostBridge::copyText(const QString &text)
 
 void PluginHostBridge::exportText(const QString &suggestedName, const QString &content, const QString &formatHint)
 {
-    if (!hasPermission(QStringLiteral("filesystem.export")) && !m_permissions.isEmpty())
+    if (!hasPermission(QStringLiteral("filesystem.export"))
+        && !hasPermission(QStringLiteral("export"))
+        && !m_permissions.isEmpty())
         return;
     if (!m_exportService)
         return;
@@ -67,6 +69,28 @@ void PluginHostBridge::exportText(const QString &suggestedName, const QString &c
             emit toastRequested(ok ? QStringLiteral("Exported: %1").arg(QFileInfo(path).fileName())
                                    : QStringLiteral("Export failed: %1").arg(err), !ok);
         });
+}
+
+QString PluginHostBridge::pickOpenFile(const QString &title, const QString &formatHint, const QString &initialDir)
+{
+    if (!m_exportService)
+        return QString();
+    return m_exportService->pickOpenFile(title.isEmpty() ? QStringLiteral("Open File") : title,
+                                         formatHint, initialDir);
+}
+
+QString PluginHostBridge::pickDirectory(const QString &title, const QString &initialDir)
+{
+    if (!m_exportService)
+        return QString();
+    return m_exportService->pickDirectory(title.isEmpty() ? QStringLiteral("Select Folder") : title,
+                                          initialDir);
+}
+
+void PluginHostBridge::openTool(const QString &toolId, bool asSplit)
+{
+    if (!toolId.trimmed().isEmpty())
+        emit openToolRequested(toolId.trimmed(), asSplit);
 }
 
 QVariant PluginHostBridge::getSetting(const QString &key, const QVariant &defaultVal) const
@@ -203,11 +227,18 @@ QString NativeToolBackend::invoke(const QString &method, const QString &argsJson
 
     const QByteArray mUtf8 = method.toUtf8();
     const QByteArray aUtf8 = argsJson.toUtf8();
-    QByteArray outBuf(64 * 1024, '\0');
-    const int32_t written = m_plugin->invoke(
+    QByteArray outBuf(1024 * 1024, '\0');
+    int32_t written = m_plugin->invoke(
         m_handle, mUtf8.constData(), aUtf8.constData(), outBuf.data(), static_cast<size_t>(outBuf.size()));
     if (written < 0)
         return QStringLiteral("{\"error\":\"invoke failed\",\"code\":%1}").arg(written);
+    if (written > outBuf.size() && written <= 32 * 1024 * 1024) {
+        outBuf.resize(written + 16);
+        written = m_plugin->invoke(
+            m_handle, mUtf8.constData(), aUtf8.constData(), outBuf.data(), static_cast<size_t>(outBuf.size()));
+        if (written < 0)
+            return QStringLiteral("{\"error\":\"invoke failed\",\"code\":%1}").arg(written);
+    }
     return QString::fromUtf8(outBuf.constData(), qMin<int>(written, outBuf.size()));
 }
 

@@ -27,6 +27,7 @@ SOURCES += \
     ../../EmbStation/src/tools/scope/PluggableCodecs.cpp \
     ../../EmbStation/src/tools/scope/TelemetrySource.cpp \
     ../../EmbStation/src/tools/scope/ScopeDataStore.cpp \
+    ../../EmbStation/src/tools/scope/ScopeFft.cpp \
     ../../EmbStation/src/tools/ble/GattUuidRegistry.cpp \
     ../../EmbStation/src/tools/ble/BleAdvParser.cpp \
     ../../EmbStation/src/tools/utility/firmware_diff/FirmwareImage.cpp \
@@ -54,6 +55,7 @@ HEADERS += \
     ../../EmbStation/src/tools/scope/PluggableCodecs.h \
     ../../EmbStation/src/tools/scope/TelemetrySource.h \
     ../../EmbStation/src/tools/scope/ScopeDataStore.h \
+    ../../EmbStation/src/tools/scope/ScopeFft.h \
     ../../EmbStation/src/tools/ble/GattUuidRegistry.h \
     ../../EmbStation/src/tools/ble/BleAdvParser.h \
     ../../EmbStation/src/tools/utility/firmware_diff/FirmwareImage.h \

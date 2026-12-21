@@ -157,6 +157,11 @@ public:
     double crosshairX() const { return m_crosshairX; }
     void setCrosshair(bool active, double xSec);
 
+    bool anchorActive() const { return m_anchorActive; }
+    double anchorX() const { return m_anchorX; }
+    void setAnchor(bool active, double xSec);
+    void clearAnchor() { setAnchor(false, 0.0); }
+
     bool hasPlaybackLimit() const { return m_playbackLimitActive; }
     double playbackLimitSec() const { return m_playbackLimitSec; }
     void setPlaybackLimit(bool active, double limitSec = 0.0);
@@ -213,6 +218,8 @@ private:
 
     bool m_crosshairActive = false;
     double m_crosshairX = 0.0;
+    bool m_anchorActive = false;
+    double m_anchorX = 0.0;
 
     bool m_playbackLimitActive = false;
     double m_playbackLimitSec = 0.0;

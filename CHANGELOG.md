@@ -2,6 +2,17 @@
 
 All notable changes to **EmbStation (Embedded Workstation)** are documented in this file.
 
+## [v4.2.0] - 2026-12-21
+
+### Highlights
+- **Reusable 8-Edge Floating Window (`AppleFloatingPanel` in `EmbUI 1.0`)**: Smooth title-bar & empty-area drag, all 8 edges/corners resize, full wheel/click isolation shield, and translucent hover (`0.48 → 1.0`).
+- **Wave Scope Upgrades**:
+  - Floating translucent **`Groups`** panel with instant signal search filter, `All` / `None` visibility buttons, and right-click channel context menu (`Open FFT Spectrum…`, show/hide, move to new group) — giving plots 100% full width.
+  - **Decoupled Radix-2 FFT Spectrum Analyzer (`ScopeFft` + lazy-loaded `ScopeFftPanel.qml`)**: zero startup overhead when unused; supports Visible X / Full Buffer, Hann window, `−DC` removal, Top-5 peak frequency badges, and hover frequency/amplitude crosshair.
+  - **Lightweight A/B Time Cursors (`Δt` & `1/Δt Hz`)**: `Shift+Click` on any plot to place/toggle an orange **A** reference cursor (`Shift+Right-Click` to clear) without disturbing `Double-Click: Fit` or toolbar/status-bar space.
+  - **Auto-Group on CSV Import**: importing CSV captures automatically clusters channels by value range.
+- **Plugin Host Bridge Enhancements**: Added `toolHost.pickOpenFile()`, `toolHost.pickDirectory()`, `toolHost.openTool(toolId, asSplit)`, 1 MB–32 MB auto-growing C-ABI `backend.invoke()` buffer, and `--verify-plugin <dir>` CLI validator.
+
 ## [v4.1.0] - 2026-12-21
 
 ### Highlights

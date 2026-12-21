@@ -709,11 +709,37 @@ void WavePlotItem::paintCrosshair(QPainter *painter, const QRectF &pr, double xM
                                   bool logicMode, double yMin, double yMax,
                                   const QColor &bgColor, const QColor &axisTextColor, const QColor &borderColor)
 {
-    if (!m_store->crosshairActive() || !m_store->hasAnySamples())
+    if (!m_store->hasAnySamples())
         return;
 
     const double xSpan = qMax(1e-6, xMax - xMin);
     const double ySpan = qMax(1e-9, yMax - yMin);
+
+    // 1. Orange A reference cursor (Shift+Click to place/toggle, Shift+Right-Click to clear)
+    if (m_store->anchorActive()) {
+        const double ax = m_store->anchorX();
+        const double apx = pr.left() + ((ax - xMin) / xSpan) * pr.width();
+        if (apx >= pr.left() && apx <= pr.right()) {
+            const QColor aColor(QStringLiteral("#FF9F0A"));
+            painter->setPen(QPen(aColor, 1.6, Qt::SolidLine));
+            painter->drawLine(QPointF(apx, pr.top()), QPointF(apx, pr.bottom()));
+
+            QFont aFont(QStringLiteral("Consolas"));
+            aFont.setPixelSize(10);
+            aFont.setBold(true);
+            painter->setFont(aFont);
+            const QRectF tagRect(apx + 3.0, pr.top() + 3.0, 16.0, 15.0);
+            painter->setBrush(aColor);
+            painter->setPen(Qt::NoPen);
+            painter->drawRoundedRect(tagRect, 3.0, 3.0);
+            painter->setPen(QColor("#1D1D1F"));
+            painter->drawText(tagRect, Qt::AlignCenter, QStringLiteral("A"));
+        }
+    }
+
+    if (!m_store->crosshairActive())
+        return;
+
     const double cx = m_store->crosshairX();
     const double px = pr.left() + ((cx - xMin) / xSpan) * pr.width();
     if (px < pr.left() || px > pr.right())
@@ -764,7 +790,20 @@ void WavePlotItem::paintCrosshair(QPainter *painter, const QRectF &pr, double xM
     painter->setFont(hudFont);
     QFontMetricsF fm(hudFont);
 
-    const QString tHeader = QStringLiteral("t = %1 s").arg(cx, 0, 'f', 4);
+    QString tHeader = QStringLiteral("t = %1 s").arg(cx, 0, 'f', 4);
+    if (m_store->anchorActive()) {
+        const double dtSec = cx - m_store->anchorX();
+        const double dtMs = dtSec * 1000.0;
+        const QString sign = dtMs >= 0.0 ? QStringLiteral("+") : QString();
+        if (std::abs(dtSec) > 1e-6) {
+            tHeader += QStringLiteral("  |  Δt = %1%2 ms (%3 Hz)")
+                           .arg(sign)
+                           .arg(dtMs, 0, 'f', 2)
+                           .arg(1.0 / std::abs(dtSec), 0, 'f', 1);
+        } else {
+            tHeader += QStringLiteral("  |  Δt = 0.00 ms");
+        }
+    }
     double maxW = fm.horizontalAdvance(tHeader);
     for (const auto &hl : hudLines)
         maxW = qMax(maxW, fm.horizontalAdvance(hl.text) + 14.0);
@@ -856,14 +895,37 @@ void WavePlotItem::mousePressEvent(QMouseEvent *event)
 {
     if (!m_store)
         return;
+    const bool shift = event->modifiers().testFlag(Qt::ShiftModifier);
     if (event->button() == Qt::LeftButton) {
+        if (shift && m_store->hasAnySamples()) {
+            const QRectF pr = plotRect();
+            const QPointF pos = event->position();
+            if (pr.contains(pos)) {
+                const double xSpan = qMax(1e-6, m_store->xMax() - m_store->xMin());
+                if (m_store->anchorActive()) {
+                    const double apx = pr.left() + ((m_store->anchorX() - m_store->xMin()) / xSpan) * pr.width();
+                    if (std::abs(pos.x() - apx) <= 8.0) {
+                        m_store->clearAnchor();
+                        event->accept();
+                        return;
+                    }
+                }
+                m_store->setAnchor(true, pixelToX(pos.x(), pr));
+                event->accept();
+                return;
+            }
+        }
         m_dragging = true;
         m_lastDragPos = event->position();
         m_dragStartYMin = m_lastResolvedYMin;
         m_dragStartYMax = m_lastResolvedYMax;
         event->accept();
     } else if (event->button() == Qt::RightButton) {
-        m_store->setGroupAutoY(m_groupId, true);
+        if (shift && m_store->anchorActive()) {
+            m_store->clearAnchor();
+        } else {
+            m_store->setGroupAutoY(m_groupId, true);
+        }
         event->accept();
     }
 }

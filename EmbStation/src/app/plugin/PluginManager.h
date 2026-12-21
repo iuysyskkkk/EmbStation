@@ -40,6 +40,12 @@ public:
     Q_INVOKABLE void copyText(const QString &text);
     Q_INVOKABLE void exportText(const QString &suggestedName, const QString &content,
                                 const QString &formatHint = QStringLiteral("TXT"));
+    Q_INVOKABLE QString pickOpenFile(const QString &title = QString(),
+                                     const QString &formatHint = QStringLiteral("ALL"),
+                                     const QString &initialDir = QString());
+    Q_INVOKABLE QString pickDirectory(const QString &title = QString(),
+                                      const QString &initialDir = QString());
+    Q_INVOKABLE void openTool(const QString &toolId, bool asSplit = false);
     Q_INVOKABLE QVariant getSetting(const QString &key, const QVariant &defaultVal = QVariant()) const;
     Q_INVOKABLE void setSetting(const QString &key, const QVariant &value);
 
@@ -50,6 +56,7 @@ public:
 
 signals:
     void toastRequested(const QString &message, bool isError);
+    void openToolRequested(const QString &toolId, bool asSplit);
 
 private:
     QString m_pluginId;

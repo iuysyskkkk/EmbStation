@@ -4,17 +4,19 @@ import QtQuick.Layouts
 import AppleTheme 1.0
 import "qrc:/components"
 
-AppleCard {
+Item {
     id: channelSidebar
 
     property var scope
     property Item dragOverlayParent: null
     property int draggingChannelIndex: -1
+    property string channelFilter: ""
 
     signal beginChannelDrag(int chIdx, string chName, string chColor, point overlayPt)
     signal updateChannelDrag(point overlayPt)
     signal finishChannelDrag()
     signal cancelChannelDrag()
+    signal fftRequested(int chIdx, string chName)
 
     readonly property var paletteColors: [
         "#0071E3", "#30D158", "#FF9F0A", "#FF453A",
@@ -26,44 +28,60 @@ AppleCard {
         return paletteColors[(idx + 1) % paletteColors.length]
     }
 
+    // Shared context menu for channel actions (keeps each channel row uncluttered)
+    Menu {
+        id: channelContextMenu
+        property int targetIndex: -1
+        property string targetName: ""
+        property string targetKind: "A"
+        property bool targetVisible: true
+
+        MenuItem {
+            text: "Open FFT Spectrum…"
+            enabled: (channelContextMenu.targetKind || "A") === "A"
+            onTriggered: channelSidebar.fftRequested(channelContextMenu.targetIndex, channelContextMenu.targetName)
+        }
+        MenuItem {
+            text: channelContextMenu.targetVisible ? "Hide Channel" : "Show Channel"
+            onTriggered: if (scope) scope.setChannelVisible(channelContextMenu.targetIndex, !channelContextMenu.targetVisible)
+        }
+        MenuItem {
+            text: "Move to New Group"
+            onTriggered: if (scope) scope.createGroupWithChannel(channelContextMenu.targetIndex)
+        }
+    }
+
     ColumnLayout {
         anchors.fill: parent
         anchors.margins: 8
         spacing: 6
 
-        // Header
+        // Compact Signal Filter + All/None Visibility Strip
         RowLayout {
             Layout.fillWidth: true
             spacing: 4
-            Label {
-                text: "Groups"
-                font.family: AppleTheme.fontDisplay
-                font.pixelSize: 12
-                font.weight: Font.DemiBold
-                color: AppleTheme.textPrimary
+
+            AppleTextField {
                 Layout.fillWidth: true
-                ToolTip.visible: grpHintMouse.containsMouse
-                ToolTip.text: "Drag any channel into a group or plot pane to stack"
-                MouseArea {
-                    id: grpHintMouse
-                    anchors.fill: parent
-                    hoverEnabled: true
-                    acceptedButtons: Qt.NoButton
-                }
-            }
-            AppleButton {
-                variant: "tinted"
-                implicitHeight: 22
-                font.pixelSize: 10
-                text: "+ Group"
-                onClicked: if (scope) scope.addGroup("", false)
+                implicitHeight: 24
+                font.pixelSize: 11
+                placeholderText: "Filter signals…"
+                text: channelSidebar.channelFilter
+                onTextChanged: channelSidebar.channelFilter = text
             }
             AppleButton {
                 variant: "secondary"
-                implicitHeight: 22
+                implicitHeight: 24
                 font.pixelSize: 10
-                text: "+ Logic"
-                onClicked: if (scope) scope.addGroup("", true)
+                text: "All"
+                onClicked: if (scope) scope.setAllChannelsVisible(true, channelSidebar.channelFilter)
+            }
+            AppleButton {
+                variant: "secondary"
+                implicitHeight: 24
+                font.pixelSize: 10
+                text: "None"
+                onClicked: if (scope) scope.setAllChannelsVisible(false, channelSidebar.channelFilter)
             }
         }
 
@@ -151,13 +169,16 @@ AppleCard {
                                 }
                             }
 
-                            // Channel Pills inside this Group (Draggable!)
+                            // Channel Pills inside this Group (Draggable + Right-click for FFT)
                             Repeater {
                                 model: groupDropCard.chList
 
                                 delegate: Rectangle {
                                     id: chPill
                                     readonly property var chData: modelData
+                                    readonly property bool matchesFilter: channelSidebar.channelFilter.trim() === ""
+                                                                          || String(chData.name || "").toLowerCase().indexOf(channelSidebar.channelFilter.trim().toLowerCase()) >= 0
+                                    visible: matchesFilter
                                     Layout.fillWidth: true
                                     implicitHeight: 30
                                     radius: AppleTheme.radiusSm
@@ -165,6 +186,18 @@ AppleCard {
                                     border.color: AppleTheme.hairline
                                     border.width: 1
                                     opacity: chData.visible ? (channelSidebar.draggingChannelIndex === chData.index ? 0.35 : 1.0) : 0.48
+
+                                    MouseArea {
+                                        anchors.fill: parent
+                                        acceptedButtons: Qt.RightButton
+                                        onClicked: {
+                                            channelContextMenu.targetIndex = chData.index
+                                            channelContextMenu.targetName = chData.name
+                                            channelContextMenu.targetKind = chData.kind || "A"
+                                            channelContextMenu.targetVisible = !!chData.visible
+                                            channelContextMenu.popup()
+                                        }
+                                    }
 
                                     RowLayout {
                                         anchors.fill: parent
@@ -225,7 +258,7 @@ AppleCard {
                                             color: (chData.kind === "L" || chData.kind === "S") ? AppleTheme.accent : AppleTheme.textTertiary
                                         }
 
-                                        // Editable channel name
+                                        // Editable channel name (right-click opens FFT / channel actions)
                                         TextInput {
                                             Layout.fillWidth: true
                                             text: chData.name

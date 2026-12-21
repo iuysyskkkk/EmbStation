@@ -37,6 +37,7 @@ SOURCES += \
     src/tools/ble/GattUuidRegistry.cpp \
     src/tools/ble/BleAdvParser.cpp \
     src/tools/ble/WinRtBleAdvWatcher.cpp \
+    src/tools/ble/WinRtBlePairingManager.cpp \
     src/tools/ble/BleService.cpp \
     src/tools/ble/BleViewModel.cpp \
     src/tools/serial/SerialLogModel.cpp \
@@ -79,6 +80,7 @@ HEADERS += \
     src/tools/ble/GattUuidRegistry.h \
     src/tools/ble/BleAdvParser.h \
     src/tools/ble/WinRtBleAdvWatcher.h \
+    src/tools/ble/WinRtBlePairingManager.h \
     src/tools/ble/BleService.h \
     src/tools/ble/BleViewModel.h \
     src/tools/serial/SerialLogModel.h \

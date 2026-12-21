@@ -21,6 +21,12 @@ class BleViewModel : public QObject
     Q_PROPERTY(int reconnectIntervalMs READ reconnectIntervalMs WRITE setReconnectIntervalMs NOTIFY settingsChanged)
     Q_PROPERTY(int maxReconnectAttempts READ maxReconnectAttempts WRITE setMaxReconnectAttempts NOTIFY settingsChanged)
     Q_PROPERTY(int connectTimeoutMs READ connectTimeoutMs WRITE setConnectTimeoutMs NOTIFY settingsChanged)
+    Q_PROPERTY(bool pairingSupported READ pairingSupported CONSTANT)
+    Q_PROPERTY(bool activeBonded READ activeBonded NOTIFY pairingStateChanged)
+    Q_PROPERTY(QString activeBondProtection READ activeBondProtection NOTIFY pairingStateChanged)
+    Q_PROPERTY(bool pairingBusy READ pairingBusy NOTIFY pairingStateChanged)
+    Q_PROPERTY(QString pairingStatusText READ pairingStatusText NOTIFY pairingStateChanged)
+    Q_PROPERTY(QVariantList bondedDevices READ bondedDevices NOTIFY bondedDevicesChanged)
 
 public:
     explicit BleViewModel(ExportService *exportService,
@@ -36,6 +42,12 @@ public:
     int reconnectIntervalMs() const { return m_service->reconnectIntervalMs(); }
     int maxReconnectAttempts() const { return m_service->maxReconnectAttempts(); }
     int connectTimeoutMs() const { return m_service->connectTimeoutMs(); }
+    bool pairingSupported() const { return m_service->pairingSupported(); }
+    bool activeBonded() const { return m_service->activeBonded(); }
+    QString activeBondProtection() const { return m_service->activeBondProtection(); }
+    bool pairingBusy() const { return m_service->pairingBusy(); }
+    QString pairingStatusText() const { return m_service->pairingStatusText(); }
+    QVariantList bondedDevices() const { return m_service->bondedDevices(); }
 
     Q_INVOKABLE void startScan();
     Q_INVOKABLE void stopScan();
@@ -54,6 +66,14 @@ public:
     Q_INVOKABLE void setReconnectIntervalMs(int ms);
     Q_INVOKABLE void setMaxReconnectAttempts(int maxAttempts);
     Q_INVOKABLE void setConnectTimeoutMs(int ms);
+    Q_INVOKABLE void refreshBondedDevices();
+    Q_INVOKABLE void queryPairingStatus(const QString &address = QString());
+    Q_INVOKABLE void pairDevice(const QString &address = QString(),
+                                const QString &protectionLevel = QStringLiteral("Default"),
+                                bool autoAcceptJustWorks = true);
+    Q_INVOKABLE void unpairDevice(const QString &address = QString());
+    Q_INVOKABLE void respondToPairingPrompt(int requestId, bool accept, const QString &pin = QString());
+    Q_INVOKABLE void cancelPairingPrompt();
     Q_INVOKABLE void exportScanDevicesAsync(const QString &format,
                                             const QVariantList &devices,
                                             const QString &targetPath = QString());
@@ -86,6 +106,18 @@ signals:
     void errorOccurred(const QString &message);
     void settingsChanged();
     void exportFinished(bool ok, const QString &path, const QString &error);
+    void pairingStateChanged();
+    void bondedDevicesChanged();
+    void deviceBondChanged(const QString &address, bool bonded, const QString &protectionLevel);
+    void pairingPromptRequested(int requestId,
+                                const QString &address,
+                                const QString &deviceName,
+                                const QString &pairingKind,
+                                const QString &pin);
+    void pairingFinished(const QString &address,
+                         bool ok,
+                         const QString &status,
+                         const QString &message);
 
 private:
     BleService *m_service = nullptr;

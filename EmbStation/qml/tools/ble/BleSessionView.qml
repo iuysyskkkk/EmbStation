@@ -13,10 +13,16 @@ Page {
 
     property bool logVisible: true
     property bool logHorizontal: true
+    property string bondSecurityLevel: "Default"
+    property bool autoAcceptJustWorks: true
 
     readonly property string stateText: bleManager ? bleManager.connectState : "Disconnected"
     readonly property bool isConnectedOrReady: stateText === "Ready" || stateText === "Connected" || stateText === "Discovering"
     readonly property bool isBusy: stateText === "Connecting" || stateText === "Discovering" || stateText === "Reconnecting"
+    readonly property bool pairingSupported: typeof bleapp !== "undefined" && bleapp && bleapp.pairingSupported
+    readonly property bool isBonded: typeof bleapp !== "undefined" && bleapp && bleapp.activeBonded
+    readonly property bool isPairingBusy: typeof bleapp !== "undefined" && bleapp && bleapp.pairingBusy
+    readonly property string bondProtection: (typeof bleapp !== "undefined" && bleapp) ? bleapp.activeBondProtection : "None"
 
     Settings {
         id: bleSessionUiSettings
@@ -103,6 +109,165 @@ Page {
                     visible: isConnectedOrReady
                     tone: "neutral"
                     text: "MTU " + (bleManager ? bleManager.mtu : 23)
+                }
+
+                // nRF Connect-style Bond / Security Control Pill
+                AppleButton {
+                    id: bondControlBtn
+                    visible: pairingSupported
+                    variant: isBonded ? "tinted" : "secondary"
+                    enabled: !isPairingBusy
+                    implicitHeight: AppleTheme.controlHeight
+                    font.pixelSize: 11
+                    text: isPairingBusy
+                          ? (bleapp ? bleapp.pairingStatusText : "Bonding...")
+                          : (isBonded
+                             ? (bondProtection === "Encryption + MITM" ? "● Bonded (MITM) ▾" : "● Bonded ▾")
+                             : "Bond ▾")
+                    ToolTip.visible: hovered && !bondPopup.visible
+                    ToolTip.text: isBonded
+                                  ? ("Bonded (" + bondProtection + ") — click to inspect or delete bond")
+                                  : "Pair / Bond with this BLE peripheral (nRF Connect SMP)"
+                    onClicked: bondPopup.open()
+
+                    Popup {
+                        id: bondPopup
+                        x: parent.width - width
+                        y: parent.height + 6
+                        width: 286
+                        padding: 12
+                        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent
+                        onOpened: if (bleManager) bleManager.refreshBondStatus(bleManager.selectedDevice ? bleManager.selectedDevice.address : "")
+
+                        background: Rectangle {
+                            radius: AppleTheme.radiusMd
+                            color: AppleTheme.cardBg
+                            border.width: 1
+                            border.color: AppleTheme.border
+                        }
+
+                        contentItem: ColumnLayout {
+                            spacing: 10
+
+                            RowLayout {
+                                Layout.fillWidth: true
+                                Label {
+                                    text: "BLE Security & Bonding"
+                                    font.family: AppleTheme.fontDisplay
+                                    font.pixelSize: 13
+                                    font.weight: Font.DemiBold
+                                    color: AppleTheme.textPrimary
+                                    Layout.fillWidth: true
+                                }
+                                AppleBadge {
+                                    tone: isBonded ? "success" : "neutral"
+                                    text: isBonded ? "Bonded" : "Not Bonded"
+                                }
+                            }
+
+                            Rectangle {
+                                Layout.fillWidth: true
+                                implicitHeight: bondInfoCol.implicitHeight + 12
+                                radius: AppleTheme.radiusSm
+                                color: AppleTheme.surfaceSubtle
+                                border.width: 1
+                                border.color: AppleTheme.hairline
+
+                                ColumnLayout {
+                                    id: bondInfoCol
+                                    anchors.fill: parent
+                                    anchors.margins: 8
+                                    spacing: 3
+                                    Label {
+                                        text: "Protection: " + (isBonded ? bondProtection : "None (unencrypted / unbonded)")
+                                        font.family: AppleTheme.fontMono
+                                        font.pixelSize: 11
+                                        color: AppleTheme.textPrimary
+                                    }
+                                    Label {
+                                        Layout.fillWidth: true
+                                        wrapMode: Text.WordWrap
+                                        text: isBonded
+                                              ? "Keys (LTK) are stored in Windows. Delete bond if the MCU firmware was reflashed."
+                                              : "Initiate WinRT SMP pairing (Just Works, Passkey Entry, Numeric Comparison, Display PIN)."
+                                        font.pixelSize: 10
+                                        color: AppleTheme.textSecondary
+                                    }
+                                }
+                            }
+
+                            ColumnLayout {
+                                visible: !isBonded
+                                Layout.fillWidth: true
+                                spacing: 6
+
+                                Label {
+                                    text: "Minimum Protection Level"
+                                    font.pixelSize: 10
+                                    font.weight: Font.DemiBold
+                                    color: AppleTheme.textSecondary
+                                }
+
+                                AppleComboBox {
+                                    id: bondLevelCombo
+                                    Layout.fillWidth: true
+                                    model: ["Auto (Default)", "Encryption (Just Works)", "Encryption + MITM (Passkey)"]
+                                    currentIndex: bondSecurityLevel === "Encryption" ? 1
+                                                : (bondSecurityLevel === "EncryptionAndAuthentication" ? 2 : 0)
+                                    onActivated: {
+                                        if (currentIndex === 1) bondSecurityLevel = "Encryption"
+                                        else if (currentIndex === 2) bondSecurityLevel = "EncryptionAndAuthentication"
+                                        else bondSecurityLevel = "Default"
+                                    }
+                                }
+
+                                AppleCheckBox {
+                                    text: "Auto-accept Just Works (ConfirmOnly)"
+                                    checked: autoAcceptJustWorks
+                                    onToggled: autoAcceptJustWorks = checked
+                                }
+                            }
+
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: 6
+
+                                AppleButton {
+                                    variant: "secondary"
+                                    text: "Refresh"
+                                    enabled: !isPairingBusy
+                                    onClicked: if (bleManager) bleManager.refreshBondStatus(bleManager.selectedDevice ? bleManager.selectedDevice.address : "")
+                                }
+
+                                Item { Layout.fillWidth: true }
+
+                                AppleButton {
+                                    visible: isBonded
+                                    variant: "danger"
+                                    text: "Delete Bond"
+                                    enabled: !isPairingBusy
+                                    onClicked: {
+                                        bondPopup.close()
+                                        if (bleManager) bleManager.unpairDevice(bleManager.selectedDevice ? bleManager.selectedDevice.address : "")
+                                    }
+                                }
+
+                                AppleButton {
+                                    visible: !isBonded
+                                    variant: "primary"
+                                    text: "Bond Now"
+                                    enabled: !isPairingBusy
+                                    onClicked: {
+                                        bondPopup.close()
+                                        if (bleManager) bleManager.pairDevice(
+                                            bleManager.selectedDevice ? bleManager.selectedDevice.address : "",
+                                            bondSecurityLevel,
+                                            autoAcceptJustWorks)
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
 
                 AppleBadge {

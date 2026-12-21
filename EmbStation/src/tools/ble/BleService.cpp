@@ -135,10 +135,102 @@ BleService::BleService(ExportService *exportService, QObject *parent)
     : QObject(parent)
     , m_exportService(exportService)
     , m_winrtWatcher(this)
+    , m_pairingManager(this)
 {
     ensureDiscoveryAgent();
     connect(&m_winrtWatcher, &WinRtBleAdvWatcher::advertisementReceived,
             this, &BleService::onWinRtAdvertisement);
+
+    connect(&m_pairingManager, &WinRtBlePairingManager::bondedAddressesUpdated,
+            this, [this](const QStringList &addresses) {
+                const QSet<QString> prev = m_bondedAddresses;
+                m_bondedAddresses.clear();
+                for (const QString &a : addresses)
+                    m_bondedAddresses.insert(a.trimmed().toUpper());
+
+                const QString activeNorm = m_activeAddress.trimmed().toUpper();
+                if (!activeNorm.isEmpty()) {
+                    const bool nowBonded = m_bondedAddresses.contains(activeNorm);
+                    if (nowBonded != m_activeBonded) {
+                        m_activeBonded = nowBonded;
+                        if (!nowBonded)
+                            m_activeBondProtection = QStringLiteral("None");
+                        emit pairingStateChanged();
+                    }
+                }
+                for (const QString &a : m_bondedAddresses) {
+                    if (!prev.contains(a))
+                        emit deviceBondChanged(a, true, QStringLiteral("Default"));
+                }
+                for (const QString &a : prev) {
+                    if (!m_bondedAddresses.contains(a))
+                        emit deviceBondChanged(a, false, QStringLiteral("None"));
+                }
+            });
+
+    connect(&m_pairingManager, &WinRtBlePairingManager::bondedDevicesUpdated,
+            this, [this](const QVariantList &devices) {
+                if (m_bondedDevices != devices) {
+                    m_bondedDevices = devices;
+                    emit bondedDevicesChanged();
+                }
+            });
+
+    connect(&m_pairingManager, &WinRtBlePairingManager::pairingStatusChanged,
+            this, [this](const QString &address, bool paired, bool /*canPair*/, const QString &protectionLevel) {
+                const QString norm = address.trimmed().toUpper();
+                if (paired)
+                    m_bondedAddresses.insert(norm);
+                else
+                    m_bondedAddresses.remove(norm);
+
+                if (norm == m_activeAddress.trimmed().toUpper()) {
+                    m_activeBonded = paired;
+                    m_activeBondProtection = paired ? protectionLevel : QStringLiteral("None");
+                    emit pairingStateChanged();
+                }
+                emit deviceBondChanged(norm, paired, paired ? protectionLevel : QStringLiteral("None"));
+            });
+
+    connect(&m_pairingManager, &WinRtBlePairingManager::pairingBusyChanged,
+            this, [this](const QString & /*address*/, bool busy, const QString &action) {
+                m_pairingBusy = busy;
+                m_pairingAction = action;
+                emit pairingStateChanged();
+            });
+
+    connect(&m_pairingManager, &WinRtBlePairingManager::pairingPromptRequested,
+            this, [this](int requestId, const QString &address, const QString &pairingKind, const QString &pin) {
+                emit pairingPromptRequested(requestId, address, cachedDeviceName(address), pairingKind, pin);
+            });
+
+    connect(&m_pairingManager, &WinRtBlePairingManager::pairingCompleted,
+            this, [this](const QString &address, bool ok, const QString &status, const QString &protectionLevel, const QString &message) {
+                emit ioEvent(QStringLiteral("Event"), QStringLiteral("SMP"), QStringLiteral("Bond"),
+                             ok ? QStringLiteral("OK") : QStringLiteral("ERROR"), message);
+                if (!ok)
+                    emit errorOccurred(message);
+                emit pairingFinished(address, ok, status, message);
+                Q_UNUSED(protectionLevel)
+                m_pairingManager.refreshBondedAddressesAsync();
+            });
+
+    connect(&m_pairingManager, &WinRtBlePairingManager::unpairingCompleted,
+            this, [this](const QString &address, bool ok, const QString &status, const QString &message) {
+                emit ioEvent(QStringLiteral("Event"), QStringLiteral("SMP"), QStringLiteral("Unbond"),
+                             ok ? QStringLiteral("OK") : QStringLiteral("ERROR"), message);
+                if (!ok)
+                    emit errorOccurred(message);
+                emit pairingFinished(address, ok, status, message);
+                m_pairingManager.refreshBondedAddressesAsync();
+            });
+
+    connect(&m_pairingManager, &WinRtBlePairingManager::pairingLog,
+            this, [this](const QString &operation, const QString &status, const QString &message) {
+                emit ioEvent(QStringLiteral("Event"), QStringLiteral("SMP"), operation, status, message);
+            });
+
+    m_pairingManager.refreshBondedAddressesAsync();
 
     m_connectTimeoutTimer.setSingleShot(true);
     m_connectTimeoutTimer.setInterval(m_connectTimeoutMs);
@@ -205,6 +297,7 @@ void BleService::startScan()
     m_advCache.clear();
     m_lastSeenElapsedMs.clear();
     m_scanClock.restart();
+    m_pairingManager.refreshBondedAddressesAsync();
 
     // On Windows MSVC, run ONLY the native WinRT Active BLE Advertisement Watcher.
     // Running QBluetoothDeviceDiscoveryAgent in parallel starves HCI SCAN_REQ/SCAN_RSP cycles
@@ -313,8 +406,14 @@ void BleService::connectToDevice(const QString &address)
             return;
         }
         const auto cached = m_advCache.value(address.toUpper());
+        QString fallbackName = cached.lastKnownName;
+        if (fallbackName.isEmpty() || fallbackName == QStringLiteral("N/A")) {
+            const QString bondedName = cachedDeviceName(address);
+            if (!bondedName.isEmpty() && bondedName != address)
+                fallbackName = bondedName;
+        }
         info = QBluetoothDeviceInfo(btAddr,
-                                    cached.lastKnownName.isEmpty() ? address : cached.lastKnownName,
+                                    fallbackName.isEmpty() ? address : fallbackName,
                                     0);
         info.setCoreConfigurations(QBluetoothDeviceInfo::LowEnergyCoreConfiguration);
     }
@@ -333,7 +432,11 @@ void BleService::connectToDevice(const QString &address)
     m_activeAddress = canonicalAddress;
     m_activeDeviceName = deviceDisplayName(info);
     m_mtu = 23;
+    m_activeBonded = m_bondedAddresses.contains(canonicalAddress.trimmed().toUpper());
+    m_activeBondProtection = m_activeBonded ? QStringLiteral("Default") : QStringLiteral("None");
     emit mtuChanged(m_mtu);
+    emit pairingStateChanged();
+    m_pairingManager.queryPairingStatus(canonicalAddress, cachedAddressType(canonicalAddress));
 
     connect(controller, &QLowEnergyController::connected, this, &BleService::onControllerConnected);
     connect(controller, &QLowEnergyController::disconnected, this, &BleService::onControllerDisconnected);
@@ -526,6 +629,90 @@ void BleService::setConnectTimeoutMs(int ms)
     m_connectTimeoutMs = clamped;
     m_connectTimeoutTimer.setInterval(m_connectTimeoutMs);
     emit settingsChanged();
+}
+
+QString BleService::pairingStatusText() const
+{
+    if (m_pairingBusy)
+        return m_pairingAction.isEmpty() ? QStringLiteral("Bonding...") : (m_pairingAction + QStringLiteral("..."));
+    if (m_activeBonded) {
+        if (m_activeBondProtection == QStringLiteral("Encryption + MITM"))
+            return QStringLiteral("Bonded (MITM)");
+        return QStringLiteral("Bonded");
+    }
+    return QStringLiteral("Not Bonded");
+}
+
+QString BleService::cachedAddressType(const QString &address) const
+{
+    const auto it = m_advCache.constFind(address.trimmed().toUpper());
+    if (it != m_advCache.constEnd())
+        return it->addressType;
+    return QString();
+}
+
+QString BleService::cachedDeviceName(const QString &address) const
+{
+    const QString norm = address.trimmed().toUpper();
+    if (!m_activeAddress.isEmpty() && norm == m_activeAddress.trimmed().toUpper() && !m_activeDeviceName.isEmpty())
+        return m_activeDeviceName;
+    const auto it = m_advCache.constFind(norm);
+    if (it != m_advCache.constEnd() && !it->lastKnownName.isEmpty())
+        return it->lastKnownName;
+    for (const QVariant &v : m_bondedDevices) {
+        const QVariantMap m = v.toMap();
+        if (m.value(QStringLiteral("address")).toString().trimmed().toUpper() == norm) {
+            const QString n = m.value(QStringLiteral("name")).toString().trimmed();
+            if (!n.isEmpty() && n != QStringLiteral("N/A"))
+                return n;
+        }
+    }
+    return address;
+}
+
+void BleService::refreshBondedDevices()
+{
+    m_pairingManager.refreshBondedAddressesAsync();
+    if (!m_activeAddress.isEmpty())
+        m_pairingManager.queryPairingStatus(m_activeAddress, cachedAddressType(m_activeAddress));
+}
+
+void BleService::queryPairingStatus(const QString &address)
+{
+    const QString target = address.trimmed().isEmpty() ? m_activeAddress : address.trimmed();
+    if (target.isEmpty())
+        return;
+    m_pairingManager.queryPairingStatus(target, cachedAddressType(target));
+}
+
+void BleService::pairDevice(const QString &address, const QString &protectionLevel, bool autoAcceptJustWorks)
+{
+    const QString target = address.trimmed().isEmpty() ? m_activeAddress : address.trimmed();
+    if (target.isEmpty()) {
+        emit errorOccurred(QStringLiteral("No BLE device selected to bond"));
+        return;
+    }
+    m_pairingManager.pairDevice(target, cachedAddressType(target), protectionLevel, autoAcceptJustWorks);
+}
+
+void BleService::unpairDevice(const QString &address)
+{
+    const QString target = address.trimmed().isEmpty() ? m_activeAddress : address.trimmed();
+    if (target.isEmpty()) {
+        emit errorOccurred(QStringLiteral("No BLE device selected to unbond"));
+        return;
+    }
+    m_pairingManager.unpairDevice(target, cachedAddressType(target));
+}
+
+void BleService::respondToPairingPrompt(int requestId, bool accept, const QString &pin)
+{
+    m_pairingManager.respondToPairingPrompt(requestId, accept, pin);
+}
+
+void BleService::cancelPairingPrompt()
+{
+    m_pairingManager.cancelPendingPrompt();
 }
 
 void BleService::exportScanDevicesAsync(const QString &format,
@@ -722,7 +909,7 @@ QString BleService::serviceErrorToText(QLowEnergyService::ServiceError error)
     case QLowEnergyService::CharacteristicWriteError:
         return QStringLiteral("CharacteristicWriteError (rejected: check pairing/encryption, permissions, or payload length)");
     case QLowEnergyService::DescriptorWriteError:
-        return QStringLiteral("DescriptorWriteError (rejected: device likely requires Bluetooth pairing/encryption in Windows Settings, e.g. iOS Battery/ANCS)");
+        return QStringLiteral("DescriptorWriteError (rejected: device likely requires BLE bonding/encryption — click Bond in the header)");
     case QLowEnergyService::CharacteristicReadError:
         return QStringLiteral("CharacteristicReadError (rejected: device may require pairing/encryption or read is not permitted)");
     case QLowEnergyService::DescriptorReadError:
@@ -828,7 +1015,7 @@ QVariantMap BleService::buildAdvDeviceMap(const QString &address,
     device.insert(QStringLiteral("name"), resolvedName);
     device.insert(QStringLiteral("address"), address);
     device.insert(QStringLiteral("rssi"), effectiveRssi);
-    device.insert(QStringLiteral("bonded"), isWindowsCachedOnly);
+    device.insert(QStringLiteral("bonded"), m_bondedAddresses.contains(normAddr));
     device.insert(QStringLiteral("connectable"), isConnectable);
     device.insert(QStringLiteral("lastSeenMs"), effectiveInterval);
     device.insert(QStringLiteral("updatedAt"), nowTimestamp());
@@ -997,7 +1184,9 @@ void BleService::onControllerConnected()
         emit mtuChanged(m_mtu);
     }
 
-    updateConnectState(controller->remoteAddress().toString(), QStringLiteral("Discovering"),
+    const QString connAddr = controller->remoteAddress().toString();
+    m_pairingManager.queryPairingStatus(connAddr, cachedAddressType(connAddr));
+    updateConnectState(connAddr, QStringLiteral("Discovering"),
                        QStringLiteral("Connected (MTU=%1), discovering services...").arg(m_mtu));
     controller->discoverServices();
 }

@@ -21,6 +21,7 @@ AppleCard {
     property string txPower: ""
     property string servicesSummary: ""
     property bool connectable: true
+    property bool bonded: false
     property bool isIBeacon: false
     property int packetCount: 1
     property var adRecords: []
@@ -30,6 +31,8 @@ AppleCard {
     property bool favorite: false
 
     signal connectClicked()
+    signal bondClicked(string protectionLevel)
+    signal unbondClicked()
     signal copyAddressClicked()
     signal copyRawClicked(string hexText)
     signal toggleExpandClicked()
@@ -146,6 +149,13 @@ AppleCard {
                             implicitHeight: 19
                         }
 
+                        AppleBadge {
+                            visible: bonded
+                            tone: "success"
+                            text: "Bonded"
+                            implicitHeight: 19
+                        }
+
                         Item { Layout.fillWidth: true }
 
                         Label {
@@ -230,6 +240,78 @@ AppleCard {
                 enabled: connectable
                 Layout.alignment: Qt.AlignVCenter
                 onClicked: card.connectClicked()
+            }
+
+            // nRF Connect-style device overflow menu (Bond / Delete Bond / Copy MAC)
+            AppleButton {
+                id: cardMoreBtn
+                visible: typeof bleapp !== "undefined" && bleapp && bleapp.pairingSupported
+                variant: "ghost"
+                pill: false
+                implicitWidth: 26
+                implicitHeight: 30
+                text: "⋮"
+                font.pixelSize: 14
+                ToolTip.visible: hovered && !cardMorePopup.visible
+                ToolTip.text: "Bond / Unbond & device actions"
+                onClicked: cardMorePopup.open()
+
+                Popup {
+                    id: cardMorePopup
+                    x: parent.width - width
+                    y: parent.height + 4
+                    width: 176
+                    padding: 6
+                    closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent
+                    background: Rectangle {
+                        radius: AppleTheme.radiusMd
+                        color: AppleTheme.cardBg
+                        border.width: 1
+                        border.color: AppleTheme.border
+                    }
+                    contentItem: ColumnLayout {
+                        spacing: 3
+                        Repeater {
+                            model: card.bonded
+                                   ? [
+                                       { key: "unbond", label: "Delete Bond (Unpair)", danger: true },
+                                       { key: "copy",   label: "Copy MAC Address",     danger: false }
+                                     ]
+                                   : [
+                                       { key: "bond_auto", label: "Bond (Auto)",            danger: false },
+                                       { key: "bond_mitm", label: "Bond (MITM / Passkey)",  danger: false },
+                                       { key: "copy",      label: "Copy MAC Address",       danger: false }
+                                     ]
+                            delegate: Rectangle {
+                                Layout.fillWidth: true
+                                height: 28
+                                radius: 6
+                                color: cardActMouse.containsMouse ? AppleTheme.surfaceHover : "transparent"
+                                Label {
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    anchors.left: parent.left
+                                    anchors.leftMargin: 8
+                                    text: modelData.label
+                                    font.pixelSize: 12
+                                    color: modelData.danger ? AppleTheme.danger : AppleTheme.textPrimary
+                                }
+                                MouseArea {
+                                    id: cardActMouse
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: {
+                                        cardMorePopup.close()
+                                        if (modelData.key === "bond_auto") card.bondClicked("Default")
+                                        else if (modelData.key === "bond_mitm") card.bondClicked("EncryptionAndAuthentication")
+                                        else if (modelData.key === "unbond") card.unbondClicked()
+                                        else if (modelData.key === "copy") card.copyAddressClicked()
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
 

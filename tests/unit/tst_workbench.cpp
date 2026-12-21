@@ -16,6 +16,7 @@
 #include "core/ProtocolUtils.h"
 #include "tools/ble/BleAdvParser.h"
 #include "tools/ble/GattUuidRegistry.h"
+#include "tools/ble/WinRtBlePairingManager.h"
 #include "tools/scope/PluggableCodecs.h"
 #include "tools/scope/ScopeDataStore.h"
 #include "tools/scope/TelemetryProtocol.h"
@@ -59,6 +60,7 @@ private slots:
     void testScopeTransportsAndLogicLoopback();
     void testAnsiTerminalRenderingAndSearch();
     void testSshTransportAndSavedSessions();
+    void testWinRtBlePairingHelpers();
 };
 
 void TestWorkbench::testParseHexPayload()
@@ -1742,6 +1744,37 @@ void TestWorkbench::testSshTransportAndSavedSessions()
     QVERIFY(reloaded.remove(rttId));
     QCOMPARE(reloaded.count(), 2);
     reloaded.clear();
+}
+
+void TestWorkbench::testWinRtBlePairingHelpers()
+{
+    quint64 mac = 0;
+    QVERIFY(WinRtBlePairingManager::parseBleMac(QStringLiteral("6B:AF:FC:F1:9D:B7"), &mac));
+    QCOMPARE(mac, quint64(0x6BAFFCF19DB7ULL));
+
+    QVERIFY(WinRtBlePairingManager::parseBleMac(QStringLiteral("aa-bb-cc-dd-ee-ff"), &mac));
+    QCOMPARE(mac, quint64(0xAABBCCDDEEFFULL));
+
+    QVERIFY(!WinRtBlePairingManager::parseBleMac(QStringLiteral("6B:AF:FC:F1:9D"), &mac));
+    QVERIFY(!WinRtBlePairingManager::parseBleMac(QStringLiteral("ZZ:AF:FC:F1:9D:B7"), &mac));
+
+    QCOMPARE(WinRtBlePairingManager::extractMacFromWinRtDeviceId(
+                 QStringLiteral("BluetoothLE#BluetoothLE00:1a:7d:da:71:13-6b:af:fc:f1:9d:b7")),
+             QStringLiteral("6B:AF:FC:F1:9D:B7"));
+    QCOMPARE(WinRtBlePairingManager::extractMacFromWinRtDeviceId(QStringLiteral("not-a-ble-id")),
+             QString());
+
+    QCOMPARE(WinRtBlePairingManager::normalizeProtectionLevelName(QStringLiteral("mitm")),
+             QStringLiteral("EncryptionAndAuthentication"));
+    QCOMPARE(WinRtBlePairingManager::normalizeProtectionLevelName(QStringLiteral("Encryption")),
+             QStringLiteral("Encryption"));
+    QCOMPARE(WinRtBlePairingManager::normalizeProtectionLevelName(QStringLiteral("Default")),
+             QStringLiteral("Default"));
+
+    WinRtBlePairingManager mgr;
+#if defined(Q_OS_WIN) && defined(_MSC_VER)
+    QVERIFY(mgr.isSupported());
+#endif
 }
 
 QTEST_MAIN(TestWorkbench)

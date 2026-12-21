@@ -30,6 +30,7 @@ SOURCES += \
     ../../EmbStation/src/tools/scope/ScopeFft.cpp \
     ../../EmbStation/src/tools/ble/GattUuidRegistry.cpp \
     ../../EmbStation/src/tools/ble/BleAdvParser.cpp \
+    ../../EmbStation/src/tools/ble/WinRtBlePairingManager.cpp \
     ../../EmbStation/src/tools/utility/firmware_diff/FirmwareImage.cpp \
     ../../EmbStation/src/tools/utility/firmware_diff/FirmwareDiffModel.cpp \
     ../../EmbStation/src/tools/utility/crypto/CryptoEngine.cpp
@@ -58,8 +59,10 @@ HEADERS += \
     ../../EmbStation/src/tools/scope/ScopeFft.h \
     ../../EmbStation/src/tools/ble/GattUuidRegistry.h \
     ../../EmbStation/src/tools/ble/BleAdvParser.h \
+    ../../EmbStation/src/tools/ble/WinRtBlePairingManager.h \
     ../../EmbStation/src/tools/utility/firmware_diff/FirmwareImage.h \
     ../../EmbStation/src/tools/utility/firmware_diff/FirmwareDiffModel.h \
     ../../EmbStation/src/tools/utility/crypto/CryptoEngine.h
 
 win32: LIBS += -lcomdlg32 -lole32 -lshell32 -luuid -lsetupapi -ladvapi32
+win32-msvc*: LIBS += -lruntimeobject

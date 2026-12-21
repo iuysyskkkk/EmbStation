@@ -3,6 +3,7 @@
 
 #include "BleAdvParser.h"
 #include "WinRtBleAdvWatcher.h"
+#include "WinRtBlePairingManager.h"
 
 #include <QBluetoothDeviceDiscoveryAgent>
 #include <QElapsedTimer>
@@ -11,6 +12,7 @@
 #include <QLowEnergyService>
 #include <QMap>
 #include <QObject>
+#include <QSet>
 #include <QTimer>
 #include <QVariantList>
 #include <QVariantMap>
@@ -62,6 +64,12 @@ public:
     int reconnectIntervalMs() const { return m_reconnectIntervalMs; }
     int maxReconnectAttempts() const { return m_maxReconnectAttempts; }
     int connectTimeoutMs() const { return m_connectTimeoutMs; }
+    bool pairingSupported() const { return m_pairingManager.isSupported(); }
+    bool activeBonded() const { return m_activeBonded; }
+    QString activeBondProtection() const { return m_activeBondProtection; }
+    bool pairingBusy() const { return m_pairingBusy; }
+    QString pairingStatusText() const;
+    QVariantList bondedDevices() const { return m_bondedDevices; }
 
 public slots:
     void startScan();
@@ -82,6 +90,15 @@ public slots:
     void setReconnectIntervalMs(int ms);
     void setMaxReconnectAttempts(int maxAttempts);
     void setConnectTimeoutMs(int ms);
+
+    void refreshBondedDevices();
+    void queryPairingStatus(const QString &address = QString());
+    void pairDevice(const QString &address = QString(),
+                    const QString &protectionLevel = QStringLiteral("Default"),
+                    bool autoAcceptJustWorks = true);
+    void unpairDevice(const QString &address = QString());
+    void respondToPairingPrompt(int requestId, bool accept, const QString &pin = QString());
+    void cancelPairingPrompt();
 
     void exportScanDevicesAsync(const QString &format,
                                 const QVariantList &devices,
@@ -111,6 +128,18 @@ signals:
     void errorOccurred(const QString &message);
     void settingsChanged();
     void exportFinished(bool ok, const QString &path, const QString &error);
+    void pairingStateChanged();
+    void bondedDevicesChanged();
+    void deviceBondChanged(const QString &address, bool bonded, const QString &protectionLevel);
+    void pairingPromptRequested(int requestId,
+                                const QString &address,
+                                const QString &deviceName,
+                                const QString &pairingKind,
+                                const QString &pin);
+    void pairingFinished(const QString &address,
+                         bool ok,
+                         const QString &status,
+                         const QString &message);
 
 private:
     QVariantMap toDeviceMap(const QBluetoothDeviceInfo &info, int advIntervalMs) const;
@@ -130,6 +159,8 @@ private:
     QString findDescriptorKey(QLowEnergyService *service, const QLowEnergyDescriptor &desc) const;
     QString findCharacteristicKeyForCccd(QLowEnergyService *service, const QLowEnergyDescriptor &desc) const;
     QByteArray encodePayload(const QString &payload, const QString &format, bool *ok) const;
+    QString cachedAddressType(const QString &address) const;
+    QString cachedDeviceName(const QString &address) const;
     static QString serviceErrorToText(QLowEnergyService::ServiceError error);
     static QString controllerErrorToText(QLowEnergyController::Error error);
     static QString nowTimestamp();
@@ -160,6 +191,13 @@ private:
     ExportService *m_exportService = nullptr;
     QBluetoothDeviceDiscoveryAgent *m_discoveryAgent = nullptr;
     WinRtBleAdvWatcher m_winrtWatcher;
+    WinRtBlePairingManager m_pairingManager;
+    QSet<QString> m_bondedAddresses;
+    QVariantList m_bondedDevices;
+    bool m_activeBonded = false;
+    QString m_activeBondProtection = QStringLiteral("None");
+    bool m_pairingBusy = false;
+    QString m_pairingAction;
     QMap<QString, QLowEnergyController*> m_controllers;
     QMap<QString, QList<QLowEnergyService*>> m_services;
     QHash<QLowEnergyService*, QString> m_serviceToAddress;

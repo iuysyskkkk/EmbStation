@@ -128,6 +128,29 @@ Item {
             store.lastStatusMessage = ok ? ("Exported: " + path) : ("Export failed: " + error)
             store.lastStatusError = !ok
         }
+
+        function onDeviceBondChanged(address, bonded, protectionLevel) {
+            var norm = (address || "").toUpperCase()
+            var changed = false
+            for (var i = 0; i < store.allDevices.length; ++i) {
+                if ((store.allDevices[i].address || "").toUpperCase() === norm) {
+                    store.allDevices[i].bonded = !!bonded
+                    changed = true
+                    break
+                }
+            }
+            if (store.selectedDevice && (store.selectedDevice.address || "").toUpperCase() === norm) {
+                store.selectedDevice = Object.assign({}, store.selectedDevice, {
+                    bonded: !!bonded,
+                    bondProtection: protectionLevel || "None"
+                })
+            }
+            if (changed) store.refreshFilteredDevices()
+        }
+
+        function onPairingFinished(address, ok, status, message) {
+            store.setNotice(message || (ok ? "Bonded" : "Bond failed"), !ok)
+        }
     }
 
     function setNotice(msg, isErr) {
@@ -191,7 +214,9 @@ Item {
                      || compactHexStr(device.advDataHex).indexOf(dataKw) !== -1
                      || compactHexStr(device.rawAdvHex).indexOf(dataKw) !== -1
                      || compactHexStr(device.servicesSummary).indexOf(dataKw) !== -1
-        return textOk && macOk && dataOk && (!filterCriteria.connectableOnly || device.connectable)
+        return textOk && macOk && dataOk
+               && (!filterCriteria.connectableOnly || device.connectable)
+               && (!filterCriteria.bondedOnly || !!device.bonded)
     }
 
     function refreshFilteredDevices() {
@@ -214,7 +239,7 @@ Item {
             var dev = desired[j]
             var rowObj = {
                 name: dev.name, address: dev.address,
-                bonded: dev.bonded ? "BONDED" : "NOT BONDED",
+                bonded: !!dev.bonded,
                 rssi: dev.rssi, lastSeenMs: dev.lastSeenMs,
                 updatedAt: dev.updatedAt || "", manufacturer: dev.manufacturer || "",
                 advDataHex: dev.advDataHex || "", rawAdvHex: dev.rawAdvHex || "",
@@ -292,6 +317,23 @@ Item {
         if (useBackend) bleapp.disconnectCurrentDevice()
         connectState = "Disconnected"
         activeSubscriptions = ({})
+    }
+
+    function pairDevice(address, protectionLevel, autoAcceptJustWorks) {
+        if (!useBackend) return
+        bleapp.pairDevice(address || "", protectionLevel || "Default",
+                          autoAcceptJustWorks === undefined ? true : !!autoAcceptJustWorks)
+    }
+
+    function unpairDevice(address) {
+        if (!useBackend) return
+        bleapp.unpairDevice(address || "")
+    }
+
+    function refreshBondStatus(address) {
+        if (!useBackend) return
+        if (address && address !== "") bleapp.queryPairingStatus(address)
+        else bleapp.refreshBondedDevices()
     }
 
     function selectGattNode(nodeType, uuid, properties, title) {

@@ -25,6 +25,11 @@ BleViewModel::BleViewModel(ExportService *exportService,
     connect(m_service, &BleService::errorOccurred, this, &BleViewModel::errorOccurred);
     connect(m_service, &BleService::settingsChanged, this, &BleViewModel::settingsChanged);
     connect(m_service, &BleService::exportFinished, this, &BleViewModel::exportFinished);
+    connect(m_service, &BleService::pairingStateChanged, this, &BleViewModel::pairingStateChanged);
+    connect(m_service, &BleService::bondedDevicesChanged, this, &BleViewModel::bondedDevicesChanged);
+    connect(m_service, &BleService::deviceBondChanged, this, &BleViewModel::deviceBondChanged);
+    connect(m_service, &BleService::pairingPromptRequested, this, &BleViewModel::pairingPromptRequested);
+    connect(m_service, &BleService::pairingFinished, this, &BleViewModel::pairingFinished);
 }
 
 void BleViewModel::startScan() { m_service->startScan(); }
@@ -57,6 +62,18 @@ void BleViewModel::setAutoReconnect(bool enabled) { m_service->setAutoReconnect(
 void BleViewModel::setReconnectIntervalMs(int ms) { m_service->setReconnectIntervalMs(ms); }
 void BleViewModel::setMaxReconnectAttempts(int maxAttempts) { m_service->setMaxReconnectAttempts(maxAttempts); }
 void BleViewModel::setConnectTimeoutMs(int ms) { m_service->setConnectTimeoutMs(ms); }
+void BleViewModel::refreshBondedDevices() { m_service->refreshBondedDevices(); }
+void BleViewModel::queryPairingStatus(const QString &address) { m_service->queryPairingStatus(address); }
+void BleViewModel::pairDevice(const QString &address, const QString &protectionLevel, bool autoAcceptJustWorks)
+{
+    m_service->pairDevice(address, protectionLevel, autoAcceptJustWorks);
+}
+void BleViewModel::unpairDevice(const QString &address) { m_service->unpairDevice(address); }
+void BleViewModel::respondToPairingPrompt(int requestId, bool accept, const QString &pin)
+{
+    m_service->respondToPairingPrompt(requestId, accept, pin);
+}
+void BleViewModel::cancelPairingPrompt() { m_service->cancelPairingPrompt(); }
 
 void BleViewModel::exportScanDevicesAsync(const QString &format,
                                           const QVariantList &devices,

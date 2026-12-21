@@ -19,6 +19,8 @@ ApplicationWindow {
     property string activeToolId: "serial"
     property string secondaryToolId: "ble"
     property bool splitEnabled: false
+    property int focusedSplitPane: 0 // 0 = left/primary, 1 = right/secondary
+    readonly property string focusedToolId: (splitEnabled && focusedSplitPane === 1) ? secondaryToolId : activeToolId
     property bool sidebarCollapsed: false
     property var loadedTools: ({})
     property var reloadVersions: ({})
@@ -27,6 +29,7 @@ ApplicationWindow {
     property var allToolsSnapshot: []
 
     readonly property var activeToolInfo: toolRegistry ? toolRegistry.toolInfo(activeToolId) : ({})
+    readonly property var secondaryToolInfo: toolRegistry ? toolRegistry.toolInfo(secondaryToolId) : ({})
 
     Settings {
         id: appUiSettings
@@ -85,13 +88,26 @@ ApplicationWindow {
     function selectTool(toolId) {
         if (!toolRegistry || toolRegistry.indexOf(toolId) < 0)
             return
-        var prevId = activeToolId
         if (splitEnabled && secondaryToolId === toolId) {
-            // Swap panes smoothly if clicking the currently pinned secondary tool
-            secondaryToolId = activeToolId
-            appUiSettings.lastSecondaryToolId = secondaryToolId
+            // Already open in right split pane — switch active focus & highlight to right pane without swapping!
+            focusedSplitPane = 1
+            secondaryFocusPulse.restart()
+            if (typeof pluginManager !== "undefined" && pluginManager)
+                pluginManager.onToolActivated(toolId)
+            return
         }
+        if (splitEnabled && activeToolId === toolId) {
+            focusedSplitPane = 0
+            primaryFocusPulse.restart()
+            if (typeof pluginManager !== "undefined" && pluginManager)
+                pluginManager.onToolActivated(toolId)
+            return
+        }
+        var prevId = activeToolId
         activeToolId = toolId
+        focusedSplitPane = 0
+        if (splitEnabled)
+            primaryFocusPulse.restart()
         markLoaded(toolId)
         if (typeof pluginManager !== "undefined" && pluginManager) {
             if (prevId && prevId !== toolId)
@@ -111,7 +127,12 @@ ApplicationWindow {
         if (!toolRegistry || toolRegistry.indexOf(toolId) < 0)
             return
         if (toolId === activeToolId) {
-            // Pick another available tool if user tries to split with same tool
+            if (splitEnabled) {
+                focusedSplitPane = 0
+                primaryFocusPulse.restart()
+                return
+            }
+            // Pick another available tool if user tries to enter split with same tool
             for (var i = 0; i < toolRegistry.count; ++i) {
                 var candidate = toolRegistry.idAt(i)
                 if (candidate !== activeToolId) {
@@ -122,14 +143,30 @@ ApplicationWindow {
         }
         secondaryToolId = toolId
         splitEnabled = true
+        focusedSplitPane = 1
         markLoaded(toolId)
+        secondaryFocusPulse.restart()
+        syncSplitPicker()
         appUiSettings.lastSecondaryToolId = secondaryToolId
         appUiSettings.lastSplitEnabled = true
+    }
+
+    function syncSplitPicker() {
+        if (typeof splitPicker === "undefined" || !splitPicker)
+            return
+        for (var i = 0; i < window.secondaryItems.length; ++i) {
+            if (window.secondaryItems[i].toolId === window.secondaryToolId) {
+                if (splitPicker.currentIndex !== i)
+                    splitPicker.currentIndex = i
+                return
+            }
+        }
     }
 
     function toggleSplit() {
         if (splitEnabled) {
             splitEnabled = false
+            focusedSplitPane = 0
             appUiSettings.lastSplitEnabled = false
             return
         }
@@ -161,9 +198,12 @@ ApplicationWindow {
         }
         secondaryItems = items
         secondaryNames = names
+        Qt.callLater(syncSplitPicker)
     }
 
     onActiveToolIdChanged: refreshSecondaryChoices()
+    onSecondaryToolIdChanged: Qt.callLater(syncSplitPicker)
+    onSplitEnabledChanged: Qt.callLater(syncSplitPicker)
 
     function syncNativeTitleBar() {
         if (typeof windowAppearance !== "undefined" && windowAppearance) {
@@ -350,6 +390,7 @@ ApplicationWindow {
             registry: toolRegistry
             activeToolId: window.activeToolId
             secondaryToolId: window.secondaryToolId
+            focusedToolId: window.focusedToolId
             splitEnabled: window.splitEnabled
             collapsed: window.sidebarCollapsed
             onToolSelected: function(id) { window.selectTool(id) }
@@ -370,7 +411,7 @@ ApplicationWindow {
             Layout.fillHeight: true
             spacing: 0
 
-            // Apple-Style Ultra-Slim Top Bar (maximizes canvas space)
+            // Apple-Style Ultra-Slim Top Bar (shows aligned left + right titles in Split View)
             Rectangle {
                 Layout.fillWidth: true
                 Layout.preferredHeight: AppleTheme.toolbarHeight
@@ -378,62 +419,148 @@ ApplicationWindow {
 
                 RowLayout {
                     anchors.fill: parent
-                    anchors.leftMargin: 8
-                    anchors.rightMargin: 8
-                    spacing: 6
+                    spacing: 0
 
-                    Label {
-                        text: activeToolInfo.name || "EmbStation"
-                        font.family: AppleTheme.fontDisplay
-                        font.pixelSize: 14
-                        font.weight: Font.DemiBold
-                        color: AppleTheme.textPrimary
-                    }
+                    // Left / Primary Pane Header (exact width of primarySlot in Split View)
+                    Item {
+                        Layout.preferredWidth: splitEnabled ? Math.max(120, primarySlot.width) : -1
+                        Layout.fillWidth: !splitEnabled
+                        Layout.fillHeight: true
+                        clip: true
 
-                    Item { Layout.fillWidth: true }
+                        MouseArea {
+                            anchors.fill: parent
+                            enabled: splitEnabled
+                            cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+                            onClicked: {
+                                window.focusedSplitPane = 0
+                                primaryFocusPulse.restart()
+                            }
+                        }
 
-                    // Secondary Tool Picker (shown when Split View is enabled)
-                    RowLayout {
-                        visible: splitEnabled
-                        spacing: 6
                         Label {
-                            text: "Side Pane"
-                            font.family: AppleTheme.fontSans
-                            font.pixelSize: 11
-                            color: AppleTheme.textSecondary
+                            anchors.left: parent.left
+                            anchors.leftMargin: 8
+                            anchors.right: parent.right
+                            anchors.rightMargin: 8
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: activeToolInfo.name || "EmbStation"
+                            font.family: AppleTheme.fontDisplay
+                            font.pixelSize: 14
+                            font.weight: Font.DemiBold
+                            color: (!splitEnabled || focusedSplitPane === 0) ? AppleTheme.textPrimary : AppleTheme.textSecondary
+                            elide: Text.ElideRight
                         }
-                        AppleComboBox {
-                            id: splitPicker
-                            Layout.preferredWidth: 160
-                            model: window.secondaryNames
-                            currentIndex: {
-                                for (var i = 0; i < window.secondaryItems.length; ++i) {
-                                    if (window.secondaryItems[i].toolId === window.secondaryToolId)
-                                        return i
+
+                        // Active split pane accent underline
+                        Rectangle {
+                            visible: splitEnabled && focusedSplitPane === 0
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            anchors.bottom: parent.bottom
+                            height: 2
+                            color: AppleTheme.accent
+                        }
+                    }
+
+                    // Divider aligned directly above the SplitView handle
+                    Item {
+                        visible: splitEnabled
+                        Layout.preferredWidth: 5
+                        Layout.fillHeight: true
+                        Rectangle {
+                            anchors.centerIn: parent
+                            width: 1
+                            height: parent.height
+                            color: AppleTheme.hairline
+                        }
+                    }
+
+                    // Right / Secondary Pane Header + Global Actions
+                    Item {
+                        Layout.fillWidth: splitEnabled
+                        Layout.preferredWidth: splitEnabled ? -1 : rightHeaderRow.implicitWidth + 8
+                        Layout.fillHeight: true
+
+                        RowLayout {
+                            id: rightHeaderRow
+                            anchors.fill: parent
+                            anchors.leftMargin: splitEnabled ? 8 : 0
+                            anchors.rightMargin: 8
+                            spacing: 6
+
+                            Label {
+                                visible: splitEnabled
+                                text: secondaryToolInfo.name || ""
+                                font.family: AppleTheme.fontDisplay
+                                font.pixelSize: 14
+                                font.weight: Font.DemiBold
+                                color: focusedSplitPane === 1 ? AppleTheme.textPrimary : AppleTheme.textSecondary
+                                elide: Text.ElideRight
+                                Layout.maximumWidth: 200
+
+                                MouseArea {
+                                    anchors.fill: parent
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: {
+                                        window.focusedSplitPane = 1
+                                        secondaryFocusPulse.restart()
+                                    }
                                 }
-                                return 0
                             }
-                            onActivated: function(idx) {
-                                if (idx >= 0 && idx < window.secondaryItems.length)
-                                    pinSecondaryTool(window.secondaryItems[idx].toolId)
+
+                            Item {
+                                visible: splitEnabled
+                                Layout.fillWidth: true
+                            }
+
+                            // Secondary Tool Picker (shown when Split View is enabled)
+                            RowLayout {
+                                visible: splitEnabled
+                                spacing: 6
+                                Label {
+                                    text: "Side Pane"
+                                    font.family: AppleTheme.fontSans
+                                    font.pixelSize: 11
+                                    color: AppleTheme.textSecondary
+                                }
+                                AppleComboBox {
+                                    id: splitPicker
+                                    Layout.preferredWidth: 150
+                                    model: window.secondaryNames
+                                    onActivated: function(idx) {
+                                        if (idx >= 0 && idx < window.secondaryItems.length)
+                                            pinSecondaryTool(window.secondaryItems[idx].toolId)
+                                    }
+                                }
+                            }
+
+                            AppleButton {
+                                variant: (typeof mcpServer !== "undefined" && mcpServer && mcpServer.running) ? "tinted" : "secondary"
+                                text: (typeof mcpServer !== "undefined" && mcpServer) ? mcpServer.statusText : "AI · OFF"
+                                ToolTip.visible: hovered
+                                ToolTip.text: "AI Automation / Local MCP Server (Click to enable, configure permissions, or copy MCP config)"
+                                onClicked: mcpPopup.open()
+                            }
+
+                            AppleButton {
+                                variant: splitEnabled ? "tinted" : "secondary"
+                                text: splitEnabled ? "Exit Split" : "Split View"
+                                ToolTip.visible: hovered
+                                ToolTip.text: "View any two tools side-by-side (Ctrl+Tab or Ctrl+\\, or right-click any sidebar tool)"
+                                onClicked: toggleSplit()
                             }
                         }
-                    }
 
-                    AppleButton {
-                        variant: (typeof mcpServer !== "undefined" && mcpServer && mcpServer.running) ? "tinted" : "secondary"
-                        text: (typeof mcpServer !== "undefined" && mcpServer) ? mcpServer.statusText : "AI · OFF"
-                        ToolTip.visible: hovered
-                        ToolTip.text: "AI Automation / Local MCP Server (Click to enable, configure permissions, or copy MCP config)"
-                        onClicked: mcpPopup.open()
-                    }
-
-                    AppleButton {
-                        variant: splitEnabled ? "tinted" : "secondary"
-                        text: splitEnabled ? "Exit Split" : "Split View"
-                        ToolTip.visible: hovered
-                        ToolTip.text: "View any two tools side-by-side (Ctrl+Tab or Ctrl+\\, or right-click any sidebar tool)"
-                        onClicked: toggleSplit()
+                        // Active split pane accent underline
+                        Rectangle {
+                            visible: splitEnabled && focusedSplitPane === 1
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            anchors.bottom: parent.bottom
+                            height: 2
+                            color: AppleTheme.accent
+                        }
                     }
                 }
 
@@ -446,106 +573,180 @@ ApplicationWindow {
                 }
             }
 
-            // Extensible Multi-Tool Split Host (every opened tool stays alive!)
-            SplitView {
-                id: workspaceSplit
+            // Extensible Multi-Tool Split Host (Primary ALWAYS Left, Secondary ALWAYS Right; every opened tool stays alive!)
+            Item {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                orientation: Qt.Horizontal
 
-                handle: Rectangle {
-                    implicitWidth: 5
-                    color: SplitHandle.pressed
-                           ? AppleTheme.accent
-                           : (SplitHandle.hovered ? AppleTheme.border : AppleTheme.hairline)
-                }
+                SplitView {
+                    id: workspaceSplit
+                    anchors.fill: parent
+                    orientation: Qt.Horizontal
 
-                Repeater {
-                    model: toolRegistry
-                    delegate: Item {
-                        id: toolPane
-                        readonly property string tid: model.toolId
-                        readonly property bool isBuiltin: model.builtin
-                        readonly property bool isLoaded: !!window.loadedTools[tid]
-                        readonly property int rev: window.reloadVersions[tid] || 0
-                        // Scoped host & backend objects visible to external disk QML plugins without polluting rootContext
-                        readonly property var toolHost: (!isBuiltin && isLoaded && typeof pluginManager !== "undefined" && pluginManager)
-                                                        ? pluginManager.hostBridge(tid) : null
-                        readonly property var backend: (!isBuiltin && isLoaded && typeof pluginManager !== "undefined" && pluginManager)
-                                                       ? pluginManager.backendFor(tid) : null
+                    handle: Rectangle {
+                        implicitWidth: 5
+                        color: SplitHandle.pressed
+                               ? AppleTheme.accent
+                               : (SplitHandle.hovered ? AppleTheme.border : AppleTheme.hairline)
+                    }
 
-                        Connections {
-                            target: toolPane.toolHost
-                            function onOpenToolRequested(targetId, asSplit) {
-                                if (asSplit)
-                                    window.pinSecondaryTool(targetId)
-                                else
-                                    window.selectTool(targetId)
+                    Item {
+                        id: primarySlot
+                        SplitView.fillHeight: true
+                        SplitView.fillWidth: true
+                        SplitView.minimumWidth: 360
+                        clip: true
+
+                        TapHandler {
+                            acceptedButtons: Qt.AllButtons
+                            gesturePolicy: TapHandler.ReleaseWithinBounds
+                            grabPermissions: PointerHandler.CanTakeOverFromNothing
+                            onPressedChanged: if (pressed && window.splitEnabled) window.focusedSplitPane = 0
+                        }
+
+                        Rectangle {
+                            id: primaryFocusRing
+                            anchors.fill: parent
+                            z: 100
+                            color: "transparent"
+                            border.width: 2
+                            border.color: AppleTheme.accent
+                            opacity: 0.0
+                            SequentialAnimation {
+                                id: primaryFocusPulse
+                                NumberAnimation { target: primaryFocusRing; property: "opacity"; from: 0.85; to: 0.0; duration: 360; easing.type: Easing.OutCubic }
                             }
                         }
+                    }
 
-                        readonly property bool isPrimaryPane: tid === window.activeToolId
-                        readonly property bool isSecondaryPane: window.splitEnabled
-                                                                && tid === window.secondaryToolId
-                                                                && tid !== window.activeToolId
-                        visible: isPrimaryPane || isSecondaryPane
+                    Item {
+                        id: secondarySlot
+                        visible: window.splitEnabled
                         SplitView.fillHeight: true
-                        SplitView.fillWidth: !window.splitEnabled || isPrimaryPane
-                        SplitView.preferredWidth: window.splitEnabled ? workspaceSplit.width * 0.5 : workspaceSplit.width
-                        SplitView.minimumWidth: 480
+                        SplitView.preferredWidth: Math.max(360, workspaceSplit.width * 0.5)
+                        SplitView.minimumWidth: 360
+                        clip: true
 
-                        Loader {
-                            id: pageLoader
-                            anchors.fill: parent
-                            active: toolPane.isLoaded && (toolPane.isBuiltin || toolPane.toolHost !== null)
-                            source: active ? (model.qmlSource + (toolPane.rev > 0 ? ("?r=" + toolPane.rev) : "")) : ""
+                        TapHandler {
+                            acceptedButtons: Qt.AllButtons
+                            gesturePolicy: TapHandler.ReleaseWithinBounds
+                            grabPermissions: PointerHandler.CanTakeOverFromNothing
+                            onPressedChanged: if (pressed && window.splitEnabled) window.focusedSplitPane = 1
                         }
 
-                        // Error Boundary for external QML plugins (prevents broken plugin from crashing Workbench Shell)
                         Rectangle {
+                            id: secondaryFocusRing
                             anchors.fill: parent
-                            visible: pageLoader.active && pageLoader.status === Loader.Error
-                            color: AppleTheme.windowBg
+                            z: 100
+                            color: "transparent"
+                            border.width: 2
+                            border.color: AppleTheme.accent
+                            opacity: 0.0
+                            SequentialAnimation {
+                                id: secondaryFocusPulse
+                                NumberAnimation { target: secondaryFocusRing; property: "opacity"; from: 0.85; to: 0.0; duration: 360; easing.type: Easing.OutCubic }
+                            }
+                        }
+                    }
+                }
 
-                            AppleCard {
-                                anchors.centerIn: parent
-                                width: Math.min(parent.width - 48, 520)
-                                implicitHeight: errCol.implicitHeight + 36
+                // Hidden live-tool vault: keeps every opened tool alive without disconnecting;
+                // active primary/secondary panes reparent cleanly into primarySlot (left) / secondarySlot (right).
+                Item {
+                    id: toolVault
+                    anchors.fill: parent
+                    visible: false
 
-                                ColumnLayout {
-                                    id: errCol
+                    Repeater {
+                        model: toolRegistry
+                        delegate: Item {
+                            id: toolHolder
+                            anchors.fill: parent
+
+                            Item {
+                                id: toolPane
+                                readonly property string tid: model.toolId
+                                readonly property bool isBuiltin: model.builtin
+                                readonly property bool isLoaded: !!window.loadedTools[tid]
+                                readonly property int rev: window.reloadVersions[tid] || 0
+                                // Scoped host & backend objects visible to external disk QML plugins without polluting rootContext
+                                readonly property var toolHost: (!isBuiltin && isLoaded && typeof pluginManager !== "undefined" && pluginManager)
+                                                                ? pluginManager.hostBridge(tid) : null
+                                readonly property var backend: (!isBuiltin && isLoaded && typeof pluginManager !== "undefined" && pluginManager)
+                                                               ? pluginManager.backendFor(tid) : null
+
+                                Connections {
+                                    target: toolPane.toolHost
+                                    function onOpenToolRequested(targetId, asSplit) {
+                                        if (asSplit)
+                                            window.pinSecondaryTool(targetId)
+                                        else
+                                            window.selectTool(targetId)
+                                    }
+                                }
+
+                                readonly property bool isPrimaryPane: tid === window.activeToolId
+                                readonly property bool isSecondaryPane: window.splitEnabled
+                                                                        && tid === window.secondaryToolId
+                                                                        && tid !== window.activeToolId
+                                parent: isPrimaryPane ? primarySlot : (isSecondaryPane ? secondarySlot : toolHolder)
+                                anchors.fill: parent
+                                visible: isPrimaryPane || isSecondaryPane
+
+                                Loader {
+                                    id: pageLoader
                                     anchors.fill: parent
-                                    anchors.margins: 18
-                                    spacing: 10
+                                    active: toolPane.isLoaded && (toolPane.isBuiltin || toolPane.toolHost !== null)
+                                    source: active ? (model.qmlSource + (toolPane.rev > 0 ? ("?r=" + toolPane.rev) : "")) : ""
+                                }
 
-                                    Label {
-                                        text: "Plugin Page Failed to Load"
-                                        font.family: AppleTheme.fontDisplay
-                                        font.pixelSize: 16
-                                        font.weight: Font.DemiBold
-                                        color: AppleTheme.danger
-                                    }
-                                    Label {
-                                        Layout.fillWidth: true
-                                        wrapMode: Text.Wrap
-                                        font.family: AppleTheme.fontMono
-                                        font.pixelSize: 11
-                                        color: AppleTheme.textSecondary
-                                        text: "Tool: " + model.name + " (" + toolPane.tid + ")\nSource: " + model.qmlSource
-                                    }
-                                    RowLayout {
-                                        spacing: 8
-                                        AppleButton {
-                                            variant: "primary"
-                                            text: "Reload Plugin"
-                                            visible: !toolPane.isBuiltin
-                                            onClicked: if (typeof pluginManager !== "undefined" && pluginManager) pluginManager.reloadPlugin(toolPane.tid)
-                                        }
-                                        AppleButton {
-                                            variant: "danger"
-                                            text: "Uninstall"
-                                            visible: !toolPane.isBuiltin
-                                            onClicked: if (typeof pluginManager !== "undefined" && pluginManager) pluginManager.uninstallPlugin(toolPane.tid)
+                                // Error Boundary for external QML plugins (prevents broken plugin from crashing Workbench Shell)
+                                Rectangle {
+                                    anchors.fill: parent
+                                    visible: pageLoader.active && pageLoader.status === Loader.Error
+                                    color: AppleTheme.windowBg
+
+                                    AppleCard {
+                                        anchors.centerIn: parent
+                                        width: Math.min(parent.width - 48, 520)
+                                        implicitHeight: errCol.implicitHeight + 36
+
+                                        ColumnLayout {
+                                            id: errCol
+                                            anchors.fill: parent
+                                            anchors.margins: 18
+                                            spacing: 10
+
+                                            Label {
+                                                text: "Plugin Page Failed to Load"
+                                                font.family: AppleTheme.fontDisplay
+                                                font.pixelSize: 16
+                                                font.weight: Font.DemiBold
+                                                color: AppleTheme.danger
+                                            }
+                                            Label {
+                                                Layout.fillWidth: true
+                                                wrapMode: Text.Wrap
+                                                font.family: AppleTheme.fontMono
+                                                font.pixelSize: 11
+                                                color: AppleTheme.textSecondary
+                                                text: "Tool: " + model.name + " (" + toolPane.tid + ")\nSource: " + model.qmlSource
+                                            }
+                                            RowLayout {
+                                                spacing: 8
+                                                AppleButton {
+                                                    variant: "primary"
+                                                    text: "Reload Plugin"
+                                                    visible: !toolPane.isBuiltin
+                                                    onClicked: if (typeof pluginManager !== "undefined" && pluginManager) pluginManager.reloadPlugin(toolPane.tid)
+                                                }
+                                                AppleButton {
+                                                    variant: "danger"
+                                                    text: "Uninstall"
+                                                    visible: !toolPane.isBuiltin
+                                                    onClicked: if (typeof pluginManager !== "undefined" && pluginManager) pluginManager.uninstallPlugin(toolPane.tid)
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -1060,7 +1261,7 @@ ApplicationWindow {
             }
 
             Label {
-                text: "Version " + (typeof appVersion !== "undefined" ? appVersion : "4.2.2")
+                text: "Version " + (typeof appVersion !== "undefined" ? appVersion : "4.2.3")
                 font.pixelSize: 12
                 color: AppleTheme.textSecondary
                 Layout.alignment: Qt.AlignHCenter

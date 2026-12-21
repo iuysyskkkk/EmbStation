@@ -8,6 +8,7 @@ Rectangle {
     property var registry
     property string activeToolId: ""
     property string secondaryToolId: ""
+    property string focusedToolId: ""
     property bool splitEnabled: false
     property bool collapsed: false
     readonly property real collapsedWidth: 50
@@ -116,8 +117,9 @@ Rectangle {
 
             delegate: Rectangle {
                 id: navItem
-                readonly property bool isSelected: sidebar.activeToolId === model.toolId
+                readonly property bool isPrimary: sidebar.activeToolId === model.toolId
                 readonly property bool isSecondary: sidebar.splitEnabled && sidebar.secondaryToolId === model.toolId
+                readonly property bool isSelected: ((sidebar.focusedToolId !== "" ? sidebar.focusedToolId : sidebar.activeToolId) === model.toolId)
 
                 width: toolList.width
                 height: sidebar.compactVisual ? 36 : 40
@@ -203,11 +205,12 @@ Rectangle {
                                 Layout.fillWidth: true
                             }
                             Label {
-                                visible: navItem.isSecondary
-                                text: "2"
+                                visible: sidebar.splitEnabled && (navItem.isPrimary || navItem.isSecondary)
+                                text: navItem.isPrimary ? "1" : "2"
+                                font.family: AppleTheme.fontMono
                                 font.pixelSize: 9
                                 font.bold: true
-                                color: AppleTheme.accent
+                                color: navItem.isSelected ? AppleTheme.accent : AppleTheme.textTertiary
                                 padding: 2
                             }
                         }

@@ -2,6 +2,14 @@
 
 All notable changes to **EmbStation (Embedded Workstation)** are documented in this file.
 
+## [v4.2.3] - 2026-12-21
+
+### Bug Fixes
+- **Split View Dual Headers & Steady Pane Behavior (`main.qml`)**:
+  - Fixed Split View pane ordering using explicit `primarySlot` (left) and `secondarySlot` (right) containers with live-tool reparenting so primary is always left and Side Pane is always right regardless of `toolRegistry` index order.
+  - Top bar now displays both left and right pane titles aligned directly with the SplitView divider in real time.
+  - Clicking a tool in the left sidebar that is already open in the right split pane now switches active pane focus (`focusedSplitPane`) with sidebar highlight, top-bar accent underline, and a crisp focus-ring pulse — without flipping left/right panes. Also fixed `Side Pane` ComboBox selection sync when switching primary tools.
+
 ## [v4.2.2] - 2026-12-21
 
 ### Bug Fixes

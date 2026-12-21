@@ -47,6 +47,9 @@ class SshViewModel : public QObject
     Q_PROPERTY(bool sftpBusy READ sftpBusy NOTIFY sftpStateChanged)
     Q_PROPERTY(QString sftpStatusText READ sftpStatusText NOTIFY sftpStateChanged)
     Q_PROPERTY(QString sftpCurrentPath READ sftpCurrentPath NOTIFY sftpPathChanged)
+    Q_PROPERTY(QString sftpHomePath READ sftpHomePath NOTIFY sftpPathChanged)
+    Q_PROPERTY(bool sftpCanGoBack READ sftpCanGoBack NOTIFY sftpPathChanged)
+    Q_PROPERTY(bool sftpCanGoForward READ sftpCanGoForward NOTIFY sftpPathChanged)
     Q_PROPERTY(QVariantList sftpEntries READ sftpEntries NOTIFY sftpEntriesChanged)
     Q_PROPERTY(QString sftpLocalDir READ sftpLocalDir WRITE setSftpLocalDir NOTIFY sftpLocalDirChanged)
 
@@ -83,6 +86,9 @@ public:
     bool sftpBusy() const { return m_sftpBusy; }
     QString sftpStatusText() const { return m_sftpStatusText; }
     QString sftpCurrentPath() const { return m_sftpCurrentPath; }
+    QString sftpHomePath() const { return m_sftpHomePath; }
+    bool sftpCanGoBack() const { return m_sftpHistoryIndex > 0; }
+    bool sftpCanGoForward() const { return m_sftpHistoryIndex >= 0 && m_sftpHistoryIndex < m_sftpHistory.size() - 1; }
     QVariantList sftpEntries() const { return m_sftpEntries; }
     QString sftpLocalDir() const { return m_sftpLocalDir; }
     void setSftpLocalDir(const QString &dir);
@@ -115,8 +121,14 @@ public:
     Q_INVOKABLE void sftpNavigate(const QString &remotePath);
     Q_INVOKABLE void sftpRefresh();
     Q_INVOKABLE void sftpGoUp();
+    Q_INVOKABLE void sftpGoBack();
+    Q_INVOKABLE void sftpGoForward();
+    Q_INVOKABLE void sftpGoHome();
     Q_INVOKABLE void sftpMakeDir(const QString &dirName);
+    Q_INVOKABLE void sftpRename(const QString &oldName, const QString &newName);
     Q_INVOKABLE void sftpDelete(const QString &name, bool isDir);
+    Q_INVOKABLE void sftpCopyRemotePath(const QString &name) const;
+    Q_INVOKABLE void sftpStartNativeDrag(const QString &name, qint64 sizeBytes, bool isDir);
     Q_INVOKABLE void sftpUploadUrls(const QStringList &urlsOrPaths);
     Q_INVOKABLE void sftpPickAndUpload();
     Q_INVOKABLE void sftpDownload(const QString &name, bool isDir);
@@ -218,6 +230,10 @@ private:
     bool m_sftpBusy = false;
     QString m_sftpStatusText;
     QString m_sftpCurrentPath = QStringLiteral("/");
+    QString m_sftpHomePath;
+    QStringList m_sftpHistory;
+    int m_sftpHistoryIndex = -1;
+    bool m_sftpNavigatingHistory = false;
     QVariantList m_sftpEntries;
     QString m_sftpLocalDir;
 

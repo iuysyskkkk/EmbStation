@@ -2,6 +2,7 @@
 #include "core/ClipboardHelper.h"
 #include "core/ExportService.h"
 #include "core/ProtocolUtils.h"
+#include "transport/NativeFileDrag.h"
 
 #include <QDateTime>
 #include <QDesktopServices>
@@ -14,6 +15,7 @@
 #include <QSettings>
 #include <QStandardPaths>
 #include <QUrl>
+#include <QUuid>
 
 namespace {
 QString sshNowTimestamp()
@@ -52,12 +54,29 @@ SshViewModel::SshViewModel(ExportService *exportService,
     connect(&m_sftpClient, &SftpClient::connectedChanged, this, [this](bool ready) {
         if (!ready) {
             m_sftpEntries.clear();
+            m_sftpHomePath.clear();
+            m_sftpHistory.clear();
+            m_sftpHistoryIndex = -1;
             emit sftpEntriesChanged();
+            emit sftpPathChanged();
         }
         emit sftpStateChanged();
     });
     connect(&m_sftpClient, &SftpClient::currentPathChanged, this, [this](const QString &p) {
         m_sftpCurrentPath = p;
+        if (m_sftpHomePath.isEmpty())
+            m_sftpHomePath = p;
+        if (!m_sftpNavigatingHistory) {
+            if (m_sftpHistoryIndex < m_sftpHistory.size() - 1)
+                m_sftpHistory.resize(m_sftpHistoryIndex + 1);
+            if (m_sftpHistory.isEmpty() || m_sftpHistory.last() != p) {
+                m_sftpHistory.push_back(p);
+                if (m_sftpHistory.size() > 64)
+                    m_sftpHistory.removeFirst();
+                m_sftpHistoryIndex = m_sftpHistory.size() - 1;
+            }
+        }
+        m_sftpNavigatingHistory = false;
         emit sftpPathChanged();
     });
     connect(&m_sftpClient, &SftpClient::entriesChanged, this, [this](const QVariantList &entries) {
@@ -370,8 +389,90 @@ void SshViewModel::sftpReconnect()
 void SshViewModel::sftpNavigate(const QString &remotePath) { m_sftpClient.listDirectory(remotePath); }
 void SshViewModel::sftpRefresh() { m_sftpClient.listDirectory(QString()); }
 void SshViewModel::sftpGoUp() { m_sftpClient.goUp(); }
+
+void SshViewModel::sftpGoBack()
+{
+    if (!sftpCanGoBack())
+        return;
+    --m_sftpHistoryIndex;
+    m_sftpNavigatingHistory = true;
+    emit sftpPathChanged();
+    m_sftpClient.listDirectory(m_sftpHistory.at(m_sftpHistoryIndex));
+}
+
+void SshViewModel::sftpGoForward()
+{
+    if (!sftpCanGoForward())
+        return;
+    ++m_sftpHistoryIndex;
+    m_sftpNavigatingHistory = true;
+    emit sftpPathChanged();
+    m_sftpClient.listDirectory(m_sftpHistory.at(m_sftpHistoryIndex));
+}
+
+void SshViewModel::sftpGoHome()
+{
+    if (!m_sftpHomePath.isEmpty())
+        m_sftpClient.listDirectory(m_sftpHomePath);
+}
+
 void SshViewModel::sftpMakeDir(const QString &dirName) { m_sftpClient.makeDirectory(dirName); }
+void SshViewModel::sftpRename(const QString &oldName, const QString &newName) { m_sftpClient.renameEntry(oldName, newName); }
 void SshViewModel::sftpDelete(const QString &name, bool isDir) { m_sftpClient.removeEntry(name, isDir); }
+
+void SshViewModel::sftpCopyRemotePath(const QString &name) const
+{
+    if (!m_clipboard || name.trimmed().isEmpty())
+        return;
+    QString base = m_sftpCurrentPath;
+    if (!base.endsWith(QLatin1Char('/')))
+        base.append(QLatin1Char('/'));
+    m_clipboard->copyText(base + name.trimmed());
+}
+
+void SshViewModel::sftpStartNativeDrag(const QString &name, qint64 sizeBytes, bool isDir)
+{
+    const QString clean = name.trimmed();
+    if (!m_sftpClient.isConnected() || clean.isEmpty())
+        return;
+
+    QString dragErr;
+    if (!isDir) {
+        // Delayed virtual file drag: starts in 0ms; downloads ONLY when user drops onto Desktop/Explorer!
+        const auto outcome = NativeFileDrag::startVirtualFileDrag(
+            clean,
+            sizeBytes,
+            [this, clean](const QString &tempPath, QString *errOut) -> bool {
+                return m_sftpClient.downloadEntryBlocking(clean, false, tempPath, errOut);
+            },
+            &dragErr);
+
+        if (outcome == NativeFileDrag::DragOutcome::Dropped) {
+            emit sftpNotice(true, QStringLiteral("Exported %1").arg(clean), QString());
+            recordLogEntry(SerialLogEntry{ sshNowTimestamp(), QStringLiteral("INFO"), {},
+                                           QStringLiteral("[SFTP] Dragged out %1").arg(clean), false });
+        } else if (outcome == NativeFileDrag::DragOutcome::Failed && !dragErr.isEmpty()) {
+            emit sftpNotice(false, QStringLiteral("Drag export failed: %1").arg(dragErr), QString());
+        }
+    } else {
+        // Folder drag: stage directory recursively into temp dir, then drag via native CF_HDROP
+        const QString stageRoot = QDir::cleanPath(
+            QDir::tempPath() + QStringLiteral("/EmbStation_sftp_drag/")
+            + QUuid::createUuid().toString(QUuid::Id128).left(10));
+        const QString stagedDir = QDir::cleanPath(stageRoot + QLatin1Char('/') + clean);
+        QString err;
+        if (!m_sftpClient.downloadEntryBlocking(clean, true, stagedDir, &err)) {
+            emit sftpNotice(false, QStringLiteral("Folder export failed: %1").arg(err), QString());
+            return;
+        }
+        const auto outcome = NativeFileDrag::startLocalPathDrag(stagedDir, &dragErr);
+        if (outcome == NativeFileDrag::DragOutcome::Dropped) {
+            emit sftpNotice(true, QStringLiteral("Exported folder %1").arg(clean), QString());
+        } else if (outcome == NativeFileDrag::DragOutcome::Failed && !dragErr.isEmpty()) {
+            emit sftpNotice(false, dragErr, QString());
+        }
+    }
+}
 
 void SshViewModel::sftpUploadUrls(const QStringList &urlsOrPaths)
 {

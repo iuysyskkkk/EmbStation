@@ -31,9 +31,11 @@ public:
     void listDirectory(const QString &remotePath = QString());
     void goUp();
     void makeDirectory(const QString &dirName);
+    void renameEntry(const QString &oldName, const QString &newName);
     void removeEntry(const QString &name, bool isDir);
     void uploadLocalPaths(const QStringList &localPaths);
     void downloadRemoteEntry(const QString &name, bool isDir, const QString &localDestDir, const QString &overrideFileName = QString());
+    bool downloadEntryBlocking(const QString &name, bool isDir, const QString &localFullPath, QString *errorOut = nullptr, int timeoutMs = 120000);
 
     static QString detectSftpExecutable();
     static QStringList buildSftpArguments(const QVariantMap &params);
@@ -47,6 +49,7 @@ signals:
     void entriesChanged(const QVariantList &entries);
     void busyChanged(bool busy, const QString &statusText);
     void transferFinished(bool ok, const QString &message, const QString &localPath);
+    void syncTransferDone(int token, bool ok, const QString &error);
     void errorOccurred(const QString &message);
 
 private:
@@ -56,6 +59,7 @@ private:
         List,
         Cd,
         Mkdir,
+        Rename,
         Remove,
         Upload,
         Download
@@ -68,6 +72,7 @@ private:
         QString targetName;
         QString localPath;
         bool refreshAfter = false;
+        int syncToken = 0;
     };
 
     void enqueueTask(const Task &task);
@@ -87,6 +92,7 @@ private:
     Task m_activeTask;
     bool m_hasActiveTask = false;
     QString m_taskOutputAccum;
+    int m_nextSyncToken = 1;
 
     mutable QMutex m_writeMutex;
     std::thread m_readerThread;

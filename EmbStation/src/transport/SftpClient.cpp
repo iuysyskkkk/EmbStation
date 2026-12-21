@@ -3,10 +3,12 @@
 #include "core/ProtocolUtils.h"
 
 #include <QDir>
+#include <QEventLoop>
 #include <QFileInfo>
 #include <QMetaObject>
 #include <QRegularExpression>
 #include <QStandardPaths>
+#include <QTimer>
 #include <algorithm>
 #include <vector>
 
@@ -506,6 +508,22 @@ void SftpClient::makeDirectory(const QString &dirName)
     });
 }
 
+void SftpClient::renameEntry(const QString &oldName, const QString &newName)
+{
+    const QString src = oldName.trimmed();
+    const QString dst = newName.trimmed();
+    if (!m_ready.load() || src.isEmpty() || dst.isEmpty() || src == dst)
+        return;
+    enqueueTask(Task{
+        TaskKind::Rename,
+        QStringLiteral("rename %1 %2").arg(quoteSftpPath(src, false), quoteSftpPath(dst, false)),
+        QStringLiteral("Renaming %1 -> %2...").arg(src, dst),
+        src + QStringLiteral(" → ") + dst,
+        QString(),
+        true
+    });
+}
+
 void SftpClient::removeEntry(const QString &name, bool isDir)
 {
     const QString clean = name.trimmed();
@@ -598,6 +616,86 @@ void SftpClient::downloadRemoteEntry(const QString &name, bool isDir, const QStr
     });
 }
 
+bool SftpClient::downloadEntryBlocking(const QString &name,
+                                       bool isDir,
+                                       const QString &localFullPath,
+                                       QString *errorOut,
+                                       int timeoutMs)
+{
+    const QString cleanName = name.trimmed();
+    if (!m_ready.load() || cleanName.isEmpty() || localFullPath.trimmed().isEmpty()) {
+        if (errorOut)
+            *errorOut = QStringLiteral("SFTP is not connected");
+        return false;
+    }
+
+    const QFileInfo fi(localFullPath);
+    QDir().mkpath(isDir ? localFullPath : fi.absolutePath());
+
+    const int token = m_nextSyncToken++;
+    bool finished = false;
+    bool succeeded = false;
+    QString errText;
+
+    QEventLoop loop;
+    QMetaObject::Connection c1 = connect(this, &SftpClient::syncTransferDone, &loop,
+        [&](int t, bool ok, const QString &err) {
+            if (t == token) {
+                finished = true;
+                succeeded = ok;
+                errText = err;
+                loop.quit();
+            }
+        });
+    QMetaObject::Connection c2 = connect(this, &SftpClient::connectedChanged, &loop,
+        [&](bool ready) {
+            if (!ready && !finished) {
+                finished = true;
+                succeeded = false;
+                errText = QStringLiteral("SFTP disconnected during transfer");
+                loop.quit();
+            }
+        });
+
+    QTimer timer;
+    timer.setSingleShot(true);
+    connect(&timer, &QTimer::timeout, &loop, [&]() {
+        if (!finished) {
+            finished = true;
+            succeeded = false;
+            errText = QStringLiteral("SFTP download timed out");
+            loop.quit();
+        }
+    });
+    timer.start(qBound(5000, timeoutMs, 600000));
+
+    enqueueTask(Task{
+        TaskKind::Download,
+        QStringLiteral("%1 %2 %3").arg(
+            isDir ? QStringLiteral("get -r") : QStringLiteral("get"),
+            quoteSftpPath(cleanName, false),
+            quoteSftpPath(localFullPath, true)),
+        QStringLiteral("Exporting %1...").arg(cleanName),
+        cleanName,
+        QDir::toNativeSeparators(localFullPath),
+        false,
+        token
+    });
+
+    if (!finished)
+        loop.exec(QEventLoop::ExcludeUserInputEvents);
+
+    disconnect(c1);
+    disconnect(c2);
+
+    if (!succeeded) {
+        if (errorOut)
+            *errorOut = errText.isEmpty() ? QStringLiteral("Download failed") : errText;
+        return false;
+    }
+    return QFileInfo::exists(localFullPath);
+}
+
 void SftpClient::enqueueTask(const Task &task)
 {
     m_taskQueue.enqueue(task);
@@ -664,6 +762,13 @@ void SftpClient::handleTaskFinished(const Task &task, const QString &rawOutput)
             emit errorOccurred(errLine);
         break;
     }
+    case TaskKind::Rename: {
+        if (hasErr)
+            emit errorOccurred(errLine);
+        else
+            emit transferFinished(true, QStringLiteral("Renamed %1").arg(task.targetName), QString());
+        break;
+    }
     case TaskKind::Remove: {
         if (hasErr)
             emit errorOccurred(errLine);
@@ -679,10 +784,14 @@ void SftpClient::handleTaskFinished(const Task &task, const QString &rawOutput)
         break;
     }
     case TaskKind::Download: {
-        if (hasErr)
-            emit transferFinished(false, QStringLiteral("Download failed (%1): %2").arg(task.targetName, errLine), QString());
-        else
-            emit transferFinished(true, QStringLiteral("Downloaded %1").arg(task.targetName), task.localPath);
+        if (task.syncToken > 0) {
+            emit syncTransferDone(task.syncToken, !hasErr, hasErr ? errLine : QString());
+        } else {
+            if (hasErr)
+                emit transferFinished(false, QStringLiteral("Download failed (%1): %2").arg(task.targetName, errLine), QString());
+            else
+                emit transferFinished(true, QStringLiteral("Downloaded %1").arg(task.targetName), task.localPath);
+        }
         break;
     }
     case TaskKind::None:

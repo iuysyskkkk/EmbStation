@@ -29,6 +29,7 @@ SOURCES += \
     src/transport/UsbTransports.cpp \
     src/transport/SshTransport.cpp \
     src/transport/SftpClient.cpp \
+    src/transport/NativeFileDrag.cpp \
     src/transport/TerminalSessionStore.cpp \
     src/tools/ble/GattUuidRegistry.cpp \
     src/tools/ble/BleAdvParser.cpp \
@@ -68,6 +69,7 @@ HEADERS += \
     src/transport/UsbTransports.h \
     src/transport/SshTransport.h \
     src/transport/SftpClient.h \
+    src/transport/NativeFileDrag.h \
     src/transport/TerminalSessionStore.h \
     src/tools/ble/GattUuidRegistry.h \
     src/tools/ble/BleAdvParser.h \

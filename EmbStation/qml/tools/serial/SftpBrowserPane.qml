@@ -4,23 +4,75 @@ import QtQuick.Layouts
 import AppleTheme 1.0
 import "qrc:/components"
 
-// MobaXterm-style collapsible SFTP File Browser paired with the active SSH session.
-// Supports Windows Explorer drag-and-drop upload (files & folders) and drag-to-local / 1-click download.
+// MobaXterm-style SFTP File Browser paired with SSH Terminal.
+// - Drag files/folders FROM Windows Explorer onto list to upload.
+// - Drag any remote file/folder OUT of list directly onto Desktop or ANY Windows Explorer folder!
+// - Full Back/Forward/Up/Home/Refresh navigation, clickable breadcrumbs, double-click,
+//   inline Rename/New Folder/Delete confirmation, dotfile toggle, filter, and right-click menu.
 Rectangle {
     id: sftpPane
 
     property var serialApp: null
-    property var draggingEntry: null
+    property string selectedName: ""
+    property var selectedEntry: null
+    property bool editingPath: false
     property bool newDirVisible: false
+    property bool renameVisible: false
+    property string pendingDeleteName: ""
+    property bool pendingDeleteIsDir: false
+    property bool showHiddenFiles: true
+    property string filterText: ""
 
     signal closeRequested()
 
     readonly property bool sftpReady: !!serialApp && serialApp.sftpConnected
     readonly property bool sftpBusy: !!serialApp && serialApp.sftpBusy
     readonly property string currentPath: serialApp ? serialApp.sftpCurrentPath : "/"
-    readonly property var entries: serialApp ? serialApp.sftpEntries : []
-    readonly property string localDir: serialApp ? serialApp.sftpLocalDir : ""
+    readonly property var rawEntries: serialApp ? serialApp.sftpEntries : []
     readonly property string statusText: serialApp ? serialApp.sftpStatusText : ""
+    readonly property bool canGoBack: !!serialApp && serialApp.sftpCanGoBack
+    readonly property bool canGoForward: !!serialApp && serialApp.sftpCanGoForward
+
+    readonly property var pathBreadcrumbs: {
+        var p = currentPath || "/"
+        var out = [{ label: "/", fullPath: "/" }]
+        if (p === "/") return out
+        var parts = p.split("/")
+        var acc = ""
+        for (var i = 0; i < parts.length; ++i) {
+            if (parts[i] === "") continue
+            acc += "/" + parts[i]
+            out.push({ label: parts[i], fullPath: acc })
+        }
+        return out
+    }
+
+    readonly property var displayEntries: {
+        var list = rawEntries || []
+        var kw = (filterText || "").trim().toLowerCase()
+        var out = []
+        if (sftpReady && currentPath !== "/" && kw === "") {
+            out.push({
+                name: "..",
+                isParentRow: true,
+                isDir: true,
+                isSymlink: false,
+                size: 0,
+                sizeText: "UP",
+                modified: "",
+                permissions: ""
+            })
+        }
+        for (var i = 0; i < list.length; ++i) {
+            var e = list[i]
+            if (!showHiddenFiles && e.name && e.name.charAt(0) === ".")
+                continue
+            if (kw !== "" && (!e.name || e.name.toLowerCase().indexOf(kw) === -1))
+                continue
+            out.push(e)
+        }
+        return out
+    }
 
     radius: AppleTheme.radiusMd
     color: AppleTheme.surfaceSubtle
@@ -29,146 +81,337 @@ Rectangle {
     clip: true
 
     onCurrentPathChanged: {
-        if (!pathField.activeFocus)
+        selectedName = ""
+        selectedEntry = null
+        renameVisible = false
+        pendingDeleteName = ""
+        if (!editingPath)
             pathField.text = currentPath
+    }
+
+    function selectEntry(entry) {
+        if (!entry || entry.isParentRow) {
+            selectedName = ""
+            selectedEntry = null
+            return
+        }
+        selectedName = entry.name
+        selectedEntry = entry
+    }
+
+    function openEntry(entry) {
+        if (!serialApp || !sftpReady || !entry) return
+        if (entry.isParentRow) {
+            serialApp.sftpGoUp()
+        } else if (entry.isDir || entry.isSymlink) {
+            serialApp.sftpNavigate(entry.name)
+        } else {
+            serialApp.sftpDownload(entry.name, false)
+        }
+    }
+
+    function beginRenameSelected() {
+        if (!selectedEntry || selectedEntry.isParentRow || !sftpReady) return
+        newDirVisible = false
+        pendingDeleteName = ""
+        renameVisible = true
+        renameField.text = selectedEntry.name
+        renameField.selectAll()
+        renameField.forceActiveFocus()
+    }
+
+    function beginDeleteEntry(entry) {
+        if (!entry || entry.isParentRow || !sftpReady) return
+        newDirVisible = false
+        renameVisible = false
+        pendingDeleteName = entry.name
+        pendingDeleteIsDir = !!entry.isDir
     }
 
     ColumnLayout {
         anchors.fill: parent
-        anchors.margins: 8
-        spacing: 6
+        anchors.margins: 7
+        spacing: 5
 
-        // ── Header Toolbar ─────────────────────────────────────────────
+        // ── 1. Navigation Bar (Back · Forward · Up · Home · Refresh · Close) ─
         RowLayout {
             Layout.fillWidth: true
             Layout.fillHeight: false
-            Layout.maximumHeight: 26
-            spacing: 4
+            Layout.maximumHeight: 24
+            spacing: 3
 
             Rectangle {
-                Layout.preferredWidth: 8
-                Layout.preferredHeight: 8
-                radius: 4
+                Layout.preferredWidth: 7
+                Layout.preferredHeight: 7
+                radius: 3.5
                 color: sftpReady
                        ? (sftpBusy ? AppleTheme.warning : AppleTheme.success)
                        : (sftpBusy ? AppleTheme.warning : AppleTheme.textTertiary)
             }
-
             Label {
                 text: "SFTP"
-                font.pixelSize: 12
+                font.pixelSize: 11
                 font.bold: true
                 color: AppleTheme.textPrimary
             }
 
-            Item { Layout.fillWidth: true }
+            Item { Layout.preferredWidth: 4 }
 
             AppleButton {
-                variant: "ghost"
-                pill: false
-                Layout.preferredWidth: 24
-                implicitHeight: 24
-                text: "↑"
-                enabled: sftpReady && !sftpBusy
-                ToolTip.visible: hovered
-                ToolTip.text: "Parent directory (..)"
+                variant: "ghost"; pill: false; Layout.preferredWidth: 22; implicitHeight: 22; font.pixelSize: 11
+                text: "←"; enabled: sftpReady && canGoBack && !sftpBusy
+                ToolTip.visible: hovered; ToolTip.text: "Back"
+                onClicked: if (serialApp) serialApp.sftpGoBack()
+            }
+            AppleButton {
+                variant: "ghost"; pill: false; Layout.preferredWidth: 22; implicitHeight: 22; font.pixelSize: 11
+                text: "→"; enabled: sftpReady && canGoForward && !sftpBusy
+                ToolTip.visible: hovered; ToolTip.text: "Forward"
+                onClicked: if (serialApp) serialApp.sftpGoForward()
+            }
+            AppleButton {
+                variant: "ghost"; pill: false; Layout.preferredWidth: 22; implicitHeight: 22; font.pixelSize: 11
+                text: "↑"; enabled: sftpReady && currentPath !== "/" && !sftpBusy
+                ToolTip.visible: hovered; ToolTip.text: "Parent directory (..)"
                 onClicked: if (serialApp) serialApp.sftpGoUp()
             }
             AppleButton {
-                variant: "ghost"
-                pill: false
-                Layout.preferredWidth: 24
-                implicitHeight: 24
-                text: "↻"
-                enabled: !!serialApp && serialApp.connected
-                ToolTip.visible: hovered
-                ToolTip.text: sftpReady ? "Refresh file list" : "Reconnect SFTP"
+                variant: "ghost"; pill: false; Layout.preferredWidth: 22; implicitHeight: 22; font.pixelSize: 11
+                text: "⌂"; enabled: sftpReady && !sftpBusy
+                ToolTip.visible: hovered; ToolTip.text: "Home directory"
+                onClicked: if (serialApp) serialApp.sftpGoHome()
+            }
+            AppleButton {
+                variant: "ghost"; pill: false; Layout.preferredWidth: 22; implicitHeight: 22; font.pixelSize: 11
+                text: "↻"; enabled: !!serialApp && serialApp.connected
+                ToolTip.visible: hovered; ToolTip.text: sftpReady ? "Refresh" : "Reconnect SFTP"
                 onClicked: {
                     if (!serialApp) return
                     if (sftpReady) serialApp.sftpRefresh()
                     else serialApp.sftpReconnect()
                 }
             }
+
+            Item { Layout.fillWidth: true }
+
             AppleButton {
-                variant: "ghost"
-                pill: false
-                Layout.preferredWidth: 34
-                implicitHeight: 24
-                font.pixelSize: 10
-                text: "+Dir"
-                active: newDirVisible
-                enabled: sftpReady && !sftpBusy
-                ToolTip.visible: hovered
-                ToolTip.text: "Create new remote folder"
+                variant: "ghost"; pill: false; Layout.preferredWidth: 22; implicitHeight: 22; font.pixelSize: 12
+                text: "×"
+                ToolTip.visible: hovered; ToolTip.text: "Hide SFTP browser"
+                onClicked: sftpPane.closeRequested()
+            }
+        }
+
+        // ── 2. Clickable Breadcrumb / Editable Path Bar ────────────────────
+        Rectangle {
+            Layout.fillWidth: true
+            Layout.fillHeight: false
+            Layout.preferredHeight: 26
+            Layout.maximumHeight: 26
+            radius: AppleTheme.radiusSm
+            color: editingPath ? AppleTheme.inputFocusBg : AppleTheme.inputBg
+            border.width: editingPath ? 2 : 1
+            border.color: editingPath ? AppleTheme.accent : AppleTheme.hairline
+
+            // Breadcrumb Mode
+            RowLayout {
+                anchors.fill: parent
+                anchors.leftMargin: 6
+                anchors.rightMargin: 4
+                spacing: 2
+                visible: !editingPath
+
+                Flickable {
+                    id: crumbFlick
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    contentWidth: crumbRow.implicitWidth
+                    contentHeight: height
+                    clip: true
+                    flickableDirection: Flickable.HorizontalFlick
+                    onContentWidthChanged: {
+                        if (contentWidth > width)
+                            contentX = contentWidth - width
+                        else
+                            contentX = 0
+                    }
+
+                    Row {
+                        id: crumbRow
+                        anchors.verticalCenter: parent.verticalCenter
+                        spacing: 1
+
+                        Repeater {
+                            model: sftpPane.pathBreadcrumbs
+                            delegate: Row {
+                                spacing: 1
+                                Label {
+                                    visible: index > 1
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: "›"
+                                    font.pixelSize: 11
+                                    color: AppleTheme.textTertiary
+                                }
+                                Rectangle {
+                                    implicitWidth: crumbLbl.implicitWidth + 8
+                                    height: 20
+                                    radius: 4
+                                    color: crumbMouse.containsMouse ? AppleTheme.surfaceHover : "transparent"
+                                    Label {
+                                        id: crumbLbl
+                                        anchors.centerIn: parent
+                                        text: modelData.label
+                                        font.family: AppleTheme.fontMono
+                                        font.pixelSize: 11
+                                        font.bold: index === sftpPane.pathBreadcrumbs.length - 1
+                                        color: index === sftpPane.pathBreadcrumbs.length - 1
+                                               ? AppleTheme.textPrimary
+                                               : AppleTheme.textSecondary
+                                    }
+                                    MouseArea {
+                                        id: crumbMouse
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: if (serialApp && sftpReady) serialApp.sftpNavigate(modelData.fullPath)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                AppleButton {
+                    variant: "ghost"; pill: false; Layout.preferredWidth: 20; implicitHeight: 20; font.pixelSize: 10
+                    text: "✎"; enabled: sftpReady
+                    ToolTip.visible: hovered; ToolTip.text: "Type remote path manually"
+                    onClicked: {
+                        editingPath = true
+                        pathField.text = currentPath
+                        pathField.selectAll()
+                        pathField.forceActiveFocus()
+                    }
+                }
+            }
+
+            // Direct Path Edit Mode
+            RowLayout {
+                anchors.fill: parent
+                anchors.leftMargin: 6
+                anchors.rightMargin: 4
+                spacing: 4
+                visible: editingPath
+
+                TextField {
+                    id: pathField
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    leftPadding: 0; rightPadding: 0; topPadding: 0; bottomPadding: 0
+                    verticalAlignment: TextInput.AlignVCenter
+                    font.family: AppleTheme.fontMono
+                    font.pixelSize: 11
+                    color: AppleTheme.textPrimary
+                    selectByMouse: true
+                    background: null
+                    onAccepted: {
+                        editingPath = false
+                        if (serialApp && text.trim() !== "")
+                            serialApp.sftpNavigate(text.trim())
+                    }
+                    Keys.onEscapePressed: editingPath = false
+                    onActiveFocusChanged: if (!activeFocus) editingPath = false
+                }
+                AppleButton {
+                    variant: "tinted"; Layout.preferredWidth: 30; implicitHeight: 20; font.pixelSize: 10
+                    text: "Go"
+                    onClicked: {
+                        editingPath = false
+                        if (serialApp && pathField.text.trim() !== "")
+                            serialApp.sftpNavigate(pathField.text.trim())
+                    }
+                }
+            }
+        }
+
+        // ── 3. MobaXterm Action Toolbar (Upload · Download · +Dir · Rename · Del · .* · Filter) ─
+        RowLayout {
+            Layout.fillWidth: true
+            Layout.fillHeight: false
+            Layout.maximumHeight: 24
+            spacing: 3
+
+            AppleButton {
+                variant: "tinted"; Layout.preferredWidth: 26; implicitHeight: 22; font.pixelSize: 11
+                text: "↑"; enabled: sftpReady && !sftpBusy
+                ToolTip.visible: hovered; ToolTip.text: "Upload file (or drag from Explorer)"
+                onClicked: if (serialApp) serialApp.sftpPickAndUpload()
+            }
+            AppleButton {
+                variant: "secondary"; Layout.preferredWidth: 26; implicitHeight: 22; font.pixelSize: 11
+                text: "↓"; enabled: sftpReady && !sftpBusy && !!selectedEntry
+                ToolTip.visible: hovered; ToolTip.text: "Download selected (Shift+click: Save As…)"
                 onClicked: {
+                    if (!serialApp || !selectedEntry) return
+                    if (Qt.application.keyboardModifiers & Qt.ShiftModifier)
+                        serialApp.sftpDownloadAs(selectedEntry.name, !!selectedEntry.isDir)
+                    else
+                        serialApp.sftpDownload(selectedEntry.name, !!selectedEntry.isDir)
+                }
+            }
+            AppleButton {
+                variant: "secondary"; Layout.preferredWidth: 32; implicitHeight: 22; font.pixelSize: 10
+                text: "+Dir"; active: newDirVisible; enabled: sftpReady && !sftpBusy
+                ToolTip.visible: hovered; ToolTip.text: "Create new remote folder"
+                onClicked: {
+                    renameVisible = false
+                    pendingDeleteName = ""
                     newDirVisible = !newDirVisible
                     if (newDirVisible) newDirField.forceActiveFocus()
                 }
             }
             AppleButton {
-                variant: "tinted"
-                Layout.preferredWidth: 54
-                implicitHeight: 24
-                font.pixelSize: 10
-                text: "Upload"
-                enabled: sftpReady && !sftpBusy
-                ToolTip.visible: hovered
-                ToolTip.text: "Pick a file to upload (or drag & drop files/folders from Explorer)"
-                onClicked: if (serialApp) serialApp.sftpPickAndUpload()
+                variant: "secondary"; Layout.preferredWidth: 24; implicitHeight: 22; font.pixelSize: 10
+                text: "✎"; active: renameVisible; enabled: sftpReady && !sftpBusy && !!selectedEntry
+                ToolTip.visible: hovered; ToolTip.text: "Rename selected item"
+                onClicked: beginRenameSelected()
             }
             AppleButton {
-                variant: "ghost"
-                pill: false
-                Layout.preferredWidth: 22
-                implicitHeight: 24
-                text: "×"
-                ToolTip.visible: hovered
-                ToolTip.text: "Hide SFTP panel"
-                onClicked: sftpPane.closeRequested()
+                variant: "secondary"; Layout.preferredWidth: 24; implicitHeight: 22; font.pixelSize: 11
+                text: "×"; enabled: sftpReady && !sftpBusy && !!selectedEntry
+                ToolTip.visible: hovered; ToolTip.text: "Delete selected item"
+                onClicked: beginDeleteEntry(selectedEntry)
             }
-        }
-
-        // ── Remote Path Navigation Bar ─────────────────────────────────
-        RowLayout {
-            Layout.fillWidth: true
-            Layout.fillHeight: false
-            Layout.maximumHeight: 28
-            spacing: 4
+            AppleButton {
+                variant: "ghost"; pill: false; Layout.preferredWidth: 24; implicitHeight: 22; font.pixelSize: 10
+                text: ".*"; active: showHiddenFiles
+                ToolTip.visible: hovered; ToolTip.text: showHiddenFiles ? "Hide hidden dotfiles" : "Show hidden dotfiles"
+                onClicked: showHiddenFiles = !showHiddenFiles
+            }
 
             AppleTextField {
-                id: pathField
+                id: filterField
                 Layout.fillWidth: true
-                implicitHeight: 26
-                text: sftpPane.currentPath
-                enabled: sftpReady
-                font.family: AppleTheme.fontMono
-                font.pixelSize: 11
-                placeholderText: "/path/to/dir"
-                onAccepted: if (serialApp && text.trim() !== "") serialApp.sftpNavigate(text.trim())
-            }
-            AppleButton {
-                variant: "secondary"
-                Layout.preferredWidth: 34
-                implicitHeight: 26
+                implicitHeight: 22
                 font.pixelSize: 10
-                text: "Go"
-                enabled: sftpReady && !sftpBusy
-                onClicked: if (serialApp && pathField.text.trim() !== "") serialApp.sftpNavigate(pathField.text.trim())
+                placeholderText: "Filter..."
+                text: filterText
+                onTextChanged: filterText = text
             }
         }
 
-        // ── Inline New Folder Input ────────────────────────────────────
+        // ── Inline New Folder Bar ──────────────────────────────────────────
         RowLayout {
             visible: newDirVisible && sftpReady
             Layout.fillWidth: true
             Layout.fillHeight: false
-            Layout.maximumHeight: 28
+            Layout.maximumHeight: 26
             spacing: 4
 
             AppleTextField {
                 id: newDirField
                 Layout.fillWidth: true
-                implicitHeight: 26
+                implicitHeight: 24
+                font.pixelSize: 11
                 placeholderText: "New folder name..."
                 onAccepted: {
                     if (serialApp && text.trim() !== "") {
@@ -177,13 +420,10 @@ Rectangle {
                         newDirVisible = false
                     }
                 }
+                Keys.onEscapePressed: newDirVisible = false
             }
             AppleButton {
-                variant: "primary"
-                Layout.preferredWidth: 52
-                implicitHeight: 26
-                font.pixelSize: 10
-                text: "Create"
+                variant: "primary"; Layout.preferredWidth: 48; implicitHeight: 24; font.pixelSize: 10; text: "Create"
                 onClicked: {
                     if (serialApp && newDirField.text.trim() !== "") {
                         serialApp.sftpMakeDir(newDirField.text.trim())
@@ -194,7 +434,77 @@ Rectangle {
             }
         }
 
-        // ── Remote File List + Windows Explorer Drag-to-Upload DropArea ──
+        // ── Inline Rename Bar ──────────────────────────────────────────────
+        RowLayout {
+            visible: renameVisible && sftpReady && !!selectedEntry
+            Layout.fillWidth: true
+            Layout.fillHeight: false
+            Layout.maximumHeight: 26
+            spacing: 4
+
+            AppleTextField {
+                id: renameField
+                Layout.fillWidth: true
+                implicitHeight: 24
+                font.pixelSize: 11
+                placeholderText: "New name..."
+                onAccepted: {
+                    if (serialApp && selectedEntry && text.trim() !== "" && text.trim() !== selectedEntry.name)
+                        serialApp.sftpRename(selectedEntry.name, text.trim())
+                    renameVisible = false
+                }
+                Keys.onEscapePressed: renameVisible = false
+            }
+            AppleButton {
+                variant: "primary"; Layout.preferredWidth: 50; implicitHeight: 24; font.pixelSize: 10; text: "Rename"
+                onClicked: {
+                    if (serialApp && selectedEntry && renameField.text.trim() !== "" && renameField.text.trim() !== selectedEntry.name)
+                        serialApp.sftpRename(selectedEntry.name, renameField.text.trim())
+                    renameVisible = false
+                }
+            }
+        }
+
+        // ── Inline Safe Delete Confirmation Bar ────────────────────────────
+        Rectangle {
+            visible: pendingDeleteName !== "" && sftpReady
+            Layout.fillWidth: true
+            Layout.fillHeight: false
+            Layout.preferredHeight: 28
+            Layout.maximumHeight: 28
+            radius: AppleTheme.radiusSm
+            color: AppleTheme.dangerTint
+            border.width: 1
+            border.color: AppleTheme.danger
+
+            RowLayout {
+                anchors.fill: parent
+                anchors.leftMargin: 8
+                anchors.rightMargin: 4
+                spacing: 4
+                Label {
+                    Layout.fillWidth: true
+                    text: "Delete '" + pendingDeleteName + "'?"
+                    font.pixelSize: 11
+                    font.bold: true
+                    color: AppleTheme.danger
+                    elide: Text.ElideRight
+                }
+                AppleButton {
+                    variant: "danger"; Layout.preferredWidth: 48; implicitHeight: 20; font.pixelSize: 10; text: "Delete"
+                    onClicked: {
+                        if (serialApp) serialApp.sftpDelete(pendingDeleteName, pendingDeleteIsDir)
+                        pendingDeleteName = ""
+                    }
+                }
+                AppleButton {
+                    variant: "ghost"; pill: false; Layout.preferredWidth: 22; implicitHeight: 20; text: "×"
+                    onClicked: pendingDeleteName = ""
+                }
+            }
+        }
+
+        // ── 4. Remote File List (Explorer Drop Upload + Native OS Drag-Out Download) ─
         Rectangle {
             id: fileListBox
             Layout.fillWidth: true
@@ -209,7 +519,7 @@ Rectangle {
                 id: fileListView
                 anchors.fill: parent
                 anchors.margins: 3
-                model: sftpPane.entries
+                model: sftpPane.displayEntries
                 spacing: 1
                 clip: true
                 boundsBehavior: Flickable.StopAtBounds
@@ -218,52 +528,50 @@ Rectangle {
                 delegate: Rectangle {
                     id: rowRect
                     readonly property var entry: modelData
+                    readonly property bool isSelected: !entry.isParentRow && entry.name === sftpPane.selectedName
                     width: fileListView.width - 4
-                    height: 28
+                    height: 27
                     radius: 5
-                    color: rowDragMouse.containsMouse ? AppleTheme.surfaceHover : "transparent"
-
-                    // Lightweight drag proxy for Drag-to-Download onto Local Drop Zone
-                    Item {
-                        id: dragProxy
-                        width: rowRect.width
-                        height: rowRect.height
-                        Drag.active: rowDragMouse.drag.active
-                        Drag.keys: ["embstation/sftp-entry"]
-                        Drag.hotSpot.x: width / 2
-                        Drag.hotSpot.y: height / 2
-                        onXChanged: {}
-                    }
+                    color: isSelected
+                           ? AppleTheme.accentTint
+                           : (rowMouse.containsMouse ? AppleTheme.surfaceHover : "transparent")
 
                     MouseArea {
-                        id: rowDragMouse
+                        id: rowMouse
                         anchors.fill: parent
                         hoverEnabled: true
+                        acceptedButtons: Qt.LeftButton | Qt.RightButton
+                        preventStealing: !entry.isParentRow && sftpReady
                         cursorShape: Qt.PointingHandCursor
-                        drag.target: sftpReady ? dragProxy : null
-                        drag.threshold: 8
-                        onPressed: {
-                            dragProxy.x = 0
-                            dragProxy.y = 0
-                        }
-                        onPositionChanged: {
-                            if (drag.active && sftpPane.draggingEntry !== entry)
-                                sftpPane.draggingEntry = entry
-                        }
-                        onReleased: {
-                            if (drag.active) {
-                                dragProxy.Drag.drop()
-                                dragProxy.x = 0
-                                dragProxy.y = 0
+                        property point pressPos: Qt.point(0, 0)
+                        property bool dragStarted: false
+
+                        onPressed: function(mouse) {
+                            selectEntry(entry)
+                            if (mouse.button === Qt.LeftButton) {
+                                pressPos = Qt.point(mouse.x, mouse.y)
+                                dragStarted = false
+                            } else if (mouse.button === Qt.RightButton && !entry.isParentRow && sftpReady) {
+                                ctxMenu.targetEntry = entry
+                                ctxMenu.popup()
                             }
-                            sftpPane.draggingEntry = null
                         }
-                        onDoubleClicked: {
-                            if (!serialApp || !sftpReady) return
-                            if (entry.isDir || entry.isSymlink)
-                                serialApp.sftpNavigate(entry.name)
-                            else
-                                serialApp.sftpDownload(entry.name, false)
+
+                        onPositionChanged: function(mouse) {
+                            if (!(mouse.buttons & Qt.LeftButton) || dragStarted || entry.isParentRow || !sftpReady || sftpBusy)
+                                return
+                            var dx = mouse.x - pressPos.x
+                            var dy = mouse.y - pressPos.y
+                            if (dx * dx + dy * dy >= 64) {
+                                dragStarted = true
+                                if (serialApp)
+                                    serialApp.sftpStartNativeDrag(entry.name, Number(entry.size) || 0, !!entry.isDir)
+                            }
+                        }
+
+                        onDoubleClicked: function(mouse) {
+                            if (mouse.button === Qt.LeftButton)
+                                openEntry(entry)
                         }
                     }
 
@@ -274,7 +582,8 @@ Rectangle {
                         spacing: 5
 
                         Label {
-                            text: entry.isDir ? "📁" : (entry.isSymlink ? "🔗" : "📄")
+                            text: entry.isParentRow ? "↩"
+                                : (entry.isDir ? "📁" : (entry.isSymlink ? "🔗" : "📄"))
                             font.pixelSize: 12
                             Layout.preferredWidth: 16
                         }
@@ -286,10 +595,12 @@ Rectangle {
                                   : entry.name
                             font.family: AppleTheme.fontMono
                             font.pixelSize: 11
-                            font.weight: entry.isDir ? Font.DemiBold : Font.Normal
-                            color: entry.isDir
-                                   ? AppleTheme.accent
-                                   : (entry.isSymlink ? AppleTheme.purple : AppleTheme.textPrimary)
+                            font.weight: (entry.isDir || isSelected) ? Font.DemiBold : Font.Normal
+                            color: entry.isParentRow
+                                   ? AppleTheme.textSecondary
+                                   : (entry.isDir
+                                      ? AppleTheme.accent
+                                      : (entry.isSymlink ? AppleTheme.purple : AppleTheme.textPrimary))
                             elide: Text.ElideRight
                         }
 
@@ -301,15 +612,10 @@ Rectangle {
                         }
 
                         AppleButton {
-                            visible: rowDragMouse.containsMouse && sftpReady
-                            variant: "ghost"
-                            pill: false
-                            Layout.preferredWidth: 22
-                            implicitHeight: 22
-                            font.pixelSize: 11
+                            visible: rowMouse.containsMouse && sftpReady && !entry.isParentRow
+                            variant: "ghost"; pill: false; Layout.preferredWidth: 20; implicitHeight: 20; font.pixelSize: 11
                             text: "↓"
-                            ToolTip.visible: hovered
-                            ToolTip.text: "Download to local folder (Shift+click: Save As…)"
+                            ToolTip.visible: hovered; ToolTip.text: "Download (or drag row to Desktop / Explorer)"
                             onClicked: {
                                 if (!serialApp) return
                                 if (Qt.application.keyboardModifiers & Qt.ShiftModifier)
@@ -318,20 +624,46 @@ Rectangle {
                                     serialApp.sftpDownload(entry.name, !!entry.isDir)
                             }
                         }
-
-                        AppleButton {
-                            visible: rowDragMouse.containsMouse && sftpReady
-                            variant: "ghost"
-                            pill: false
-                            Layout.preferredWidth: 20
-                            implicitHeight: 22
-                            font.pixelSize: 11
-                            text: "×"
-                            ToolTip.visible: hovered
-                            ToolTip.text: entry.isDir ? "Delete empty folder" : "Delete remote file"
-                            onClicked: if (serialApp) serialApp.sftpDelete(entry.name, !!entry.isDir)
-                        }
                     }
+                }
+            }
+
+            // Right-Click MobaXterm Context Menu
+            Menu {
+                id: ctxMenu
+                property var targetEntry: null
+
+                MenuItem {
+                    text: "Open Folder"
+                    visible: !!ctxMenu.targetEntry && (ctxMenu.targetEntry.isDir || ctxMenu.targetEntry.isSymlink)
+                    height: visible ? implicitHeight : 0
+                    onTriggered: openEntry(ctxMenu.targetEntry)
+                }
+                MenuItem {
+                    text: "Download"
+                    onTriggered: if (serialApp && ctxMenu.targetEntry) serialApp.sftpDownload(ctxMenu.targetEntry.name, !!ctxMenu.targetEntry.isDir)
+                }
+                MenuItem {
+                    text: "Download As…"
+                    onTriggered: if (serialApp && ctxMenu.targetEntry) serialApp.sftpDownloadAs(ctxMenu.targetEntry.name, !!ctxMenu.targetEntry.isDir)
+                }
+                MenuSeparator {}
+                MenuItem {
+                    text: "Rename…"
+                    onTriggered: { selectEntry(ctxMenu.targetEntry); beginRenameSelected() }
+                }
+                MenuItem {
+                    text: "Copy Remote Path"
+                    onTriggered: if (serialApp && ctxMenu.targetEntry) serialApp.sftpCopyRemotePath(ctxMenu.targetEntry.name)
+                }
+                MenuItem {
+                    text: "New Folder…"
+                    onTriggered: { newDirVisible = true; newDirField.forceActiveFocus() }
+                }
+                MenuSeparator {}
+                MenuItem {
+                    text: "Delete"
+                    onTriggered: beginDeleteEntry(ctxMenu.targetEntry)
                 }
             }
 
@@ -353,30 +685,26 @@ Rectangle {
                           : (sftpBusy
                              ? (sftpPane.statusText || "Connecting SFTP...")
                              : (sftpReady
-                                ? "Folder is empty — drop files from Explorer to upload"
-                                : "Waiting for SSH login to start SFTP…"))
+                                ? (filterText !== "" ? "No matching files" : "Empty folder — drop files from Explorer to upload")
+                                : "Waiting for SSH login…"))
                 }
                 AppleButton {
                     visible: !!serialApp && serialApp.connected && !sftpReady && !sftpBusy
                     Layout.alignment: Qt.AlignHCenter
-                    variant: "secondary"
-                    implicitHeight: 24
-                    font.pixelSize: 10
+                    variant: "secondary"; implicitHeight: 24; font.pixelSize: 10
                     text: "Connect SFTP"
                     onClicked: if (serialApp) serialApp.sftpReconnect()
                 }
             }
 
-            // External OS Drag-and-Drop Upload Overlay
+            // Windows Explorer Drag-and-Drop Upload Overlay
             DropArea {
                 id: uploadDropArea
                 anchors.fill: parent
                 enabled: sftpReady
                 onEntered: function(drag) {
-                    if (drag.hasUrls)
-                        drag.accept(Qt.CopyAction)
-                    else
-                        drag.accepted = false
+                    if (drag.hasUrls) drag.accept(Qt.CopyAction)
+                    else drag.accepted = false
                 }
                 onDropped: function(drop) {
                     if (!serialApp || !drop.hasUrls) return
@@ -393,7 +721,6 @@ Rectangle {
                 visible: uploadDropArea.containsDrag
                 color: AppleTheme.dark ? "#CC0A2540" : "#CCE8F2FF"
                 radius: AppleTheme.radiusSm
-
                 ColumnLayout {
                     anchors.centerIn: parent
                     spacing: 4
@@ -415,93 +742,38 @@ Rectangle {
             }
         }
 
-        // ── Floating Drag Preview Badge (while dragging a remote item to download) ─
-        Rectangle {
-            visible: !!sftpPane.draggingEntry
+        // ── 5. Minimal 22px Status Footer (Zero Drop-Box Clutter) ──────────
+        RowLayout {
             Layout.fillWidth: true
             Layout.fillHeight: false
-            Layout.maximumHeight: 24
-            radius: 6
-            color: AppleTheme.accentTint
-            border.width: 1
-            border.color: AppleTheme.accent
+            Layout.maximumHeight: 22
+            spacing: 4
+
             Label {
-                anchors.centerIn: parent
-                text: sftpPane.draggingEntry
-                      ? ("Dragging: " + sftpPane.draggingEntry.name + "  → drop below to download")
-                      : ""
+                Layout.fillWidth: true
+                text: sftpBusy && sftpPane.statusText !== ""
+                      ? sftpPane.statusText
+                      : (sftpReady
+                         ? (rawEntries.length + " items" + (sftpPane.statusText !== "" ? (" · " + sftpPane.statusText) : ""))
+                         : (sftpPane.statusText || "SFTP Idle"))
                 font.pixelSize: 10
-                font.bold: true
-                color: AppleTheme.accent
-            }
-        }
-
-        // ── Slim Local Download Target & Drag-to-Download Drop Zone ─────────
-        Rectangle {
-            id: localDropBox
-            Layout.fillWidth: true
-            Layout.fillHeight: false
-            Layout.preferredHeight: 30
-            Layout.maximumHeight: 30
-            radius: AppleTheme.radiusSm
-            color: downloadDropArea.containsDrag ? AppleTheme.successTint : AppleTheme.cardBg
-            border.width: downloadDropArea.containsDrag ? 2 : 1
-            border.color: downloadDropArea.containsDrag ? AppleTheme.success : AppleTheme.hairline
-
-            DropArea {
-                id: downloadDropArea
-                anchors.fill: parent
-                keys: ["embstation/sftp-entry"]
-                onDropped: {
-                    if (serialApp && sftpPane.draggingEntry)
-                        serialApp.sftpDownload(sftpPane.draggingEntry.name, !!sftpPane.draggingEntry.isDir)
-                }
+                color: sftpBusy ? AppleTheme.accent : AppleTheme.textTertiary
+                elide: Text.ElideRight
             }
 
-            RowLayout {
-                anchors.fill: parent
-                anchors.leftMargin: 6
-                anchors.rightMargin: 4
-                spacing: 4
-
-                Label {
-                    Layout.fillWidth: true
-                    text: downloadDropArea.containsDrag
-                          ? "↓ Drop to Download"
-                          : (sftpBusy && sftpPane.statusText !== ""
-                             ? sftpPane.statusText
-                             : ("↓ " + sftpPane.localDir))
-                    font.family: (downloadDropArea.containsDrag || sftpBusy) ? AppleTheme.fontSans : AppleTheme.fontMono
-                    font.pixelSize: 10
-                    font.bold: downloadDropArea.containsDrag
-                    color: downloadDropArea.containsDrag
-                           ? AppleTheme.success
-                           : (sftpBusy ? AppleTheme.accent : AppleTheme.textSecondary)
-                    elide: Text.ElideMiddle
-                }
-
-                AppleButton {
-                    variant: "ghost"
-                    pill: false
-                    Layout.preferredWidth: 34
-                    implicitHeight: 20
-                    font.pixelSize: 10
-                    text: "Open"
-                    ToolTip.visible: hovered
-                    ToolTip.text: "Open local download folder"
-                    onClicked: if (serialApp) serialApp.sftpOpenLocalDir()
-                }
-                AppleButton {
-                    variant: "ghost"
-                    pill: false
-                    Layout.preferredWidth: 22
-                    implicitHeight: 20
-                    font.pixelSize: 10
-                    text: "…"
-                    ToolTip.visible: hovered
-                    ToolTip.text: "Change local download folder"
-                    onClicked: if (serialApp) serialApp.sftpPickLocalDir()
-                }
+            AppleButton {
+                variant: "ghost"; pill: false; Layout.preferredWidth: 46; implicitHeight: 20; font.pixelSize: 10
+                text: "Folder"
+                ToolTip.visible: hovered
+                ToolTip.text: "Open default download folder: " + (serialApp ? serialApp.sftpLocalDir : "")
+                onClicked: if (serialApp) serialApp.sftpOpenLocalDir()
+            }
+            AppleButton {
+                variant: "ghost"; pill: false; Layout.preferredWidth: 20; implicitHeight: 20; font.pixelSize: 10
+                text: "…"
+                ToolTip.visible: hovered
+                ToolTip.text: "Change default download folder (double-click / ↓ button)"
+                onClicked: if (serialApp) serialApp.sftpPickLocalDir()
             }
         }
     }

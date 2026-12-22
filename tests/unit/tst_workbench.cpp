@@ -1678,7 +1678,23 @@ void TestWorkbench::testSshTransportAndSavedSessions()
             { QStringLiteral("rttAddress"), QStringLiteral("0x9fec0") }
         } }
     });
-    QCOMPARE(rttId, QStringLiteral("rtt:HPM6264XEPX:JTAG"));
+    QCOMPARE(rttId, QStringLiteral("rtt:HPM6264XEPX:JTAG:4000:U0D0:0X9FEC0"));
+
+    // Same MCU with a different RTT address or channel must be preserved as a separate history entry
+    const QString rttIdAlt = store.upsertSession(QVariantMap{
+        { QStringLiteral("type"), QStringLiteral("J-Link RTT") },
+        { QStringLiteral("config"), QVariantMap{
+            { QStringLiteral("device"), QStringLiteral("HPM6264xEPx") },
+            { QStringLiteral("iface"), QStringLiteral("JTAG") },
+            { QStringLiteral("speedKhz"), 4000 },
+            { QStringLiteral("upChannel"), 1 },
+            { QStringLiteral("downChannel"), 0 },
+            { QStringLiteral("rttAddress"), QStringLiteral("0x00081200") }
+        } }
+    });
+    QCOMPARE(rttIdAlt, QStringLiteral("rtt:HPM6264XEPX:JTAG:4000:U1D0:0X00081200"));
+    QVERIFY(rttIdAlt != rttId);
+    QVERIFY(store.remove(rttIdAlt));
 
     const QString sshId = store.upsertSession(QVariantMap{
         { QStringLiteral("type"), QStringLiteral("SSH") },

@@ -62,7 +62,16 @@ QString TerminalSessionStore::makeSessionId(const QString &type, const QVariantM
     if (t == QStringLiteral("J-Link RTT")) {
         const QString dev = config.value(QStringLiteral("device")).toString().trimmed().toUpper();
         const QString iface = config.value(QStringLiteral("iface"), QStringLiteral("SWD")).toString().trimmed().toUpper();
-        return QStringLiteral("rtt:%1:%2").arg(dev, iface);
+        const int spd = config.value(QStringLiteral("speedKhz"), 4000).toInt();
+        const int up = config.value(QStringLiteral("upChannel"), 0).toInt();
+        const int dn = config.value(QStringLiteral("downChannel"), 0).toInt();
+        const QString addr = config.value(QStringLiteral("rttAddress")).toString().trimmed().toUpper();
+        return QStringLiteral("rtt:%1:%2:%3:U%4D%5:%6")
+            .arg(dev, iface)
+            .arg(spd)
+            .arg(up)
+            .arg(dn)
+            .arg(addr.isEmpty() ? QStringLiteral("AUTO") : addr);
     }
     const QString portName = config.value(QStringLiteral("portName")).toString().trimmed().toUpper();
     return QStringLiteral("serial:%1").arg(portName);
@@ -145,8 +154,10 @@ void TerminalSessionStore::load()
         e.type = normalizeType(obj.value(QStringLiteral("type")).toString());
         e.config = obj.value(QStringLiteral("config")).toObject().toVariantMap();
         e.id = obj.value(QStringLiteral("id")).toString().trimmed();
-        if (e.id.isEmpty())
+        if (e.id.isEmpty()
+            || (e.type == QStringLiteral("J-Link RTT") && e.id.count(QLatin1Char(':')) < 5)) {
             e.id = makeSessionId(e.type, e.config);
+        }
         e.name = obj.value(QStringLiteral("name")).toString().trimmed();
         if (e.name.isEmpty())
             e.name = makeDefaultName(e.type, e.config);

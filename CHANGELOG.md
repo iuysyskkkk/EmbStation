@@ -2,6 +2,12 @@
 
 All notable changes to **EmbStation (Embedded Workstation)** are documented in this file.
 
+## [v4.6.1] - 2026-12-22
+
+### Improvements
+- **Multiple J-Link RTT History Profiles per MCU (`TerminalSessionStore`)**:
+  - Extended J-Link RTT saved session identity from `device + iface` to `device + iface + speedKhz + upChannel/downChannel + rttAddress`, allowing the same MCU target with different RTT control block addresses, channels, or speeds to be saved, annotated, and switched independently (with automatic in-place migration of existing saved entries).
+
 ## [v4.6.0] - 2026-12-22
 
 ### Highlights

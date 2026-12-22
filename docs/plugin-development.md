@@ -19,7 +19,7 @@ my-tool/
 
 ```json
 {
-  "apiVersion": 2,
+  "apiVersion": 3,
   "id": "acme.my-tool",
   "name": "My Tool",
   "version": "1.0.0",
@@ -34,9 +34,15 @@ my-tool/
 }
 ```
 
-- `apiVersion`: `2` (current C-ABI v2 with `scope.sink` and host-managed `"ble.client"` BLE GATT channel vtable).
+- `apiVersion`: `3` (current C-ABI v3 with `scope.sink`, `ble.client`, `serial.client`, `jlink.client`, and `ssh.client`).
 - `backend.type`: `"none"` (pure QML) or `"c-abi"` (with `"path": "bin/backend.dll"` implementing [sdk/plugin_c/embstation_plugin_api.h](../sdk/plugin_c/embstation_plugin_api.h)).
-- `permissions`: optional host capabilities: `"clipboard"`, `"export"`, `"scope.sink"` (Wave Scope direct batch sink), `"ble.client"` (v2: injects `host->ble` `emb_ble_host_vtable_t` with WinRT active BLE scanning, GATT Write/Notify channel, automatic MTU chunking/pacing, Bootloader auto-reconnect, and Windows connection interval presets).
+- `permissions`: optional host capabilities:
+  - `"clipboard"`, `"export"`
+  - `"scope.sink"`: Wave Scope direct batch sink (`host->scope_sink`)
+  - `"ble.client"`: host WinRT active BLE scan, GATT Write/Notify channel, auto MTU chunking/pacing, Bootloader auto-reconnect, Windows connection interval presets (`host->ble`)
+  - `"serial.client"`: host COM port enumeration, async UART I/O, DTR/RTS control (`host->serial`)
+  - `"jlink.client"`: shared `JLinkSessionHub` RTT Up/Down channel coexisting with Serial/RTT, Wave Scope, and Ozone (`host->jlink`)
+  - `"ssh.client"`: Windows ConPTY OpenSSH interactive shell + SFTP list/upload/download (`host->ssh`)
 
 ## 3. Host Services (`toolHost`) & UI Module (`EmbUI 1.0`)
 

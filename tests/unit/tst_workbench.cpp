@@ -667,7 +667,7 @@ void TestWorkbench::testPluginManagerLifecycleAndScopeBridge()
     QVERIFY(manifestFile.open(QIODevice::WriteOnly));
     manifestFile.write(
         "{"
-        "\"apiVersion\":2,"
+        "\"apiVersion\":3,"
         "\"id\":\"test.ext-tool\","
         "\"name\":\"Ext Tool\","
         "\"version\":\"1.2.3\","
@@ -1845,6 +1845,30 @@ void TestWorkbench::testPluginBleClientV2Helpers()
     QCOMPARE(st.value(QStringLiteral("state")).toString(), QStringLiteral("Disconnected"));
     QCOMPARE(st.value(QStringLiteral("workbenchBleAddress")).toString(), QStringLiteral("AA:BB:CC:DD:EE:FF"));
     QCOMPARE(st.value(QStringLiteral("workbenchBleName")).toString(), QStringLiteral("ChargingDock_01"));
+
+    // Verify v3 Serial, J-Link RTT, and SSH/SFTP host clients vtable & state snapshots
+    PluginSerialClient serialClient;
+    QVERIFY(serialClient.vtable()->list_ports_json != nullptr);
+    char sbuf[1024] = {};
+    const int32_t sn = serialClient.vtable()->get_state_json(&serialClient, sbuf, sizeof(sbuf));
+    QVERIFY(sn > 0);
+    QCOMPARE(QJsonDocument::fromJson(QByteArray(sbuf, sn)).object().value(QStringLiteral("state")).toString(),
+             QStringLiteral("Closed"));
+
+    PluginJLinkClient jlinkClient;
+    QVERIFY(jlinkClient.vtable()->open_rtt != nullptr);
+    char jbuf[1024] = {};
+    const int32_t jn = jlinkClient.vtable()->get_state_json(&jlinkClient, jbuf, sizeof(jbuf));
+    QVERIFY(jn > 0);
+    QCOMPARE(QJsonDocument::fromJson(QByteArray(jbuf, jn)).object().value(QStringLiteral("connected")).toBool(), false);
+
+    PluginSshClient sshClient;
+    QVERIFY(sshClient.vtable()->connect_ssh != nullptr && sshClient.vtable()->connect_sftp != nullptr);
+    char sshBuf[1024] = {};
+    const int32_t shn = sshClient.vtable()->get_state_json(&sshClient, sshBuf, sizeof(sshBuf));
+    QVERIFY(shn > 0);
+    QCOMPARE(QJsonDocument::fromJson(QByteArray(sshBuf, shn)).object().value(QStringLiteral("sshState")).toString(),
+             QStringLiteral("Disconnected"));
 }
 
 QTEST_MAIN(TestWorkbench)

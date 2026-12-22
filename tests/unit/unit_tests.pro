@@ -13,6 +13,7 @@ SOURCES += \
     ../../EmbStation/src/app/ToolRegistry.cpp \
     ../../EmbStation/src/app/mcp/McpServer.cpp \
     ../../EmbStation/src/app/plugin/PluginBleClient.cpp \
+    ../../EmbStation/src/app/plugin/PluginTransportClients.cpp \
     ../../EmbStation/src/app/plugin/PluginManager.cpp \
     ../../EmbStation/src/tools/ble/WinRtBleAdvWatcher.cpp \
     ../../EmbStation/src/core/ClipboardHelper.cpp \
@@ -43,6 +44,7 @@ HEADERS += \
     ../../EmbStation/src/app/ToolRegistry.h \
     ../../EmbStation/src/app/mcp/McpServer.h \
     ../../EmbStation/src/app/plugin/PluginBleClient.h \
+    ../../EmbStation/src/app/plugin/PluginTransportClients.h \
     ../../EmbStation/src/app/plugin/PluginManager.h \
     ../../EmbStation/src/tools/ble/WinRtBleAdvWatcher.h \
     ../../EmbStation/src/core/ClipboardHelper.h \

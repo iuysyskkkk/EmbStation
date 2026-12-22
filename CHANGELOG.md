@@ -2,6 +2,16 @@
 
 All notable changes to **EmbStation (Embedded Workstation)** are documented in this file.
 
+## [v4.5.0] - 2026-12-22
+
+### Highlights
+- **Plugin C-ABI v3 Full Transport Export (`sdk/plugin_c/embstation_plugin_api.h`, `PluginTransportClients`)**:
+  - Extended `emb_tool_host_vtable_t` to `EMB_TOOL_PLUGIN_API_VERSION = 3u`, exporting EmbStation's remaining native transport stacks behind permission gates so external plugins remain thin and driver-free:
+    - **`serial.client`** (`PluginSerialClient`): COM port enumeration JSON, async UART open/close/read/write, and DTR/RTS control.
+    - **`jlink.client`** (`PluginJLinkClient`): Shared `JLinkSessionHub` RTT Up/Down channel subscription (coexists symmetrically with Serial/RTT, Wave Scope, and SEGGER Ozone).
+    - **`ssh.client`** (`PluginSshClient`): Native Windows ConPTY OpenSSH interactive shell + persistent SFTP list/upload/download client.
+  - Added host unit test coverage for all v3 transport client vtables and state JSON snapshots.
+
 ## [v4.4.0] - 2026-12-22
 
 ### Highlights

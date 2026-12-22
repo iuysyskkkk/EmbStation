@@ -69,9 +69,13 @@ int main(int argc, char *argv[])
                 continue;
             }
             if (desc.backendType == QStringLiteral("c-abi")) {
-                const bool allowBle = desc.permissions.contains(QStringLiteral("ble.client"));
+                NativeToolBackend::CapabilityFlags caps;
+                caps.bleClient    = desc.permissions.contains(QStringLiteral("ble.client"));
+                caps.serialClient = desc.permissions.contains(QStringLiteral("serial.client"));
+                caps.jlinkClient  = desc.permissions.contains(QStringLiteral("jlink.client"));
+                caps.sshClient    = desc.permissions.contains(QStringLiteral("ssh.client"));
                 auto backend = NativeToolBackend::load(
-                    desc.backendPath, desc.id, nullptr, nullptr, false, allowBle, {}, &err);
+                    desc.backendPath, desc.id, nullptr, nullptr, caps, {}, &err);
                 if (!backend) {
                     ++failures;
                     out << "FAIL DLL: " << desc.id << " (" << desc.backendPath << ") -> " << err << "\n";

@@ -3,6 +3,7 @@
 
 #include "app/ToolRegistry.h"
 #include "app/plugin/PluginBleClient.h"
+#include "app/plugin/PluginTransportClients.h"
 #include "core/ClipboardHelper.h"
 #include "core/ExportService.h"
 #include "tools/scope/ScopeTypes.h"
@@ -74,12 +75,19 @@ class NativeToolBackend : public QObject
 {
     Q_OBJECT
 public:
+    struct CapabilityFlags {
+        bool scopeSink    = false;
+        bool bleClient    = false;
+        bool serialClient = false;
+        bool jlinkClient  = false;
+        bool sshClient    = false;
+    };
+
     static std::unique_ptr<NativeToolBackend> load(const QString &dllPath,
                                                    const QString &expectedId,
                                                    PluginHostBridge *hostBridge,
                                                    IScopeDataSink *scopeSink,
-                                                   bool allowScopeSink,
-                                                   bool allowBleClient = false,
+                                                   const CapabilityFlags &caps,
                                                    PluginBleClient::WorkbenchBleHintProvider bleHintProvider = {},
                                                    QString *errorOut = nullptr);
     ~NativeToolBackend() override;
@@ -112,6 +120,9 @@ private:
     PluginHostBridge *m_hostBridge = nullptr;
     IScopeDataSink *m_scopeSink = nullptr;
     std::unique_ptr<PluginBleClient> m_bleClient;
+    std::unique_ptr<PluginSerialClient> m_serialClient;
+    std::unique_ptr<PluginJLinkClient> m_jlinkClient;
+    std::unique_ptr<PluginSshClient> m_sshClient;
 };
 
 // ── 3. PluginManager (manifest scanner, lazy lifecycle, install/uninstall/hibernate) ──

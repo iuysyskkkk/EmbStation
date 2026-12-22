@@ -153,14 +153,13 @@ std::unique_ptr<NativeToolBackend> NativeToolBackend::load(const QString &dllPat
                                                            const QString &expectedId,
                                                            PluginHostBridge *hostBridge,
                                                            IScopeDataSink *scopeSink,
-                                                           bool allowScopeSink,
-                                                           bool allowBleClient,
+                                                           const CapabilityFlags &caps,
                                                            PluginBleClient::WorkbenchBleHintProvider bleHintProvider,
                                                            QString *errorOut)
 {
     auto backend = std::make_unique<NativeToolBackend>();
     backend->m_hostBridge = hostBridge;
-    backend->m_scopeSink = allowScopeSink ? scopeSink : nullptr;
+    backend->m_scopeSink = caps.scopeSink ? scopeSink : nullptr;
     backend->m_lib = std::make_unique<QLibrary>(dllPath);
 
     if (!backend->m_lib->load()) {
@@ -192,8 +191,14 @@ std::unique_ptr<NativeToolBackend> NativeToolBackend::load(const QString &dllPat
         return nullptr;
     }
 
-    if (allowBleClient)
+    if (caps.bleClient)
         backend->m_bleClient = std::make_unique<PluginBleClient>(std::move(bleHintProvider));
+    if (caps.serialClient)
+        backend->m_serialClient = std::make_unique<PluginSerialClient>();
+    if (caps.jlinkClient)
+        backend->m_jlinkClient = std::make_unique<PluginJLinkClient>();
+    if (caps.sshClient)
+        backend->m_sshClient = std::make_unique<PluginSshClient>();
 
     backend->m_plugin = plugin;
     backend->m_scopeVtable.configure_schema_json = &NativeToolBackend::cbScopeSchema;
@@ -208,10 +213,19 @@ std::unique_ptr<NativeToolBackend> NativeToolBackend::load(const QString &dllPat
     backend->m_hostVtable.scope_sink_ctx = backend.get();
     backend->m_hostVtable.ble            = backend->m_bleClient ? backend->m_bleClient->vtable() : nullptr;
     backend->m_hostVtable.ble_ctx        = backend->m_bleClient.get();
+    backend->m_hostVtable.serial         = backend->m_serialClient ? backend->m_serialClient->vtable() : nullptr;
+    backend->m_hostVtable.serial_ctx     = backend->m_serialClient.get();
+    backend->m_hostVtable.jlink          = backend->m_jlinkClient ? backend->m_jlinkClient->vtable() : nullptr;
+    backend->m_hostVtable.jlink_ctx      = backend->m_jlinkClient.get();
+    backend->m_hostVtable.ssh            = backend->m_sshClient ? backend->m_sshClient->vtable() : nullptr;
+    backend->m_hostVtable.ssh_ctx        = backend->m_sshClient.get();
 
     backend->m_handle = plugin->create(&backend->m_hostVtable, backend.get());
     if (!backend->m_handle) {
         if (errorOut) *errorOut = QStringLiteral("Backend plugin create() returned null");
+        backend->m_sshClient.reset();
+        backend->m_jlinkClient.reset();
+        backend->m_serialClient.reset();
         backend->m_bleClient.reset();
         backend->m_lib->unload();
         return nullptr;
@@ -222,12 +236,17 @@ std::unique_ptr<NativeToolBackend> NativeToolBackend::load(const QString &dllPat
 
 NativeToolBackend::~NativeToolBackend()
 {
-    if (m_bleClient)
-        m_bleClient->clearCallbacks();
+    if (m_bleClient)    m_bleClient->clearCallbacks();
+    if (m_serialClient) m_serialClient->clearCallbacks();
+    if (m_jlinkClient)  m_jlinkClient->clearCallbacks();
+    if (m_sshClient)    m_sshClient->clearCallbacks();
     if (m_plugin && m_handle && m_plugin->destroy) {
         m_plugin->destroy(m_handle);
         m_handle = nullptr;
     }
+    m_sshClient.reset();
+    m_jlinkClient.reset();
+    m_serialClient.reset();
     m_bleClient.reset();
     if (m_lib && m_lib->isLoaded())
         m_lib->unload();
@@ -546,11 +565,15 @@ PluginManager::PluginInstance *PluginManager::ensureInstance(const QString &tool
 
     if (desc->backendType == QStringLiteral("c-abi") && !desc->backendPath.isEmpty()) {
         QString err;
-        const bool allowScope = desc->permissions.contains(QStringLiteral("scope.sink"));
-        const bool allowBle   = desc->permissions.contains(QStringLiteral("ble.client"));
+        NativeToolBackend::CapabilityFlags caps;
+        caps.scopeSink    = desc->permissions.contains(QStringLiteral("scope.sink"));
+        caps.bleClient    = desc->permissions.contains(QStringLiteral("ble.client"));
+        caps.serialClient = desc->permissions.contains(QStringLiteral("serial.client"));
+        caps.jlinkClient  = desc->permissions.contains(QStringLiteral("jlink.client"));
+        caps.sshClient    = desc->permissions.contains(QStringLiteral("ssh.client"));
         inst->backend = NativeToolBackend::load(
-            desc->backendPath, desc->id, inst->bridge.get(), m_scopeSink, allowScope,
-            allowBle, m_bleHintProvider, &err);
+            desc->backendPath, desc->id, inst->bridge.get(), m_scopeSink, caps,
+            m_bleHintProvider, &err);
         if (!inst->backend) {
             setLastMessage(QStringLiteral("Plugin '%1' backend failed: %2").arg(desc->name, err), true);
         }

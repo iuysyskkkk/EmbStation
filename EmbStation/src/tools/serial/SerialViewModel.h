@@ -262,6 +262,7 @@ private:
     TerminalSessionStore m_sessionStore;
     QVariantMap m_pendingSerialConfig;
     QVariantMap m_pendingRttConfig;
+    QString m_activeRttSessionId;
 };
 
 #endif // SERIALVIEWMODEL_H

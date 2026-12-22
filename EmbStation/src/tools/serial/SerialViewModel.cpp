@@ -319,8 +319,12 @@ QVariantList SerialViewModel::savedSessions() const
             item.insert(QStringLiteral("subtitle"),
                         TerminalSessionStore::makeSubtitle(type, enrichedCfg, false));
         } else {
+            const QString rowId = item.value(QStringLiteral("id")).toString();
+            const bool isActive = m_connected && m_rttActive
+                                  && !m_activeRttSessionId.isEmpty()
+                                  && rowId == m_activeRttSessionId;
             item.insert(QStringLiteral("online"), true);
-            item.insert(QStringLiteral("isActive"), m_connected && m_rttActive);
+            item.insert(QStringLiteral("isActive"), isActive);
             item.insert(QStringLiteral("isWaitingReconnect"), false);
         }
         out.push_back(item);
@@ -428,7 +432,9 @@ bool SerialViewModel::openJLinkRtt(const QString &device,
     }
 
     m_rttActive = true;
+    m_activeRttSessionId = TerminalSessionStore::makeSessionId(QStringLiteral("J-Link RTT"), m_pendingRttConfig);
     setConnectionState(QStringLiteral("Connecting"));
+    emit savedSessionsChanged();
     setLastError(QString());
     m_logModel.appendEntry(SerialLogEntry{
         nowTimestamp(),
@@ -489,6 +495,7 @@ void SerialViewModel::closePort()
             emit captureChanged();
         }
         m_rttActive = false;
+        m_activeRttSessionId.clear();
         m_rttSource.close();
         setConnectionState(QStringLiteral("Idle"));
         if (m_connected) {
@@ -497,6 +504,7 @@ void SerialViewModel::closePort()
             emit connectedChanged();
             emit activePortChanged();
         }
+        emit savedSessionsChanged();
         recordLogEntry(SerialLogEntry{ nowTimestamp(), QStringLiteral("INFO"), {}, QStringLiteral("J-Link RTT disconnected"), false });
         stopAutoSaveSession();
         return;
@@ -1093,7 +1101,7 @@ void SerialViewModel::onRttConnectedChanged(bool isConn)
                                        QStringLiteral("Connected: %1").arg(m_rttSource.endpointSummary()), false });
         if (!m_pendingRttConfig.isEmpty()) {
             m_sessionStore.load();
-            m_sessionStore.upsertSession(QVariantMap{
+            m_activeRttSessionId = m_sessionStore.upsertSession(QVariantMap{
                 { QStringLiteral("type"), QStringLiteral("J-Link RTT") },
                 { QStringLiteral("config"), m_pendingRttConfig }
             });
@@ -1104,8 +1112,10 @@ void SerialViewModel::onRttConnectedChanged(bool isConn)
         onRttFlushTick();
         stopAutoSaveSession();
         m_rttActive = false;
+        m_activeRttSessionId.clear();
         m_activePort.clear();
         setConnectionState(QStringLiteral("Idle"));
+        emit savedSessionsChanged();
     }
     emit connectedChanged();
     emit activePortChanged();
@@ -1164,8 +1174,10 @@ void SerialViewModel::onRttError(const QString &message)
     // Unsubscribe immediately on error so the shared hub cleans up and the user can retry cleanly
     if (!m_connected && m_rttActive) {
         m_rttActive = false;
+        m_activeRttSessionId.clear();
         m_rttSource.close();
         setConnectionState(QStringLiteral("Idle"));
+        emit savedSessionsChanged();
     }
 }
 

@@ -2,6 +2,14 @@
 
 All notable changes to **EmbStation (Embedded Workstation)** are documented in this file.
 
+## [v4.6.2] - 2026-12-22
+
+### Bug Fixes
+- **J-Link RTT & SSH Disconnect Button State Sync (`SerialViewModel`, `SerialToolPage`, `SshToolPage`)**:
+  - Emitted `savedSessionsChanged()` on J-Link RTT manual disconnect, link loss, and connection error so saved device rows immediately transition from `Disconnect` back to `Connect`.
+  - Scoped RTT row `isActive` strictly to the active RTT session ID (`m_activeRttSessionId`) instead of lighting up every saved RTT row simultaneously.
+  - Unified `Cancel` state during `Connecting` phase across Serial/RTT top bar, config popover, and SSH config popover, and deferred saved-row list actions via `Qt.callLater`.
+
 ## [v4.6.1] - 2026-12-22
 
 ### Improvements

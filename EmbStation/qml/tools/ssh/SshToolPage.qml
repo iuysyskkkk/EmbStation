@@ -624,7 +624,7 @@ Page {
                                         AppleButton {
                                             variant: connected ? "danger" : "primary"
                                             Layout.preferredWidth: 96
-                                            text: connected ? "Disconnect" : "Connect"
+                                            text: connected ? (connPhase === "Connecting" ? "Cancel" : "Disconnect") : "Connect"
                                             onClicked: {
                                                 toggleSshConnect()
                                                 connConfigPopup.close()

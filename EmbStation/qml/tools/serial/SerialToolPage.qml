@@ -588,8 +588,10 @@ Page {
         }
     }
 
+    readonly property bool isConnecting: !!serialapp && serialapp.connectionState === "Connecting"
+
     function toggleSerialConnect() {
-        if (connected) {
+        if (connected || isConnecting) {
             serialapp.closePort()
         } else if (waitingReconnect) {
             serialapp.cancelReconnect()
@@ -998,9 +1000,9 @@ Page {
                                             onClicked: saveCurrentFormAsSession()
                                         }
                                         AppleButton {
-                                            variant: (connected || waitingReconnect) ? "danger" : "primary"
+                                            variant: (connected || isConnecting || waitingReconnect) ? "danger" : "primary"
                                             Layout.preferredWidth: 96
-                                            text: connected ? "Disconnect" : (waitingReconnect ? "Cancel" : "Connect")
+                                            text: connected ? "Disconnect" : ((isConnecting || waitingReconnect) ? "Cancel" : "Connect")
                                             onClicked: {
                                                 toggleSerialConnect()
                                                 connConfigPopup.close()
@@ -1345,13 +1347,17 @@ Page {
                                                             ToolTip.visible: hovered && !enabled
                                                             ToolTip.text: "Port unplugged — waiting for device"
                                                             onClicked: {
-                                                                if (isActiveRow && serialapp) {
-                                                                    serialapp.closePort()
-                                                                } else if (isWaitingRow && serialapp) {
-                                                                    serialapp.cancelReconnect()
-                                                                } else {
-                                                                    applySavedSession(sess, true)
-                                                                }
+                                                                var act = isActiveRow
+                                                                var wait = isWaitingRow
+                                                                var rowObj = sess
+                                                                Qt.callLater(function() {
+                                                                    if (act && serialapp)
+                                                                        serialapp.closePort()
+                                                                    else if (wait && serialapp)
+                                                                        serialapp.cancelReconnect()
+                                                                    else
+                                                                        applySavedSession(rowObj, true)
+                                                                })
                                                             }
                                                         }
 
@@ -1364,8 +1370,11 @@ Page {
                                                             ToolTip.visible: hovered
                                                             ToolTip.text: "Remove from history"
                                                             onClicked: {
-                                                                if (editingSessionId === sess.id) editingSessionId = ""
-                                                                if (serialapp) serialapp.deleteSession(sess.id)
+                                                                var sid = sess.id
+                                                                Qt.callLater(function() {
+                                                                    if (editingSessionId === sid) editingSessionId = ""
+                                                                    if (serialapp) serialapp.deleteSession(sid)
+                                                                })
                                                             }
                                                         }
                                                     }
@@ -1378,11 +1387,11 @@ Page {
                         }
 
                         AppleButton {
-                            variant: (connected || waitingReconnect) ? "danger" : "primary"
+                            variant: (connected || isConnecting || waitingReconnect) ? "danger" : "primary"
                             implicitHeight: AppleTheme.controlHeight
                             implicitWidth: connected ? 82 : 74
                             font.pixelSize: 11
-                            text: connected ? "Disconnect" : (waitingReconnect ? "Cancel" : "Connect")
+                            text: connected ? "Disconnect" : ((isConnecting || waitingReconnect) ? "Cancel" : "Connect")
                             onClicked: toggleSerialConnect()
                         }
 

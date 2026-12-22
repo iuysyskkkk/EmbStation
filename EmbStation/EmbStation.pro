@@ -1,7 +1,7 @@
 QT += quick quickcontrols2 bluetooth serialport network
 
 TARGET = EmbStation
-VERSION = 4.2.4
+VERSION = 4.3.0
 QMAKE_TARGET_PRODUCT = EmbStation
 QMAKE_TARGET_DESCRIPTION = EmbStation Embedded Workstation
 CONFIG += c++17
@@ -38,6 +38,7 @@ SOURCES += \
     src/tools/ble/BleAdvParser.cpp \
     src/tools/ble/WinRtBleAdvWatcher.cpp \
     src/tools/ble/WinRtBlePairingManager.cpp \
+    src/tools/ble/WinRtBleLinkManager.cpp \
     src/tools/ble/BleService.cpp \
     src/tools/ble/BleViewModel.cpp \
     src/tools/serial/SerialLogModel.cpp \
@@ -81,6 +82,7 @@ HEADERS += \
     src/tools/ble/BleAdvParser.h \
     src/tools/ble/WinRtBleAdvWatcher.h \
     src/tools/ble/WinRtBlePairingManager.h \
+    src/tools/ble/WinRtBleLinkManager.h \
     src/tools/ble/BleService.h \
     src/tools/ble/BleViewModel.h \
     src/tools/serial/SerialLogModel.h \

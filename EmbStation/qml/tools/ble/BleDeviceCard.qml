@@ -226,8 +226,9 @@ AppleCard {
             AppleButton {
                 variant: "ghost"
                 pill: false
-                implicitWidth: 30
-                implicitHeight: 30
+                implicitWidth: 28
+                implicitHeight: AppleTheme.controlHeight
+                Layout.alignment: Qt.AlignVCenter
                 text: favorite ? "★" : "☆"
                 ToolTip.visible: hovered
                 ToolTip.text: favorite ? "Unpin device" : "Pin device to top"
@@ -249,7 +250,8 @@ AppleCard {
                 variant: "ghost"
                 pill: false
                 implicitWidth: 26
-                implicitHeight: 30
+                implicitHeight: AppleTheme.controlHeight
+                Layout.alignment: Qt.AlignVCenter
                 text: "⋮"
                 font.pixelSize: 14
                 ToolTip.visible: hovered && !cardMorePopup.visible

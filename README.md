@@ -21,7 +21,7 @@ No Qt installation or build setup required to try it:
 - **Complete Advertising & Scan Response Capture**: Uses a native WinRT Active `BluetoothLEAdvertisementWatcher` with a periodic 2.5 s HCI refresh pulse on Windows to reliably capture and merge `ADV_IND` + `SCAN_RSP` packets even in dense 100+ device RF environments.
 - **Expandable AD Inspector**: Click any device card to inspect every Bluetooth SIG AD structure (`0x01` Flags, Local Name, 16/32/128-bit Service UUIDs, Tx Power, Service Data, and **`0xFF` Manufacturer Specific Data** with Apple iBeacon decoding), complete with `SCAN_RSP` badges, `RAW` byte table view, and one-click `Copy RAW` / `Copy MAC`.
 - **Smart Filtering & Pinning**: Filter by name/MAC/vendor, raw HEX payload, RSSI threshold, or connectable-only; star devices to pin them to the top.
-- **Full GATT Client**: Service/Characteristic/Descriptor discovery with standard + vendor UUID names (SIG, Nordic NUS/DFU, BluFi), Read/Write/WriteNoResp, confirmed CCCD Notify/Indicate, live ATT MTU, auto-reconnect, and async CSV/JSON export.
+- **Full GATT Client, SMP Bonding & Link-Layer Diagnostics**: Service/Characteristic/Descriptor discovery with standard + vendor UUID names (SIG, Nordic NUS/DFU, BluFi), Read/Write/WriteNoResp, confirmed CCCD Notify/Indicate, WinRT SMP Bonding/Unpairing (`Bonded` tab with live scan & `Refresh Bonds`, `LESC` detection), live Link Parameters (**ATT MTU**, **Connection Interval**, **Latency**, **Timeout**, **TX/RX PHY**) with Windows interval presets (`Default / Throughput / Balanced / Power`), one-click uncached **`Refresh GATT`**, auto-reconnect, and async CSV/JSON export.
 
 ### 2. High-Throughput Serial & Native J-Link RTT Console
 - **UART / USB-CDC + Native SEGGER J-Link RTT**: Dedicated off-UI-thread `SerialWorker` with a shared `JLinkSessionHub` (14,000+ MCU database, auto CB scan or custom control block address, live Up/Down channel inspection & switching, and symmetric Ozone / JLinkGDBServer coexistence with transient bus-error recovery).
@@ -101,7 +101,7 @@ EmbStation/
 │   │   ├── core/               # ProtocolUtils, ExportService, ClipboardHelper, WindowAppearanceHelper
 │   │   ├── transport/          # ITransportSource, StreamTransports, JLinkSessionHub, UsbTransports, SshTransport, SftpClient, NativeFileDrag, TerminalSessionStore
 │   │   └── tools/
-│   │       ├── ble/            # BleService, WinRtBleAdvWatcher, BleAdvParser, GattUuidRegistry
+│   │       ├── ble/            # BleService, WinRtBleAdvWatcher, WinRtBlePairingManager, WinRtBleLinkManager, BleAdvParser, GattUuidRegistry
 │   │       ├── serial/         # SerialWorker, SerialLogModel, SerialViewModel (UART + Native RTT)
 │   │       ├── ssh/            # SshViewModel (Standalone SSH + SFTP)
 │   │       ├── scope/          # ScopeTypes, ScopeDataStore, WavePlotItem, PluggableCodecs, ScopeFft, TelemetrySource
@@ -112,7 +112,7 @@ EmbStation/
 ├── scripts/                    # Auto-detecting build, test, portable package & static Qt build scripts
 ├── releases/static/            # Prebuilt single-file static EmbStation.exe + SHA256SUMS.txt
 ├── docs/                       # Architecture, protocol, plugin & MCP specifications
-└── tests/unit/                 # Qt Test automated suite (22 unit tests)
+└── tests/unit/                 # Qt Test automated suite (24 unit tests)
 ```
 
 ### 4. Build, Test & Static Packaging
@@ -125,7 +125,7 @@ All PowerShell scripts under `scripts/` auto-detect Qt 6, Visual Studio (2019 / 
 # Build Release (auto-selects MSVC if available, otherwise MinGW)
 .\scripts\build.ps1
 
-# Build + run all 22 unit tests
+# Build + run all 24 unit tests
 .\scripts\build.ps1 -Test
 
 # Run unit tests only / MinGW Debug / Launch app
@@ -139,7 +139,7 @@ All PowerShell scripts under `scripts/` auto-detect Qt 6, Visual Studio (2019 / 
 # Static single-file EXE (zero Qt/MSVC DLL dependencies -> releases/static/)
 .\scripts\build-qt-static.ps1             # One-time per machine: downloads & builds static Qt 6
 .\scripts\build-app-static.ps1            # Builds & verifies releases/static/EmbStation.exe + SHA256SUMS.txt
-.\scripts\build.ps1 -Kit static -Test     # Build & run all 22 unit tests with static Qt
+.\scripts\build.ps1 -Kit static -Test     # Build & run all 24 unit tests with static Qt
 ```
 
 Override non-standard install paths via script parameters (`-QtVersion`, `-QtBin`, `-VsVarsBat`, `-MirrorUrl`) or environment variables (`EMBSTATION_QT_ROOT`, `EMBSTATION_QT_MSVC_BIN`, `EMBSTATION_QT_MINGW_BIN`, `EMBSTATION_QT_STATIC_BIN`, `EMBSTATION_VSVARS_BAT`).

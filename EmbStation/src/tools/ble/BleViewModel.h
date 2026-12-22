@@ -27,6 +27,22 @@ class BleViewModel : public QObject
     Q_PROPERTY(bool pairingBusy READ pairingBusy NOTIFY pairingStateChanged)
     Q_PROPERTY(QString pairingStatusText READ pairingStatusText NOTIFY pairingStateChanged)
     Q_PROPERTY(QVariantList bondedDevices READ bondedDevices NOTIFY bondedDevicesChanged)
+    Q_PROPERTY(bool linkParamsSupported READ linkParamsSupported CONSTANT)
+    Q_PROPERTY(bool hasLinkParams READ hasLinkParams NOTIFY linkParamsChanged)
+    Q_PROPERTY(int connIntervalRaw READ connIntervalRaw NOTIFY linkParamsChanged)
+    Q_PROPERTY(double connIntervalMs READ connIntervalMs NOTIFY linkParamsChanged)
+    Q_PROPERTY(int connLatency READ connLatency NOTIFY linkParamsChanged)
+    Q_PROPERTY(int supervisionTimeoutMs READ supervisionTimeoutMs NOTIFY linkParamsChanged)
+    Q_PROPERTY(QString txPhy READ txPhy NOTIFY linkParamsChanged)
+    Q_PROPERTY(QString rxPhy READ rxPhy NOTIFY linkParamsChanged)
+    Q_PROPERTY(QString compactPhy READ compactPhy NOTIFY linkParamsChanged)
+    Q_PROPERTY(QString preferredConnPreset READ preferredConnPreset NOTIFY linkParamsChanged)
+    Q_PROPERTY(QString linkPresetStatus READ linkPresetStatus NOTIFY linkParamsChanged)
+    Q_PROPERTY(QVariantMap linkPresetProfiles READ linkPresetProfiles CONSTANT)
+    Q_PROPERTY(bool hasSecurityInfo READ hasSecurityInfo NOTIFY linkParamsChanged)
+    Q_PROPERTY(bool wasSecureConnectionUsed READ wasSecureConnectionUsed NOTIFY linkParamsChanged)
+    Q_PROPERTY(QVariantMap adapterCapabilities READ adapterCapabilities NOTIFY linkParamsChanged)
+    Q_PROPERTY(bool gattCacheRefreshing READ gattCacheRefreshing NOTIFY linkParamsChanged)
 
 public:
     explicit BleViewModel(ExportService *exportService,
@@ -48,6 +64,22 @@ public:
     bool pairingBusy() const { return m_service->pairingBusy(); }
     QString pairingStatusText() const { return m_service->pairingStatusText(); }
     QVariantList bondedDevices() const { return m_service->bondedDevices(); }
+    bool linkParamsSupported() const { return m_service->linkParamsSupported(); }
+    bool hasLinkParams() const { return m_service->hasLinkParams(); }
+    int connIntervalRaw() const { return m_service->connIntervalRaw(); }
+    double connIntervalMs() const { return m_service->connIntervalMs(); }
+    int connLatency() const { return m_service->connLatency(); }
+    int supervisionTimeoutMs() const { return m_service->supervisionTimeoutMs(); }
+    QString txPhy() const { return m_service->txPhy(); }
+    QString rxPhy() const { return m_service->rxPhy(); }
+    QString compactPhy() const { return m_service->compactPhy(); }
+    QString preferredConnPreset() const { return m_service->preferredConnPreset(); }
+    QString linkPresetStatus() const { return m_service->linkPresetStatus(); }
+    QVariantMap linkPresetProfiles() const { return m_service->linkPresetProfiles(); }
+    bool hasSecurityInfo() const { return m_service->hasSecurityInfo(); }
+    bool wasSecureConnectionUsed() const { return m_service->wasSecureConnectionUsed(); }
+    QVariantMap adapterCapabilities() const { return m_service->adapterCapabilities(); }
+    bool gattCacheRefreshing() const { return m_service->gattCacheRefreshing(); }
 
     Q_INVOKABLE void startScan();
     Q_INVOKABLE void stopScan();
@@ -74,6 +106,9 @@ public:
     Q_INVOKABLE void unpairDevice(const QString &address = QString());
     Q_INVOKABLE void respondToPairingPrompt(int requestId, bool accept, const QString &pin = QString());
     Q_INVOKABLE void cancelPairingPrompt();
+    Q_INVOKABLE void refreshLinkParams();
+    Q_INVOKABLE void requestConnectionPreset(const QString &preset);
+    Q_INVOKABLE void refreshGattCache();
     Q_INVOKABLE void exportScanDevicesAsync(const QString &format,
                                             const QVariantList &devices,
                                             const QString &targetPath = QString());
@@ -118,6 +153,7 @@ signals:
                          bool ok,
                          const QString &status,
                          const QString &message);
+    void linkParamsChanged();
 
 private:
     BleService *m_service = nullptr;

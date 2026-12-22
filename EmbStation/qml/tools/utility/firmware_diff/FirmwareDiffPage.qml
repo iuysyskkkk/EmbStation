@@ -434,7 +434,6 @@ Page {
                         spacing: 4
                         AppleButton {
                             variant: "secondary"
-                            implicitHeight: 28
                             text: "↑ Prev"
                             ToolTip.visible: hovered
                             ToolTip.text: "Jump to previous differing row"
@@ -443,7 +442,6 @@ Page {
                         }
                         AppleButton {
                             variant: "secondary"
-                            implicitHeight: 28
                             text: "↓ Next"
                             ToolTip.visible: hovered
                             ToolTip.text: "Jump to next differing row"
@@ -457,7 +455,6 @@ Page {
                         AppleTextField {
                             id: jumpAddrField
                             width: 108
-                            implicitHeight: 28
                             font.family: AppleTheme.fontMono
                             font.pixelSize: 11
                             placeholderText: "Jump 0x..."
@@ -469,7 +466,6 @@ Page {
                         }
                         AppleButton {
                             variant: "secondary"
-                            implicitHeight: 28
                             text: "Go"
                             enabled: fwDiff && fwDiff.hasComparison
                             onClicked: {
@@ -481,7 +477,6 @@ Page {
 
                     AppleButton {
                         variant: "secondary"
-                        implicitHeight: 28
                         text: "Reload"
                         enabled: fwDiff && (fwDiff.fileALoaded || fwDiff.fileBLoaded)
                         onClicked: if (fwDiff) fwDiff.reloadAndCompare()
@@ -489,7 +484,6 @@ Page {
 
                     AppleButton {
                         variant: "secondary"
-                        implicitHeight: 28
                         text: "Export"
                         ToolTip.visible: hovered
                         ToolTip.text: "Export firmware diff report"
@@ -499,7 +493,6 @@ Page {
 
                     AppleButton {
                         variant: "secondary"
-                        implicitHeight: 28
                         text: "Copy"
                         ToolTip.visible: hovered
                         ToolTip.text: "Copy diff summary to clipboard"
@@ -509,7 +502,6 @@ Page {
 
                     AppleButton {
                         variant: "secondary"
-                        implicitHeight: 28
                         text: "Clear"
                         enabled: fwDiff && (fwDiff.fileALoaded || fwDiff.fileBLoaded)
                         onClicked: { selectedRow = -1; selectedDetail = ({}); if (fwDiff) fwDiff.clearAll() }
@@ -549,7 +541,7 @@ Page {
                     }
 
                     Label {
-                        height: 22
+                        height: 24
                         verticalAlignment: Text.AlignVCenter
                         font.pixelSize: 11
                         color: (fwDiff && fwDiff.statusIsError) ? AppleTheme.danger : AppleTheme.textSecondary

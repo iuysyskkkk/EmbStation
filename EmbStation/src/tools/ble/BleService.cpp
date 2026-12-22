@@ -136,6 +136,7 @@ BleService::BleService(ExportService *exportService, QObject *parent)
     , m_exportService(exportService)
     , m_winrtWatcher(this)
     , m_pairingManager(this)
+    , m_linkManager(this)
 {
     ensureDiscoveryAgent();
     connect(&m_winrtWatcher, &WinRtBleAdvWatcher::advertisementReceived,
@@ -230,6 +231,110 @@ BleService::BleService(ExportService *exportService, QObject *parent)
                 emit ioEvent(QStringLiteral("Event"), QStringLiteral("SMP"), operation, status, message);
             });
 
+    connect(&m_linkManager, &WinRtBleLinkManager::linkParametersUpdated,
+            this, [this](const QString &address, int rawInterval, double intervalMs,
+                         int latency, int timeoutMs, bool fromEvent) {
+                if (address.compare(m_activeAddress, Qt::CaseInsensitive) != 0)
+                    return;
+                const bool changed = !m_hasLinkParams
+                                     || m_connIntervalRaw != rawInterval
+                                     || m_connLatency != latency
+                                     || m_supervisionTimeoutMs != timeoutMs;
+                m_hasLinkParams = (rawInterval > 0);
+                m_connIntervalRaw = rawInterval;
+                m_connIntervalMs = intervalMs;
+                m_connLatency = latency;
+                m_supervisionTimeoutMs = timeoutMs;
+                emit linkParamsChanged();
+                if (changed || fromEvent) {
+                    emit ioEvent(QStringLiteral("Event"), QStringLiteral("LL"),
+                                 fromEvent ? QStringLiteral("ConnParamsChanged") : QStringLiteral("ConnParams"),
+                                 QStringLiteral("OK"),
+                                 QStringLiteral("Interval=%1 ms (%2x1.25ms), Latency=%3, Timeout=%4 ms")
+                                     .arg(intervalMs, 0, 'f', 2)
+                                     .arg(rawInterval)
+                                     .arg(latency)
+                                     .arg(timeoutMs));
+                }
+            });
+
+    connect(&m_linkManager, &WinRtBleLinkManager::phyUpdated,
+            this, [this](const QString &address, const QString &txPhy, const QString &rxPhy, bool fromEvent) {
+                if (address.compare(m_activeAddress, Qt::CaseInsensitive) != 0)
+                    return;
+                const bool changed = (m_txPhy != txPhy || m_rxPhy != rxPhy);
+                m_txPhy = txPhy;
+                m_rxPhy = rxPhy;
+                emit linkParamsChanged();
+                if (changed || fromEvent) {
+                    emit ioEvent(QStringLiteral("Event"), QStringLiteral("LL"),
+                                 fromEvent ? QStringLiteral("PhyChanged") : QStringLiteral("PHY"),
+                                 QStringLiteral("OK"),
+                                 QStringLiteral("TX=%1, RX=%2").arg(txPhy, rxPhy));
+                }
+            });
+
+    connect(&m_linkManager, &WinRtBleLinkManager::presetRequestCompleted,
+            this, [this](const QString &address, bool ok, const QString &preset,
+                         const QString &status, const QString &message) {
+                if (!address.isEmpty() && address.compare(m_activeAddress, Qt::CaseInsensitive) != 0)
+                    return;
+                if (ok) {
+                    m_preferredConnPreset = preset;
+                    m_linkPresetStatus = (preset == QStringLiteral("Default"))
+                                             ? QStringLiteral("OS Default")
+                                             : QStringLiteral("Active (%1)").arg(status);
+                } else {
+                    m_linkPresetStatus = status;
+                }
+                emit linkParamsChanged();
+                emit ioEvent(QStringLiteral("Event"), QStringLiteral("LL"), QStringLiteral("ConnPreset"),
+                             ok ? QStringLiteral("OK") : QStringLiteral("ERROR"), message);
+                if (!ok)
+                    emit errorOccurred(message);
+            });
+
+    connect(&m_linkManager, &WinRtBleLinkManager::securityInfoUpdated,
+            this, [this](const QString &address, bool wasLesc) {
+                if (address.compare(m_activeAddress, Qt::CaseInsensitive) != 0)
+                    return;
+                m_hasSecurityInfo = true;
+                m_wasSecureConnectionUsed = wasLesc;
+                emit linkParamsChanged();
+            });
+
+    connect(&m_linkManager, &WinRtBleLinkManager::adapterCapabilitiesUpdated,
+            this, [this](const QVariantMap &caps) {
+                m_adapterCapabilities = caps;
+                emit linkParamsChanged();
+            });
+
+    connect(&m_linkManager, &WinRtBleLinkManager::gattCacheRefreshed,
+            this, [this](const QString &address, bool ok, int serviceCount, const QString &message) {
+                m_gattCacheRefreshing = false;
+                emit linkParamsChanged();
+                emit ioEvent(QStringLiteral("Event"), QStringLiteral("GATT"), QStringLiteral("RefreshCache"),
+                             ok ? QStringLiteral("OK") : QStringLiteral("ERROR"), message);
+                Q_UNUSED(serviceCount)
+                if (!ok) {
+                    emit errorOccurred(message);
+                    return;
+                }
+                if (address.compare(m_activeAddress, Qt::CaseInsensitive) != 0)
+                    return;
+                auto *controller = m_controllers.value(m_activeAddress, nullptr);
+                if (controller && (controller->state() == QLowEnergyController::ConnectedState
+                                   || controller->state() == QLowEnergyController::DiscoveredState)) {
+                    clearServicesForAddress(m_activeAddress);
+                    emit gattReset();
+                    updateConnectState(m_activeAddress, QStringLiteral("Discovering"),
+                                       QStringLiteral("GATT cache refreshed, re-discovering services..."));
+                    controller->discoverServices();
+                }
+            });
+
+    m_adapterCapabilities = m_linkManager.adapterCapabilities();
+
     m_pairingManager.refreshBondedAddressesAsync();
 
     m_connectTimeoutTimer.setSingleShot(true);
@@ -276,6 +381,7 @@ BleService::~BleService()
     m_winrtPulseTimer.stop();
     m_winrtScanTimeoutTimer.stop();
     m_winrtWatcher.stop();
+    m_linkManager.detach();
     if (m_discoveryAgent && m_discoveryAgent->isActive())
         m_discoveryAgent->stop();
 }
@@ -432,6 +538,8 @@ void BleService::connectToDevice(const QString &address)
     m_activeAddress = canonicalAddress;
     m_activeDeviceName = deviceDisplayName(info);
     m_mtu = 23;
+    m_linkManager.detach();
+    resetLinkParams();
     m_activeBonded = m_bondedAddresses.contains(canonicalAddress.trimmed().toUpper());
     m_activeBondProtection = m_activeBonded ? QStringLiteral("Default") : QStringLiteral("None");
     emit mtuChanged(m_mtu);
@@ -472,11 +580,88 @@ void BleService::disconnectCurrentDevice()
     if (m_activeAddress.isEmpty())
         return;
 
+    // Release WinRT IBluetoothLEDevice6 + PreferredConnectionParametersRequest BEFORE disconnecting
+    // so Windows does not keep the underlying ACL link alive.
+    m_linkManager.detach();
+    resetLinkParams();
+
     auto *controller = m_controllers.value(m_activeAddress, nullptr);
     if (controller && controller->state() != QLowEnergyController::UnconnectedState)
         controller->disconnectFromDevice();
     else
         updateConnectState(m_activeAddress, QStringLiteral("Disconnected"), QStringLiteral("Disconnected"));
+}
+
+void BleService::refreshLinkParams()
+{
+    if (!m_linkManager.isSupported() || m_activeAddress.isEmpty())
+        return;
+    m_linkManager.refresh();
+}
+
+void BleService::requestConnectionPreset(const QString &preset)
+{
+    const QString norm = WinRtBleLinkManager::normalizePresetName(preset);
+    if (!m_linkManager.isSupported()) {
+        emit errorOccurred(QStringLiteral("Connection interval presets require Windows 11 / 10 (v21H2+) WinRT build"));
+        return;
+    }
+    if (m_activeAddress.isEmpty() || m_connectState == QStringLiteral("Disconnected")) {
+        emit errorOccurred(QStringLiteral("Connect to a BLE peripheral before changing connection interval"));
+        return;
+    }
+    m_linkPresetStatus = QStringLiteral("Requesting %1...").arg(norm);
+    emit linkParamsChanged();
+    m_linkManager.requestPreset(norm);
+}
+
+void BleService::refreshGattCache()
+{
+    if (m_gattCacheRefreshing)
+        return;
+    if (m_activeAddress.isEmpty() || m_connectState == QStringLiteral("Disconnected")) {
+        emit errorOccurred(QStringLiteral("Connect to a BLE peripheral before refreshing GATT cache"));
+        return;
+    }
+    m_gattCacheRefreshing = true;
+    emit linkParamsChanged();
+    if (m_linkManager.isSupported()) {
+        m_linkManager.refreshGattCache();
+    } else {
+        m_gattCacheRefreshing = false;
+        emit linkParamsChanged();
+        auto *controller = m_controllers.value(m_activeAddress, nullptr);
+        if (controller && (controller->state() == QLowEnergyController::ConnectedState
+                           || controller->state() == QLowEnergyController::DiscoveredState)) {
+            clearServicesForAddress(m_activeAddress);
+            emit gattReset();
+            updateConnectState(m_activeAddress, QStringLiteral("Discovering"),
+                               QStringLiteral("Re-discovering GATT services..."));
+            controller->discoverServices();
+        }
+    }
+}
+
+void BleService::resetLinkParams()
+{
+    const bool hadAny = m_hasLinkParams || m_connIntervalRaw != 0 || !m_txPhy.isEmpty()
+                        || !m_rxPhy.isEmpty() || m_preferredConnPreset != QStringLiteral("Default")
+                        || m_linkPresetStatus != QStringLiteral("OS Default")
+                        || m_hasSecurityInfo || m_gattCacheRefreshing;
+    m_hasLinkParams = false;
+    m_connIntervalRaw = 0;
+    m_connIntervalMs = 0.0;
+    m_connLatency = 0;
+    m_supervisionTimeoutMs = 0;
+    m_txPhy.clear();
+    m_rxPhy.clear();
+    m_preferredConnPreset = QStringLiteral("Default");
+    m_linkPresetStatus = QStringLiteral("OS Default");
+    m_hasSecurityInfo = false;
+    m_wasSecureConnectionUsed = false;
+    m_gattCacheRefreshing = false;
+    if (hadAny)
+        emit linkParamsChanged();
 }
 
 void BleService::readNode(const QString &nodeType, const QString &nodeKey)
@@ -1186,6 +1371,7 @@ void BleService::onControllerConnected()
 
     const QString connAddr = controller->remoteAddress().toString();
     m_pairingManager.queryPairingStatus(connAddr, cachedAddressType(connAddr));
+    m_linkManager.attach(connAddr, cachedAddressType(connAddr));
     updateConnectState(connAddr, QStringLiteral("Discovering"),
                        QStringLiteral("Connected (MTU=%1), discovering services...").arg(m_mtu));
     controller->discoverServices();
@@ -1197,6 +1383,8 @@ void BleService::onControllerDisconnected()
     if (!controller) return;
 
     m_connectTimeoutTimer.stop();
+    m_linkManager.detach();
+    resetLinkParams();
     const QString address = controller->remoteAddress().toString();
     clearServicesForAddress(address);
     emit gattReset();

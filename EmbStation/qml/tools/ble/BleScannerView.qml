@@ -197,17 +197,20 @@ Item {
                     color: AppleTheme.hairline
                 }
 
-                // ── Tab 0: Scanner Controls ──────────────────
+                // ── Shared Scan Control (works in both Scanner & Bonded tabs to check live RSSI/In-Range) ──
                 AppleButton {
-                    visible: scannerView.activeTab === 0
                     variant: (bleManager && bleManager.isScanning) ? "danger" : "primary"
                     text: (bleManager && bleManager.isScanning) ? "Stop Scan" : "Start Scan"
                     Layout.preferredWidth: 94
+                    ToolTip.visible: hovered
+                    ToolTip.text: scannerView.activeTab === 1
+                                  ? "Scan BLE advertisements to check which bonded devices are online & update live RSSI"
+                                  : "Start / Stop active WinRT BLE scanning"
                     onClicked: bleManager.toggleScan()
                 }
 
                 BusyIndicator {
-                    running: scannerView.activeTab === 0 && bleManager && bleManager.isScanning
+                    running: bleManager && bleManager.isScanning
                     visible: running
                     Layout.preferredWidth: 18
                     Layout.preferredHeight: 18
@@ -423,17 +426,6 @@ Item {
                 }
 
                 // ── Tab 1: Bonded Devices Controls ───────────
-                AppleButton {
-                    visible: scannerView.activeTab === 1
-                    variant: "secondary"
-                    text: "Refresh"
-                    enabled: !(typeof bleapp !== "undefined" && bleapp && bleapp.pairingBusy)
-                    onClicked: {
-                        scannerView.confirmUnbondAddress = ""
-                        if (bleManager) bleManager.refreshBondStatus("")
-                    }
-                }
-
                 AppleTextField {
                     visible: scannerView.activeTab === 1
                     Layout.fillWidth: true
@@ -442,11 +434,17 @@ Item {
                     onTextChanged: scannerView.bondedSearchText = text
                 }
 
-                Label {
+                AppleButton {
                     visible: scannerView.activeTab === 1
-                    text: "Windows OS BLE Bonds"
-                    font.pixelSize: 11
-                    color: AppleTheme.textTertiary
+                    variant: "secondary"
+                    text: "Refresh Bonds"
+                    enabled: !(typeof bleapp !== "undefined" && bleapp && bleapp.pairingBusy)
+                    ToolTip.visible: hovered
+                    ToolTip.text: "Reload paired/bonded BLE devices stored in Windows OS"
+                    onClicked: {
+                        scannerView.confirmUnbondAddress = ""
+                        if (bleManager) bleManager.refreshBondStatus("")
+                    }
                 }
             }
         }

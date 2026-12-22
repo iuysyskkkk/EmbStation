@@ -153,7 +153,6 @@ Page {
 
                 AppleButton {
                     variant: (scopeapp && scopeapp.replayPlaying) ? "tinted" : "primary"
-                    implicitHeight: 28
                     font.pixelSize: 11
                     text: (scopeapp && scopeapp.replayPlaying) ? "⏸ Pause" : "▶ Play"
                     onClicked: if (scopeapp) scopeapp.toggleReplayPlay()
@@ -161,7 +160,6 @@ Page {
 
                 AppleButton {
                     variant: "secondary"
-                    implicitHeight: 28
                     font.pixelSize: 11
                     text: "Full View"
                     ToolTip.visible: hovered

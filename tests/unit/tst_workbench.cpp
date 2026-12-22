@@ -16,6 +16,7 @@
 #include "core/ProtocolUtils.h"
 #include "tools/ble/BleAdvParser.h"
 #include "tools/ble/GattUuidRegistry.h"
+#include "tools/ble/WinRtBleLinkManager.h"
 #include "tools/ble/WinRtBlePairingManager.h"
 #include "tools/scope/PluggableCodecs.h"
 #include "tools/scope/ScopeDataStore.h"
@@ -61,6 +62,7 @@ private slots:
     void testAnsiTerminalRenderingAndSearch();
     void testSshTransportAndSavedSessions();
     void testWinRtBlePairingHelpers();
+    void testWinRtBleLinkManagerHelpers();
 };
 
 void TestWorkbench::testParseHexPayload()
@@ -1774,6 +1776,36 @@ void TestWorkbench::testWinRtBlePairingHelpers()
     WinRtBlePairingManager mgr;
 #if defined(Q_OS_WIN) && defined(_MSC_VER)
     QVERIFY(mgr.isSupported());
+#endif
+}
+
+void TestWorkbench::testWinRtBleLinkManagerHelpers()
+{
+    QCOMPARE(WinRtBleLinkManager::normalizePresetName(QStringLiteral("throughput")), QStringLiteral("Throughput"));
+    QCOMPARE(WinRtBleLinkManager::normalizePresetName(QStringLiteral("ThroughputOptimized")), QStringLiteral("Throughput"));
+    QCOMPARE(WinRtBleLinkManager::normalizePresetName(QStringLiteral("balanced")), QStringLiteral("Balanced"));
+    QCOMPARE(WinRtBleLinkManager::normalizePresetName(QStringLiteral("lowpower")), QStringLiteral("Power"));
+    QCOMPARE(WinRtBleLinkManager::normalizePresetName(QStringLiteral("auto")), QStringLiteral("Default"));
+
+    QCOMPARE(WinRtBleLinkManager::rawIntervalToMs(6), 7.5);
+    QCOMPARE(WinRtBleLinkManager::rawIntervalToMs(24), 30.0);
+    QCOMPARE(WinRtBleLinkManager::rawTimeoutToMs(500), 5000);
+
+    QCOMPARE(WinRtBleLinkManager::formatPhyLabel(false, true, false), QStringLiteral("2M"));
+    QCOMPARE(WinRtBleLinkManager::formatPhyLabel(true, false, false), QStringLiteral("1M"));
+    QCOMPARE(WinRtBleLinkManager::formatPhyLabel(false, false, true), QStringLiteral("Coded"));
+    QCOMPARE(WinRtBleLinkManager::formatCompactPhy(QStringLiteral("2M"), QStringLiteral("2M")), QStringLiteral("2M"));
+    QCOMPARE(WinRtBleLinkManager::formatCompactPhy(QStringLiteral("2M"), QStringLiteral("1M")), QStringLiteral("2M/1M"));
+    QCOMPARE(WinRtBleLinkManager::formatCompactPhy(QStringLiteral("Unknown"), QStringLiteral("Unknown")), QString());
+
+    WinRtBleLinkManager linkMgr;
+#if defined(Q_OS_WIN) && defined(_MSC_VER)
+    QVERIFY(linkMgr.isSupported());
+    const QVariantMap profiles = linkMgr.presetProfiles();
+    QVERIFY(profiles.contains(QStringLiteral("Throughput")));
+    QVERIFY(profiles.contains(QStringLiteral("Balanced")));
+    QVERIFY(profiles.contains(QStringLiteral("Power")));
+    QVERIFY(profiles.value(QStringLiteral("Throughput")).toMap().value(QStringLiteral("minIntervalMs")).toDouble() >= 7.5);
 #endif
 }
 

@@ -21,7 +21,7 @@
 - **完整广播与扫描响应捕获**：Windows 平台直接调用原生 WinRT 主动扫描 + 定时 HCI 脉冲刷新，稳定捕获 `ADV_IND` 与 `SCAN_RSP` 合并报文（解决高密度蓝牙环境下扫描响应丢失问题）。
 - **广播数据透视**：点击设备卡片即可展开完整 AD 结构表，自动解码 Flags、完整/缩短设备名、16/32/128-bit 服务 UUID、Tx Power、**厂商自定义数据（`0xFF`，含 Apple iBeacon 解析）**，支持绿色 `SCAN_RSP` 来源标记、`RAW` 原始字节视图与一键复制。
 - **灵活筛选与置顶**：支持按名称/MAC/厂商、广播 HEX 数据、RSSI 信号阈值、仅可连接设备过滤，支持星标收藏置顶。
-- **GATT 全功能调试**：支持服务/特征/描述符发现（内置 SIG 标准与 Nordic NUS/DFU、BluFi 等常见厂商 UUID 名称表）、Read / Write / WriteNoResp、CCCD Notify/Indicate 订阅、实时 ATT MTU 显示、断线自动重连、以及 CSV / JSON 异步导出。
+- **GATT 全功能调试、SMP 绑定与链路层参数管理**：支持服务/特征/描述符发现（内置 SIG 标准与 Nordic NUS/DFU、BluFi 等常见厂商 UUID 名称表）、Read / Write / WriteNoResp、CCCD Notify/Indicate 订阅、WinRT 原生 SMP 配对/删绑（独立 `Bonded` 页支持直接扫描在线状态与 `Refresh Bonds`，显示 `LESC` 状态）、实时链路参数观测（**ATT MTU**、**连接间隔**、**Latency**、**Supervision Timeout**、**TX/RX PHY**）与 Windows 间隔预设切换（`Default / Throughput / Balanced / Power`）、一键跳过缓存 **`Refresh GATT`**、断线自动重连及 CSV / JSON 异步导出。
 
 ### 2. 高速串口与原生 J-Link RTT 终端
 - **串口 + 原生 SEGGER J-Link RTT 一体化**：独立后台收发线程，支持 UART / USB-CDC 以及免 Telnet 的原生 J-Link RTT（内置 14,000+ MCU 型号库、自动扫描或指定控制块地址、连接后动态读取与切换 Up/Down 通道，并支持与 Ozone / JLinkGDBServer 双向共存及瞬时总线异常自动恢复）。
@@ -107,7 +107,7 @@ EmbStation/
 │   │   ├── core/               # 协议工具、异步导出、剪贴板、窗口外观
 │   │   ├── transport/          # 公共传输层：UART/TCP/UDP/Pipe、JLinkSessionHub、USB、SSH/SFTP、拖拽下载、会话存储
 │   │   └── tools/
-│   │       ├── ble/            # BleService、WinRtBleAdvWatcher、BleAdvParser、GattUuidRegistry
+│   │       ├── ble/            # BleService、WinRtBleAdvWatcher、WinRtBlePairingManager、WinRtBleLinkManager、BleAdvParser、GattUuidRegistry
 │   │       ├── serial/         # SerialWorker、SerialLogModel、SerialViewModel (UART + 原生 RTT)
 │   │       ├── ssh/            # SshViewModel (独立 SSH 终端 + SFTP 文件浏览)
 │   │       ├── scope/          # ScopeDataStore、WavePlotItem、PluggableCodecs、ScopeFft、TelemetrySource
@@ -118,7 +118,7 @@ EmbStation/
 ├── scripts/                    # 通用自动检测编译、测试、便携打包与静态编译脚本
 ├── releases/static/            # 预编译单文件静态版 EmbStation.exe + SHA256SUMS.txt
 ├── docs/                       # 架构、协议、插件与 MCP 设计文档
-└── tests/unit/                 # Qt Test 自动化单元测试（22 项用例）
+└── tests/unit/                 # Qt Test 自动化单元测试（24 项用例）
 ```
 
 ### 4. 从源码编译、测试与静态打包
@@ -131,7 +131,7 @@ EmbStation/
 # 1. 编译 Release（自动优先选择 MSVC，否则回退 MinGW）
 .\scripts\build.ps1
 
-# 2. 编译并运行全部 22 项单元测试
+# 2. 编译并运行全部 24 项单元测试
 .\scripts\build.ps1 -Test
 
 # 3. 仅运行测试 / 指定 MinGW / 编译并直接启动
@@ -145,7 +145,7 @@ EmbStation/
 # 5. 构建单文件静态 EXE（零 Qt/MSVC DLL 依赖，输出至 releases/static/）
 .\scripts\build-qt-static.ps1             # 每台机器首次运行一次：自动拉取并编译静态 Qt 6
 .\scripts\build-app-static.ps1            # 编译、校验零外部 DLL 依赖并生成 SHA256SUMS.txt
-.\scripts\build.ps1 -Kit static -Test     # 使用静态 Qt 套件运行 22 项单元测试
+.\scripts\build.ps1 -Kit static -Test     # 使用静态 Qt 套件运行 24 项单元测试
 ```
 
 如果本机存在多个 Qt 版本或自定义安装路径，可通过脚本参数（`-QtVersion`、`-QtBin`、`-VsVarsBat`、`-MirrorUrl`）或环境变量（`EMBSTATION_QT_ROOT`、`EMBSTATION_QT_MSVC_BIN`、`EMBSTATION_QT_STATIC_BIN`、`EMBSTATION_VSVARS_BAT`）覆盖。

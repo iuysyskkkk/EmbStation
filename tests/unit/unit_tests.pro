@@ -31,6 +31,7 @@ SOURCES += \
     ../../EmbStation/src/tools/ble/GattUuidRegistry.cpp \
     ../../EmbStation/src/tools/ble/BleAdvParser.cpp \
     ../../EmbStation/src/tools/ble/WinRtBlePairingManager.cpp \
+    ../../EmbStation/src/tools/ble/WinRtBleLinkManager.cpp \
     ../../EmbStation/src/tools/utility/firmware_diff/FirmwareImage.cpp \
     ../../EmbStation/src/tools/utility/firmware_diff/FirmwareDiffModel.cpp \
     ../../EmbStation/src/tools/utility/crypto/CryptoEngine.cpp
@@ -60,6 +61,7 @@ HEADERS += \
     ../../EmbStation/src/tools/ble/GattUuidRegistry.h \
     ../../EmbStation/src/tools/ble/BleAdvParser.h \
     ../../EmbStation/src/tools/ble/WinRtBlePairingManager.h \
+    ../../EmbStation/src/tools/ble/WinRtBleLinkManager.h \
     ../../EmbStation/src/tools/utility/firmware_diff/FirmwareImage.h \
     ../../EmbStation/src/tools/utility/firmware_diff/FirmwareDiffModel.h \
     ../../EmbStation/src/tools/utility/crypto/CryptoEngine.h

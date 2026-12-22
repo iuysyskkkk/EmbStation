@@ -3,6 +3,7 @@
 
 #include "BleAdvParser.h"
 #include "WinRtBleAdvWatcher.h"
+#include "WinRtBleLinkManager.h"
 #include "WinRtBlePairingManager.h"
 
 #include <QBluetoothDeviceDiscoveryAgent>
@@ -70,6 +71,22 @@ public:
     bool pairingBusy() const { return m_pairingBusy; }
     QString pairingStatusText() const;
     QVariantList bondedDevices() const { return m_bondedDevices; }
+    bool linkParamsSupported() const { return m_linkManager.isSupported(); }
+    bool hasLinkParams() const { return m_hasLinkParams; }
+    int connIntervalRaw() const { return m_connIntervalRaw; }
+    double connIntervalMs() const { return m_connIntervalMs; }
+    int connLatency() const { return m_connLatency; }
+    int supervisionTimeoutMs() const { return m_supervisionTimeoutMs; }
+    QString txPhy() const { return m_txPhy; }
+    QString rxPhy() const { return m_rxPhy; }
+    QString compactPhy() const { return WinRtBleLinkManager::formatCompactPhy(m_txPhy, m_rxPhy); }
+    QString preferredConnPreset() const { return m_preferredConnPreset; }
+    QString linkPresetStatus() const { return m_linkPresetStatus; }
+    QVariantMap linkPresetProfiles() const { return m_linkManager.presetProfiles(); }
+    bool wasSecureConnectionUsed() const { return m_wasSecureConnectionUsed; }
+    bool hasSecurityInfo() const { return m_hasSecurityInfo; }
+    QVariantMap adapterCapabilities() const { return m_adapterCapabilities; }
+    bool gattCacheRefreshing() const { return m_gattCacheRefreshing; }
 
 public slots:
     void startScan();
@@ -99,6 +116,9 @@ public slots:
     void unpairDevice(const QString &address = QString());
     void respondToPairingPrompt(int requestId, bool accept, const QString &pin = QString());
     void cancelPairingPrompt();
+    void refreshLinkParams();
+    void requestConnectionPreset(const QString &preset);
+    void refreshGattCache();
 
     void exportScanDevicesAsync(const QString &format,
                                 const QVariantList &devices,
@@ -140,6 +160,7 @@ signals:
                          bool ok,
                          const QString &status,
                          const QString &message);
+    void linkParamsChanged();
 
 private:
     QVariantMap toDeviceMap(const QBluetoothDeviceInfo &info, int advIntervalMs) const;
@@ -151,6 +172,7 @@ private:
                                   const QBluetoothDeviceInfo *qtInfo = nullptr) const;
     void ensureDiscoveryAgent();
     void clearServicesForAddress(const QString &address);
+    void resetLinkParams();
     void updateConnectState(const QString &address, const QString &state, const QString &message);
     void scheduleReconnectIfEnabled(const QString &reason);
     CharacteristicRef findCharacteristic(const QString &nodeKey) const;
@@ -192,6 +214,20 @@ private:
     QBluetoothDeviceDiscoveryAgent *m_discoveryAgent = nullptr;
     WinRtBleAdvWatcher m_winrtWatcher;
     WinRtBlePairingManager m_pairingManager;
+    WinRtBleLinkManager m_linkManager;
+    bool m_hasLinkParams = false;
+    int m_connIntervalRaw = 0;
+    double m_connIntervalMs = 0.0;
+    int m_connLatency = 0;
+    int m_supervisionTimeoutMs = 0;
+    QString m_txPhy;
+    QString m_rxPhy;
+    QString m_preferredConnPreset = QStringLiteral("Default");
+    QString m_linkPresetStatus = QStringLiteral("OS Default");
+    bool m_hasSecurityInfo = false;
+    bool m_wasSecureConnectionUsed = false;
+    bool m_gattCacheRefreshing = false;
+    QVariantMap m_adapterCapabilities;
     QSet<QString> m_bondedAddresses;
     QVariantList m_bondedDevices;
     bool m_activeBonded = false;

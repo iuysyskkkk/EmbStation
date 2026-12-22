@@ -2,6 +2,21 @@
 
 All notable changes to **EmbStation (Embedded Workstation)** are documented in this file.
 
+## [v4.3.0] - 2026-12-22
+
+### Highlights
+- **BLE Link-Layer Control & Diagnostics (`WinRtBleLinkManager`, `IBluetoothLEDevice3/5/6`, `IBluetoothAdapter4`)**:
+  - Live negotiated **Connection Interval** (`ms` & `×1.25ms`), **Slave Latency**, **Supervision Timeout**, and **TX/RX PHY** (`1M / 2M / Coded`) monitoring with real-time `ConnectionParametersChanged` & `ConnectionPhyChanged` events logged to the BLE Session Log.
+  - **Preferred Connection Interval Presets**: switch between Windows `Default` (release preference), `Throughput`, `Balanced`, and `Power` presets with safe `IClosable::Close()` lifecycle cleanup before disconnect (no lingering ACL links).
+  - **nRF Connect-Style `Refresh GATT` (Uncached)**: bypass Windows GATT cache (`BluetoothCacheMode_Uncached`) and re-discover services/characteristics after MCU firmware table changes.
+  - **Security & Adapter Telemetry**: detect `LESC` vs `Legacy` pairing (`WasSecureConnectionUsedForPairing`) and probe local Bluetooth adapter capabilities (`2M PHY`, `Coded PHY`, `LESC`, `ExtAdv`).
+- **BLE SMP Bonding & Unified Session Header (`WinRtBlePairingManager`, `BleSessionView.qml`, `BleScannerView.qml`)**:
+  - Consolidated BLE Session header into a compact `Link & Security` telemetry pill + unified Apple-themed popover (`MTU / Interval / Latency / Timeout / PHY`, `Preferred Interval Preset`, `Security & Bonding`, `Auto-Reconnect`).
+  - Enabled live `Start Scan / Stop Scan` directly inside the `Bonded` tab to check online `In Range` / RSSI status alongside `Refresh Bonds`.
+- **Serial COM Descriptions & Cross-Page UI Alignment**:
+  - Show friendly Windows COM port descriptions and handle unplug disconnect / auto-reconnect.
+  - Fixed vertical toolbar alignment in `BleSessionView.qml`, `BleDeviceCard.qml`, `BleLogView.qml`, `FirmwareDiffPage.qml`, and `ScopeToolPage.qml`.
+
 ## [v4.2.4] - 2026-12-21
 
 ### Improvements & Alignment

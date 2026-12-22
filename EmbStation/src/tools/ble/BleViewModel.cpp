@@ -30,6 +30,7 @@ BleViewModel::BleViewModel(ExportService *exportService,
     connect(m_service, &BleService::deviceBondChanged, this, &BleViewModel::deviceBondChanged);
     connect(m_service, &BleService::pairingPromptRequested, this, &BleViewModel::pairingPromptRequested);
     connect(m_service, &BleService::pairingFinished, this, &BleViewModel::pairingFinished);
+    connect(m_service, &BleService::linkParamsChanged, this, &BleViewModel::linkParamsChanged);
 }
 
 void BleViewModel::startScan() { m_service->startScan(); }
@@ -74,6 +75,9 @@ void BleViewModel::respondToPairingPrompt(int requestId, bool accept, const QStr
     m_service->respondToPairingPrompt(requestId, accept, pin);
 }
 void BleViewModel::cancelPairingPrompt() { m_service->cancelPairingPrompt(); }
+void BleViewModel::refreshLinkParams() { m_service->refreshLinkParams(); }
+void BleViewModel::requestConnectionPreset(const QString &preset) { m_service->requestConnectionPreset(preset); }
+void BleViewModel::refreshGattCache() { m_service->refreshGattCache(); }
 
 void BleViewModel::exportScanDevicesAsync(const QString &format,
                                           const QVariantList &devices,

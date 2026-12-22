@@ -72,8 +72,8 @@ Item {
                 visible: logViewRoot.collapsible
                 variant: "ghost"
                 pill: false
-                implicitWidth: 28
-                implicitHeight: 28
+                implicitWidth: 26
+                implicitHeight: AppleTheme.controlHeight
                 text: logViewRoot.collapseGlyph
                 ToolTip.visible: hovered
                 ToolTip.text: "Collapse Session Log"

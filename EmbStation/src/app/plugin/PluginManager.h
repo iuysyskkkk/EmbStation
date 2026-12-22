@@ -7,7 +7,8 @@
 #include "core/ClipboardHelper.h"
 #include "core/ExportService.h"
 #include "tools/scope/ScopeTypes.h"
-#include "plugin_c/embstation_plugin_api.h"
+#include "plugin_c/emb_plugin_core.h"
+#include "plugin_c/emb_scope_api.h"
 
 #include <QHash>
 #include <QLibrary>
@@ -103,6 +104,10 @@ private:
     static void cbSetStatus(void *ctx, const char *statusUtf8, int isActive);
     static void cbEmitUiEvent(void *ctx, const char *topicUtf8, const char *payloadJsonUtf8);
     static void cbLogMessage(void *ctx, uint8_t level, const char *msgUtf8);
+    static const void *cbQueryInterface(void *ctx,
+                                        const char *interfaceName,
+                                        uint32_t version,
+                                        void **outIfaceCtx);
 
     static void cbScopeSchema(void *ctx, uint8_t streamId, const char *jsonUtf8);
     static void cbScopePushBatch(void *ctx, uint8_t streamId,
@@ -115,8 +120,10 @@ private:
     const emb_tool_plugin_t *m_plugin = nullptr;
     emb_tool_handle_t m_handle = nullptr;
     emb_tool_host_vtable_t m_hostVtable{};
-    emb_scope_sink_vtable_t m_scopeVtable{};
+    emb_scope_v1_t m_scopeVtable{};
 
+    CapabilityFlags m_caps;
+    PluginBleClient::WorkbenchBleHintProvider m_bleHintProvider;
     PluginHostBridge *m_hostBridge = nullptr;
     IScopeDataSink *m_scopeSink = nullptr;
     std::unique_ptr<PluginBleClient> m_bleClient;

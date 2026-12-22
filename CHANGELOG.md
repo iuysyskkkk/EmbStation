@@ -2,6 +2,18 @@
 
 All notable changes to **EmbStation (Embedded Workstation)** are documented in this file.
 
+## [v4.6.0] - 2026-12-22
+
+### Highlights
+- **Modular Plugin C-ABI (`sdk/plugin_c/`)**:
+  - Split the monolithic plugin API header into a stable **Core ABI** (`emb_plugin_core.h`, `apiVersion = 1`) plus independent, individually versioned capability headers:
+    - `emb_scope_api.h` (`"emb.scope"` v1)
+    - `emb_ble_api.h` (`"emb.ble"` v1)
+    - `emb_serial_api.h` (`"emb.serial"` v1)
+    - `emb_jlink_api.h` (`"emb.jlink"` v1)
+    - `emb_ssh_api.h` (`"emb.ssh"` v1)
+  - Plugins now acquire only the host capabilities they use via `host->query_interface(host_ctx, name, version, &iface_ctx)` with lazy host-side instantiation and permission + version gating — future module additions or upgrades never force unrelated plugins to bump versions or recompile.
+
 ## [v4.5.0] - 2026-12-22
 
 ### Highlights

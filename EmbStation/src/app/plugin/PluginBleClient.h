@@ -1,7 +1,7 @@
 #ifndef PLUGINBLECLIENT_H
 #define PLUGINBLECLIENT_H
 
-#include "plugin_c/embstation_plugin_api.h"
+#include "plugin_c/emb_ble_api.h"
 #include "tools/ble/WinRtBleAdvWatcher.h"
 #include "tools/ble/WinRtBleLinkManager.h"
 
@@ -33,12 +33,12 @@ public:
     explicit PluginBleClient(WorkbenchBleHintProvider hintProvider = {}, QObject *parent = nullptr);
     ~PluginBleClient() override;
 
-    const emb_ble_host_vtable_t *vtable() const { return &m_vtable; }
+    const emb_ble_v1_t *vtable() const { return &m_vtable; }
 
     static QBluetoothUuid parseFlexibleUuid(const QString &text, bool *ok = nullptr);
     static int chunkSizeForMtu(int mtu);
 
-    void setCallbacks(const emb_ble_callbacks_t *callbacks, void *userCtx);
+    void setCallbacks(const emb_ble_callbacks_v1_t *callbacks, void *userCtx);
     void clearCallbacks();
 
     int scanStart();
@@ -61,7 +61,7 @@ private:
     };
 
     // Pure C-ABI static trampolines
-    static void cbSetCallbacks(void *ctx, const emb_ble_callbacks_t *callbacks, void *userCtx);
+    static void cbSetCallbacks(void *ctx, const emb_ble_callbacks_v1_t *callbacks, void *userCtx);
     static int cbScanStart(void *ctx);
     static void cbScanStop(void *ctx);
     static int cbConnectChannel(void *ctx,
@@ -97,11 +97,11 @@ private:
     void onCharacteristicWritten(const QLowEnergyCharacteristic &ch, const QByteArray &value);
     void onDescriptorWritten(const QLowEnergyDescriptor &desc, const QByteArray &value);
 
-    emb_ble_host_vtable_t m_vtable{};
+    emb_ble_v1_t m_vtable{};
     WorkbenchBleHintProvider m_hintProvider;
 
     mutable std::mutex m_cbMutex;
-    emb_ble_callbacks_t m_callbacks{};
+    emb_ble_callbacks_v1_t m_callbacks{};
     void *m_userCtx = nullptr;
 
     mutable std::mutex m_snapshotMutex;

@@ -62,6 +62,8 @@ PluginBleClient::PluginBleClient(WorkbenchBleHintProvider hintProvider, QObject 
     , m_watcher(this)
     , m_linkManager(this)
 {
+    m_vtable.version             = EMB_BLE_API_VERSION;
+    m_vtable.struct_size         = sizeof(emb_ble_v1_t);
     m_vtable.set_callbacks       = &PluginBleClient::cbSetCallbacks;
     m_vtable.scan_start          = &PluginBleClient::cbScanStart;
     m_vtable.scan_stop           = &PluginBleClient::cbScanStop;
@@ -130,7 +132,7 @@ PluginBleClient::PluginBleClient(WorkbenchBleHintProvider hintProvider, QObject 
         m_inFlightChunkLen = 0;
         if (front.offset >= front.data.size()) {
             m_writeQueue.dequeue();
-            emb_ble_callbacks_t cbs{};
+            emb_ble_callbacks_v1_t cbs{};
             void *u = nullptr;
             {
                 std::lock_guard<std::mutex> lock(m_cbMutex);
@@ -210,14 +212,14 @@ PluginBleClient::~PluginBleClient()
     teardownConnection(false);
 }
 
-void PluginBleClient::setCallbacks(const emb_ble_callbacks_t *callbacks, void *userCtx)
+void PluginBleClient::setCallbacks(const emb_ble_callbacks_v1_t *callbacks, void *userCtx)
 {
     std::lock_guard<std::mutex> lock(m_cbMutex);
     if (callbacks) {
         m_callbacks = *callbacks;
         m_userCtx = userCtx;
     } else {
-        m_callbacks = emb_ble_callbacks_t{};
+        m_callbacks = emb_ble_callbacks_v1_t{};
         m_userCtx = nullptr;
     }
 }
@@ -225,7 +227,7 @@ void PluginBleClient::setCallbacks(const emb_ble_callbacks_t *callbacks, void *u
 void PluginBleClient::clearCallbacks()
 {
     std::lock_guard<std::mutex> lock(m_cbMutex);
-    m_callbacks = emb_ble_callbacks_t{};
+    m_callbacks = emb_ble_callbacks_v1_t{};
     m_userCtx = nullptr;
 }
 
@@ -509,7 +511,7 @@ void PluginBleClient::emitStateChanged(const QString &state, const QString &deta
         json = m_cachedStateJson;
     }
 
-    emb_ble_callbacks_t cbs{};
+    emb_ble_callbacks_v1_t cbs{};
     void *u = nullptr;
     {
         std::lock_guard<std::mutex> lock(m_cbMutex);
@@ -564,7 +566,7 @@ void PluginBleClient::failAllPendingWrites(const QString &error)
     m_writeInFlight = false;
     m_inFlightChunkLen = 0;
 
-    emb_ble_callbacks_t cbs{};
+    emb_ble_callbacks_v1_t cbs{};
     void *u = nullptr;
     {
         std::lock_guard<std::mutex> lock(m_cbMutex);
@@ -609,7 +611,7 @@ void PluginBleClient::onWinRtAdvertisement(const WinRtBleAdvPacket &pkt)
     adv.insert(QStringLiteral("services"), parsed.servicesSummary);
     adv.insert(QStringLiteral("hasFfe0"), hasFfe0);
 
-    emb_ble_callbacks_t cbs{};
+    emb_ble_callbacks_v1_t cbs{};
     void *u = nullptr;
     {
         std::lock_guard<std::mutex> lock(m_cbMutex);
@@ -764,7 +766,7 @@ void PluginBleClient::onCharacteristicChanged(const QLowEnergyCharacteristic &ch
     if (ch.uuid() != m_notifyUuid || value.isEmpty())
         return;
 
-    emb_ble_callbacks_t cbs{};
+    emb_ble_callbacks_v1_t cbs{};
     void *u = nullptr;
     {
         std::lock_guard<std::mutex> lock(m_cbMutex);
@@ -791,7 +793,7 @@ void PluginBleClient::onCharacteristicWritten(const QLowEnergyCharacteristic &ch
 
     if (front.offset >= front.data.size()) {
         m_writeQueue.dequeue();
-        emb_ble_callbacks_t cbs{};
+        emb_ble_callbacks_v1_t cbs{};
         void *u = nullptr;
         {
             std::lock_guard<std::mutex> lock(m_cbMutex);
@@ -818,7 +820,7 @@ void PluginBleClient::onDescriptorWritten(const QLowEnergyDescriptor &desc, cons
 // ═════════════════════════════════════════════════════════════════════════════
 // Pure C-ABI Static Trampolines (thread-safe across plugin worker threads)
 // ═════════════════════════════════════════════════════════════════════════════
-void PluginBleClient::cbSetCallbacks(void *ctx, const emb_ble_callbacks_t *callbacks, void *userCtx)
+void PluginBleClient::cbSetCallbacks(void *ctx, const emb_ble_callbacks_v1_t *callbacks, void *userCtx)
 {
     auto *self = static_cast<PluginBleClient *>(ctx);
     if (self)

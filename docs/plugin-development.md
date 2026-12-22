@@ -19,7 +19,7 @@ my-tool/
 
 ```json
 {
-  "apiVersion": 3,
+  "apiVersion": 1,
   "id": "acme.my-tool",
   "name": "My Tool",
   "version": "1.0.0",
@@ -34,15 +34,15 @@ my-tool/
 }
 ```
 
-- `apiVersion`: `3` (current C-ABI v3 with `scope.sink`, `ble.client`, `serial.client`, `jlink.client`, and `ssh.client`).
-- `backend.type`: `"none"` (pure QML) or `"c-abi"` (with `"path": "bin/backend.dll"` implementing [sdk/plugin_c/embstation_plugin_api.h](../sdk/plugin_c/embstation_plugin_api.h)).
-- `permissions`: optional host capabilities:
+- `apiVersion`: `1` (stable Core ABI `emb_plugin_core.h`; individual host capability modules carry their own independent versions via `host->query_interface`).
+- `backend.type`: `"none"` (pure QML) or `"c-abi"` (with `"path": "bin/backend.dll"` implementing [sdk/plugin_c/emb_plugin_core.h](../sdk/plugin_c/emb_plugin_core.h)).
+- `permissions`: optional host capabilities acquired at runtime via `host->query_interface(host_ctx, name, version, &iface_ctx)`:
   - `"clipboard"`, `"export"`
-  - `"scope.sink"`: Wave Scope direct batch sink (`host->scope_sink`)
-  - `"ble.client"`: host WinRT active BLE scan, GATT Write/Notify channel, auto MTU chunking/pacing, Bootloader auto-reconnect, Windows connection interval presets (`host->ble`)
-  - `"serial.client"`: host COM port enumeration, async UART I/O, DTR/RTS control (`host->serial`)
-  - `"jlink.client"`: shared `JLinkSessionHub` RTT Up/Down channel coexisting with Serial/RTT, Wave Scope, and Ozone (`host->jlink`)
-  - `"ssh.client"`: Windows ConPTY OpenSSH interactive shell + SFTP list/upload/download (`host->ssh`)
+  - `"scope.sink"` -> `"emb.scope"` v1 ([emb_scope_api.h](../sdk/plugin_c/emb_scope_api.h))
+  - `"ble.client"` -> `"emb.ble"` v1 ([emb_ble_api.h](../sdk/plugin_c/emb_ble_api.h))
+  - `"serial.client"` -> `"emb.serial"` v1 ([emb_serial_api.h](../sdk/plugin_c/emb_serial_api.h))
+  - `"jlink.client"` -> `"emb.jlink"` v1 ([emb_jlink_api.h](../sdk/plugin_c/emb_jlink_api.h))
+  - `"ssh.client"` -> `"emb.ssh"` v1 ([emb_ssh_api.h](../sdk/plugin_c/emb_ssh_api.h))
 
 ## 3. Host Services (`toolHost`) & UI Module (`EmbUI 1.0`)
 

@@ -176,10 +176,10 @@ std::unique_ptr<NativeToolBackend> NativeToolBackend::load(const QString &dllPat
 
     const emb_tool_plugin_t *plugin = getPlugin();
     if (!plugin
-        || plugin->api_version != EMB_TOOL_PLUGIN_API_VERSION
+        || plugin->api_version != EMB_PLUGIN_CORE_API_VERSION
         || !plugin->create || !plugin->destroy) {
-        if (errorOut) *errorOut = QStringLiteral("Incompatible tool plugin ABI (expected v%1)")
-                                      .arg(EMB_TOOL_PLUGIN_API_VERSION);
+        if (errorOut) *errorOut = QStringLiteral("Incompatible plugin Core ABI (expected v%1)")
+                                      .arg(EMB_PLUGIN_CORE_API_VERSION);
         backend->m_lib->unload();
         return nullptr;
     }
@@ -191,34 +191,22 @@ std::unique_ptr<NativeToolBackend> NativeToolBackend::load(const QString &dllPat
         return nullptr;
     }
 
-    if (caps.bleClient)
-        backend->m_bleClient = std::make_unique<PluginBleClient>(std::move(bleHintProvider));
-    if (caps.serialClient)
-        backend->m_serialClient = std::make_unique<PluginSerialClient>();
-    if (caps.jlinkClient)
-        backend->m_jlinkClient = std::make_unique<PluginJLinkClient>();
-    if (caps.sshClient)
-        backend->m_sshClient = std::make_unique<PluginSshClient>();
-
+    backend->m_caps = caps;
+    backend->m_bleHintProvider = std::move(bleHintProvider);
     backend->m_plugin = plugin;
+
+    backend->m_scopeVtable.version               = EMB_SCOPE_API_VERSION;
+    backend->m_scopeVtable.struct_size           = sizeof(emb_scope_v1_t);
     backend->m_scopeVtable.configure_schema_json = &NativeToolBackend::cbScopeSchema;
     backend->m_scopeVtable.push_batch            = &NativeToolBackend::cbScopePushBatch;
     backend->m_scopeVtable.push_marker           = &NativeToolBackend::cbScopeMarker;
     backend->m_scopeVtable.report_error          = &NativeToolBackend::cbScopeError;
 
-    backend->m_hostVtable.set_status     = &NativeToolBackend::cbSetStatus;
-    backend->m_hostVtable.emit_ui_event  = &NativeToolBackend::cbEmitUiEvent;
-    backend->m_hostVtable.log_message    = &NativeToolBackend::cbLogMessage;
-    backend->m_hostVtable.scope_sink     = backend->m_scopeSink ? &backend->m_scopeVtable : nullptr;
-    backend->m_hostVtable.scope_sink_ctx = backend.get();
-    backend->m_hostVtable.ble            = backend->m_bleClient ? backend->m_bleClient->vtable() : nullptr;
-    backend->m_hostVtable.ble_ctx        = backend->m_bleClient.get();
-    backend->m_hostVtable.serial         = backend->m_serialClient ? backend->m_serialClient->vtable() : nullptr;
-    backend->m_hostVtable.serial_ctx     = backend->m_serialClient.get();
-    backend->m_hostVtable.jlink          = backend->m_jlinkClient ? backend->m_jlinkClient->vtable() : nullptr;
-    backend->m_hostVtable.jlink_ctx      = backend->m_jlinkClient.get();
-    backend->m_hostVtable.ssh            = backend->m_sshClient ? backend->m_sshClient->vtable() : nullptr;
-    backend->m_hostVtable.ssh_ctx        = backend->m_sshClient.get();
+    backend->m_hostVtable.struct_size     = sizeof(emb_tool_host_vtable_t);
+    backend->m_hostVtable.set_status      = &NativeToolBackend::cbSetStatus;
+    backend->m_hostVtable.emit_ui_event   = &NativeToolBackend::cbEmitUiEvent;
+    backend->m_hostVtable.log_message     = &NativeToolBackend::cbLogMessage;
+    backend->m_hostVtable.query_interface = &NativeToolBackend::cbQueryInterface;
 
     backend->m_handle = plugin->create(&backend->m_hostVtable, backend.get());
     if (!backend->m_handle) {
@@ -318,6 +306,58 @@ void NativeToolBackend::cbLogMessage(void *ctx, uint8_t level, const char *msgUt
     QMetaObject::invokeMethod(self->m_hostBridge, [b = self->m_hostBridge, msg, isErr = (level >= 2)]() {
         emit b->toastRequested(msg, isErr);
     }, Qt::QueuedConnection);
+}
+
+const void *NativeToolBackend::cbQueryInterface(void *ctx,
+                                                const char *interfaceName,
+                                                uint32_t version,
+                                                void **outIfaceCtx)
+{
+    if (outIfaceCtx)
+        *outIfaceCtx = nullptr;
+    auto *self = static_cast<NativeToolBackend *>(ctx);
+    if (!self || !interfaceName)
+        return nullptr;
+
+    if (std::strcmp(interfaceName, EMB_SCOPE_INTERFACE_NAME) == 0 && version == EMB_SCOPE_API_VERSION) {
+        if (!self->m_scopeSink)
+            return nullptr;
+        if (outIfaceCtx) *outIfaceCtx = self;
+        return &self->m_scopeVtable;
+    }
+    if (std::strcmp(interfaceName, EMB_BLE_INTERFACE_NAME) == 0 && version == EMB_BLE_API_VERSION) {
+        if (!self->m_caps.bleClient)
+            return nullptr;
+        if (!self->m_bleClient)
+            self->m_bleClient = std::make_unique<PluginBleClient>(self->m_bleHintProvider);
+        if (outIfaceCtx) *outIfaceCtx = self->m_bleClient.get();
+        return self->m_bleClient->vtable();
+    }
+    if (std::strcmp(interfaceName, EMB_SERIAL_INTERFACE_NAME) == 0 && version == EMB_SERIAL_API_VERSION) {
+        if (!self->m_caps.serialClient)
+            return nullptr;
+        if (!self->m_serialClient)
+            self->m_serialClient = std::make_unique<PluginSerialClient>();
+        if (outIfaceCtx) *outIfaceCtx = self->m_serialClient.get();
+        return self->m_serialClient->vtable();
+    }
+    if (std::strcmp(interfaceName, EMB_JLINK_INTERFACE_NAME) == 0 && version == EMB_JLINK_API_VERSION) {
+        if (!self->m_caps.jlinkClient)
+            return nullptr;
+        if (!self->m_jlinkClient)
+            self->m_jlinkClient = std::make_unique<PluginJLinkClient>();
+        if (outIfaceCtx) *outIfaceCtx = self->m_jlinkClient.get();
+        return self->m_jlinkClient->vtable();
+    }
+    if (std::strcmp(interfaceName, EMB_SSH_INTERFACE_NAME) == 0 && version == EMB_SSH_API_VERSION) {
+        if (!self->m_caps.sshClient)
+            return nullptr;
+        if (!self->m_sshClient)
+            self->m_sshClient = std::make_unique<PluginSshClient>();
+        if (outIfaceCtx) *outIfaceCtx = self->m_sshClient.get();
+        return self->m_sshClient->vtable();
+    }
+    return nullptr;
 }
 
 void NativeToolBackend::cbScopeSchema(void *ctx, uint8_t streamId, const char *jsonUtf8)
@@ -438,9 +478,9 @@ bool PluginManager::parseManifest(const QString &pluginDir, ToolDescriptor *outD
 
     const QJsonObject root = doc.object();
     const int apiVer = root.value(QStringLiteral("apiVersion")).toInt(0);
-    if (apiVer != static_cast<int>(EMB_TOOL_PLUGIN_API_VERSION)) {
-        if (errorOut) *errorOut = QStringLiteral("Unsupported plugin apiVersion %1 (expected %2)")
-                                      .arg(apiVer).arg(EMB_TOOL_PLUGIN_API_VERSION);
+    if (apiVer != static_cast<int>(EMB_PLUGIN_CORE_API_VERSION)) {
+        if (errorOut) *errorOut = QStringLiteral("Unsupported plugin Core apiVersion %1 (expected %2)")
+                                      .arg(apiVer).arg(EMB_PLUGIN_CORE_API_VERSION);
         return false;
     }
 

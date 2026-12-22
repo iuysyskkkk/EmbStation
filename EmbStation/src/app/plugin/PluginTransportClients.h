@@ -1,7 +1,9 @@
 #ifndef PLUGINTRANSPORTCLIENTS_H
 #define PLUGINTRANSPORTCLIENTS_H
 
-#include "plugin_c/embstation_plugin_api.h"
+#include "plugin_c/emb_serial_api.h"
+#include "plugin_c/emb_jlink_api.h"
+#include "plugin_c/emb_ssh_api.h"
 #include "transport/JLinkSessionHub.h"
 #include "transport/SftpClient.h"
 #include "transport/SshTransport.h"
@@ -21,13 +23,13 @@ public:
     explicit PluginSerialClient(QObject *parent = nullptr);
     ~PluginSerialClient() override;
 
-    const emb_serial_host_vtable_t *vtable() const { return &m_vtable; }
+    const emb_serial_v1_t *vtable() const { return &m_vtable; }
     void clearCallbacks();
 
     static QByteArray listPortsJsonSnapshot();
 
 private:
-    static void cbSetCallbacks(void *ctx, const emb_serial_callbacks_t *callbacks, void *userCtx);
+    static void cbSetCallbacks(void *ctx, const emb_serial_callbacks_v1_t *callbacks, void *userCtx);
     static int32_t cbListPortsJson(void *ctx, char *outJson, size_t outCap);
     static int cbOpen(void *ctx, const char *portNameUtf8, int baudRate, int dataBits, int parity, int stopBits, int flowControl);
     static void cbClose(void *ctx);
@@ -35,7 +37,7 @@ private:
     static int cbSetDtrRts(void *ctx, int dtr, int rts);
     static int32_t cbGetStateJson(void *ctx, char *outJson, size_t outCap);
 
-    void setCallbacks(const emb_serial_callbacks_t *callbacks, void *userCtx);
+    void setCallbacks(const emb_serial_callbacks_v1_t *callbacks, void *userCtx);
     int openPort(const QString &portName, int baudRate, int dataBits, int parity, int stopBits, int flowControl);
     void closePort();
     int writeBytes(const QByteArray &data);
@@ -46,9 +48,9 @@ private:
     void emitError(const QString &err);
     void updateSnapshotLocked();
 
-    emb_serial_host_vtable_t m_vtable{};
+    emb_serial_v1_t m_vtable{};
     mutable std::mutex m_cbMutex;
-    emb_serial_callbacks_t m_callbacks{};
+    emb_serial_callbacks_v1_t m_callbacks{};
     void *m_userCtx = nullptr;
 
     mutable std::mutex m_snapshotMutex;
@@ -69,18 +71,18 @@ public:
     explicit PluginJLinkClient(QObject *parent = nullptr);
     ~PluginJLinkClient() override;
 
-    const emb_jlink_host_vtable_t *vtable() const { return &m_vtable; }
+    const emb_jlink_v1_t *vtable() const { return &m_vtable; }
     void clearCallbacks();
 
 private:
-    static void cbSetCallbacks(void *ctx, const emb_jlink_callbacks_t *callbacks, void *userCtx);
+    static void cbSetCallbacks(void *ctx, const emb_jlink_callbacks_v1_t *callbacks, void *userCtx);
     static int cbOpenRtt(void *ctx, const char *deviceUtf8, const char *ifaceUtf8,
                          int speedKhz, int upChannel, int downChannel, const char *rttAddrUtf8);
     static void cbClose(void *ctx);
     static int cbWriteRtt(void *ctx, const uint8_t *data, uint32_t len);
     static int32_t cbGetStateJson(void *ctx, char *outJson, size_t outCap);
 
-    void setCallbacks(const emb_jlink_callbacks_t *callbacks, void *userCtx);
+    void setCallbacks(const emb_jlink_callbacks_v1_t *callbacks, void *userCtx);
     int openRtt(const QString &device, const QString &iface, int speedKhz,
                 int upChannel, int downChannel, const QString &rttAddr);
     void closeRtt();
@@ -90,9 +92,9 @@ private:
     void emitState(bool connected, const QString &detail = QString());
     void updateSnapshotLocked();
 
-    emb_jlink_host_vtable_t m_vtable{};
+    emb_jlink_v1_t m_vtable{};
     mutable std::mutex m_cbMutex;
-    emb_jlink_callbacks_t m_callbacks{};
+    emb_jlink_callbacks_v1_t m_callbacks{};
     void *m_userCtx = nullptr;
 
     mutable std::mutex m_snapshotMutex;
@@ -117,11 +119,11 @@ public:
     explicit PluginSshClient(QObject *parent = nullptr);
     ~PluginSshClient() override;
 
-    const emb_ssh_host_vtable_t *vtable() const { return &m_vtable; }
+    const emb_ssh_v1_t *vtable() const { return &m_vtable; }
     void clearCallbacks();
 
 private:
-    static void cbSetCallbacks(void *ctx, const emb_ssh_callbacks_t *callbacks, void *userCtx);
+    static void cbSetCallbacks(void *ctx, const emb_ssh_callbacks_v1_t *callbacks, void *userCtx);
     static int cbConnectSsh(void *ctx, const char *paramsJsonUtf8);
     static void cbDisconnectSsh(void *ctx);
     static int cbSendSsh(void *ctx, const uint8_t *data, uint32_t len);
@@ -132,7 +134,7 @@ private:
     static int cbSftpDownload(void *ctx, const char *remoteNameUtf8, int isDir, const char *localDestDirUtf8);
     static int32_t cbGetStateJson(void *ctx, char *outJson, size_t outCap);
 
-    void setCallbacks(const emb_ssh_callbacks_t *callbacks, void *userCtx);
+    void setCallbacks(const emb_ssh_callbacks_v1_t *callbacks, void *userCtx);
     int connectSsh(const QByteArray &paramsJson);
     void disconnectSsh();
     int sendSsh(const QByteArray &data);
@@ -147,9 +149,9 @@ private:
     void emitSftpEvent(const QJsonObject &evt);
     void updateSnapshotLocked();
 
-    emb_ssh_host_vtable_t m_vtable{};
+    emb_ssh_v1_t m_vtable{};
     mutable std::mutex m_cbMutex;
-    emb_ssh_callbacks_t m_callbacks{};
+    emb_ssh_callbacks_v1_t m_callbacks{};
     void *m_userCtx = nullptr;
 
     mutable std::mutex m_snapshotMutex;

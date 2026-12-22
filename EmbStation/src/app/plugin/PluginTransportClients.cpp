@@ -29,6 +29,8 @@ PluginSerialClient::PluginSerialClient(QObject *parent)
     : QObject(parent)
     , m_port(this)
 {
+    m_vtable.version         = EMB_SERIAL_API_VERSION;
+    m_vtable.struct_size     = sizeof(emb_serial_v1_t);
     m_vtable.set_callbacks   = &PluginSerialClient::cbSetCallbacks;
     m_vtable.list_ports_json = &PluginSerialClient::cbListPortsJson;
     m_vtable.open            = &PluginSerialClient::cbOpen;
@@ -41,7 +43,7 @@ PluginSerialClient::PluginSerialClient(QObject *parent)
         const QByteArray chunk = m_port.readAll();
         if (chunk.isEmpty())
             return;
-        emb_serial_callbacks_t cbs{};
+        emb_serial_callbacks_v1_t cbs{};
         void *u = nullptr;
         {
             std::lock_guard<std::mutex> lk(m_cbMutex);
@@ -79,18 +81,18 @@ PluginSerialClient::~PluginSerialClient()
 void PluginSerialClient::clearCallbacks()
 {
     std::lock_guard<std::mutex> lk(m_cbMutex);
-    m_callbacks = emb_serial_callbacks_t{};
+    m_callbacks = emb_serial_callbacks_v1_t{};
     m_userCtx = nullptr;
 }
 
-void PluginSerialClient::setCallbacks(const emb_serial_callbacks_t *callbacks, void *userCtx)
+void PluginSerialClient::setCallbacks(const emb_serial_callbacks_v1_t *callbacks, void *userCtx)
 {
     std::lock_guard<std::mutex> lk(m_cbMutex);
     if (callbacks) {
         m_callbacks = *callbacks;
         m_userCtx = userCtx;
     } else {
-        m_callbacks = emb_serial_callbacks_t{};
+        m_callbacks = emb_serial_callbacks_v1_t{};
         m_userCtx = nullptr;
     }
 }
@@ -211,7 +213,7 @@ void PluginSerialClient::emitState(const QString &state, const QString &detail)
         updateSnapshotLocked();
         snap = m_cachedStateJson;
     }
-    emb_serial_callbacks_t cbs{};
+    emb_serial_callbacks_v1_t cbs{};
     void *u = nullptr;
     {
         std::lock_guard<std::mutex> lk(m_cbMutex);
@@ -226,7 +228,7 @@ void PluginSerialClient::emitState(const QString &state, const QString &detail)
 
 void PluginSerialClient::emitError(const QString &err)
 {
-    emb_serial_callbacks_t cbs{};
+    emb_serial_callbacks_v1_t cbs{};
     void *u = nullptr;
     {
         std::lock_guard<std::mutex> lk(m_cbMutex);
@@ -239,7 +241,7 @@ void PluginSerialClient::emitError(const QString &err)
     }
 }
 
-void PluginSerialClient::cbSetCallbacks(void *ctx, const emb_serial_callbacks_t *callbacks, void *userCtx)
+void PluginSerialClient::cbSetCallbacks(void *ctx, const emb_serial_callbacks_v1_t *callbacks, void *userCtx)
 {
     if (auto *self = static_cast<PluginSerialClient *>(ctx))
         self->setCallbacks(callbacks, userCtx);
@@ -310,6 +312,8 @@ int32_t PluginSerialClient::cbGetStateJson(void *ctx, char *outJson, size_t outC
 PluginJLinkClient::PluginJLinkClient(QObject *parent)
     : QObject(parent)
 {
+    m_vtable.version        = EMB_JLINK_API_VERSION;
+    m_vtable.struct_size    = sizeof(emb_jlink_v1_t);
     m_vtable.set_callbacks  = &PluginJLinkClient::cbSetCallbacks;
     m_vtable.open_rtt       = &PluginJLinkClient::cbOpenRtt;
     m_vtable.close          = &PluginJLinkClient::cbClose;
@@ -329,18 +333,18 @@ PluginJLinkClient::~PluginJLinkClient()
 void PluginJLinkClient::clearCallbacks()
 {
     std::lock_guard<std::mutex> lk(m_cbMutex);
-    m_callbacks = emb_jlink_callbacks_t{};
+    m_callbacks = emb_jlink_callbacks_v1_t{};
     m_userCtx = nullptr;
 }
 
-void PluginJLinkClient::setCallbacks(const emb_jlink_callbacks_t *callbacks, void *userCtx)
+void PluginJLinkClient::setCallbacks(const emb_jlink_callbacks_v1_t *callbacks, void *userCtx)
 {
     std::lock_guard<std::mutex> lk(m_cbMutex);
     if (callbacks) {
         m_callbacks = *callbacks;
         m_userCtx = userCtx;
     } else {
-        m_callbacks = emb_jlink_callbacks_t{};
+        m_callbacks = emb_jlink_callbacks_v1_t{};
         m_userCtx = nullptr;
     }
 }
@@ -369,7 +373,7 @@ int PluginJLinkClient::openRtt(const QString &device, const QString &iface, int 
     JLinkSessionHub::SubscriptionCallbacks hubCbs;
     hubCbs.onBytes = [guard](const QByteArray &bytes) {
         if (!guard || bytes.isEmpty()) return;
-        emb_jlink_callbacks_t cbs{};
+        emb_jlink_callbacks_v1_t cbs{};
         void *u = nullptr;
         {
             std::lock_guard<std::mutex> lk(guard->m_cbMutex);
@@ -389,7 +393,7 @@ int PluginJLinkClient::openRtt(const QString &device, const QString &iface, int 
     };
     hubCbs.onInfo = [guard](const QString &msg) {
         if (!guard) return;
-        emb_jlink_callbacks_t cbs{};
+        emb_jlink_callbacks_v1_t cbs{};
         void *u = nullptr;
         {
             std::lock_guard<std::mutex> lk(guard->m_cbMutex);
@@ -403,7 +407,7 @@ int PluginJLinkClient::openRtt(const QString &device, const QString &iface, int 
     };
     hubCbs.onError = [guard](const QString &err) {
         if (!guard) return;
-        emb_jlink_callbacks_t cbs{};
+        emb_jlink_callbacks_v1_t cbs{};
         void *u = nullptr;
         {
             std::lock_guard<std::mutex> lk(guard->m_cbMutex);
@@ -480,7 +484,7 @@ void PluginJLinkClient::emitState(bool connected, const QString &detail)
         updateSnapshotLocked();
         snap = m_cachedStateJson;
     }
-    emb_jlink_callbacks_t cbs{};
+    emb_jlink_callbacks_v1_t cbs{};
     void *u = nullptr;
     {
         std::lock_guard<std::mutex> lk(m_cbMutex);
@@ -491,7 +495,7 @@ void PluginJLinkClient::emitState(bool connected, const QString &detail)
         cbs.on_state_changed(u, connected ? 1 : 0, snap.constData());
 }
 
-void PluginJLinkClient::cbSetCallbacks(void *ctx, const emb_jlink_callbacks_t *callbacks, void *userCtx)
+void PluginJLinkClient::cbSetCallbacks(void *ctx, const emb_jlink_callbacks_v1_t *callbacks, void *userCtx)
 {
     if (auto *self = static_cast<PluginJLinkClient *>(ctx))
         self->setCallbacks(callbacks, userCtx);
@@ -550,6 +554,8 @@ PluginSshClient::PluginSshClient(QObject *parent)
     , m_ssh(this)
     , m_sftp(this)
 {
+    m_vtable.version         = EMB_SSH_API_VERSION;
+    m_vtable.struct_size     = sizeof(emb_ssh_v1_t);
     m_vtable.set_callbacks   = &PluginSshClient::cbSetCallbacks;
     m_vtable.connect_ssh     = &PluginSshClient::cbConnectSsh;
     m_vtable.disconnect_ssh  = &PluginSshClient::cbDisconnectSsh;
@@ -563,7 +569,7 @@ PluginSshClient::PluginSshClient(QObject *parent)
 
     connect(&m_ssh, &ITelemetrySource::bytesReceived, this, [this](const QByteArray &bytes) {
         if (bytes.isEmpty()) return;
-        emb_ssh_callbacks_t cbs{};
+        emb_ssh_callbacks_v1_t cbs{};
         void *u = nullptr;
         {
             std::lock_guard<std::mutex> lk(m_cbMutex);
@@ -642,18 +648,18 @@ PluginSshClient::~PluginSshClient()
 void PluginSshClient::clearCallbacks()
 {
     std::lock_guard<std::mutex> lk(m_cbMutex);
-    m_callbacks = emb_ssh_callbacks_t{};
+    m_callbacks = emb_ssh_callbacks_v1_t{};
     m_userCtx = nullptr;
 }
 
-void PluginSshClient::setCallbacks(const emb_ssh_callbacks_t *callbacks, void *userCtx)
+void PluginSshClient::setCallbacks(const emb_ssh_callbacks_v1_t *callbacks, void *userCtx)
 {
     std::lock_guard<std::mutex> lk(m_cbMutex);
     if (callbacks) {
         m_callbacks = *callbacks;
         m_userCtx = userCtx;
     } else {
-        m_callbacks = emb_ssh_callbacks_t{};
+        m_callbacks = emb_ssh_callbacks_v1_t{};
         m_userCtx = nullptr;
     }
 }
@@ -755,7 +761,7 @@ void PluginSshClient::emitState(const QString &state, const QString &detail)
         updateSnapshotLocked();
         snap = m_cachedStateJson;
     }
-    emb_ssh_callbacks_t cbs{};
+    emb_ssh_callbacks_v1_t cbs{};
     void *u = nullptr;
     {
         std::lock_guard<std::mutex> lk(m_cbMutex);
@@ -770,7 +776,7 @@ void PluginSshClient::emitState(const QString &state, const QString &detail)
 
 void PluginSshClient::emitSftpEvent(const QJsonObject &evt)
 {
-    emb_ssh_callbacks_t cbs{};
+    emb_ssh_callbacks_v1_t cbs{};
     void *u = nullptr;
     {
         std::lock_guard<std::mutex> lk(m_cbMutex);
@@ -783,7 +789,7 @@ void PluginSshClient::emitSftpEvent(const QJsonObject &evt)
     }
 }
 
-void PluginSshClient::cbSetCallbacks(void *ctx, const emb_ssh_callbacks_t *callbacks, void *userCtx)
+void PluginSshClient::cbSetCallbacks(void *ctx, const emb_ssh_callbacks_v1_t *callbacks, void *userCtx)
 {
     if (auto *self = static_cast<PluginSshClient *>(ctx))
         self->setCallbacks(callbacks, userCtx);

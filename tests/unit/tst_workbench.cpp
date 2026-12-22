@@ -667,7 +667,7 @@ void TestWorkbench::testPluginManagerLifecycleAndScopeBridge()
     QVERIFY(manifestFile.open(QIODevice::WriteOnly));
     manifestFile.write(
         "{"
-        "\"apiVersion\":3,"
+        "\"apiVersion\":1,"
         "\"id\":\"test.ext-tool\","
         "\"name\":\"Ext Tool\","
         "\"version\":\"1.2.3\","

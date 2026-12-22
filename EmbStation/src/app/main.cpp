@@ -69,7 +69,9 @@ int main(int argc, char *argv[])
                 continue;
             }
             if (desc.backendType == QStringLiteral("c-abi")) {
-                auto backend = NativeToolBackend::load(desc.backendPath, desc.id, nullptr, nullptr, false, &err);
+                const bool allowBle = desc.permissions.contains(QStringLiteral("ble.client"));
+                auto backend = NativeToolBackend::load(
+                    desc.backendPath, desc.id, nullptr, nullptr, false, allowBle, {}, &err);
                 if (!backend) {
                     ++failures;
                     out << "FAIL DLL: " << desc.id << " (" << desc.backendPath << ") -> " << err << "\n";

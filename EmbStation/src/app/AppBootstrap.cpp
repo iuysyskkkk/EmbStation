@@ -32,6 +32,13 @@ AppBootstrap::AppBootstrap(QObject *parent)
                   this)
 {
     registerTools();
+    m_pluginManager.setWorkbenchBleHintProvider([this]() {
+        return QVariantMap{
+            { QStringLiteral("address"), m_bleVm.activeAddress() },
+            { QStringLiteral("name"), m_bleVm.activeDeviceName() },
+            { QStringLiteral("state"), m_bleVm.connectState() }
+        };
+    });
     m_pluginManager.scanPlugins();
     m_pluginManager.applySavedToolPreferences();
     bindToolStatuses();

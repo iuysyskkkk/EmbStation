@@ -154,6 +154,8 @@ std::unique_ptr<NativeToolBackend> NativeToolBackend::load(const QString &dllPat
                                                            PluginHostBridge *hostBridge,
                                                            IScopeDataSink *scopeSink,
                                                            bool allowScopeSink,
+                                                           bool allowBleClient,
+                                                           PluginBleClient::WorkbenchBleHintProvider bleHintProvider,
                                                            QString *errorOut)
 {
     auto backend = std::make_unique<NativeToolBackend>();
@@ -174,9 +176,11 @@ std::unique_ptr<NativeToolBackend> NativeToolBackend::load(const QString &dllPat
     }
 
     const emb_tool_plugin_t *plugin = getPlugin();
-    if (!plugin || plugin->api_version != EMB_TOOL_PLUGIN_API_VERSION
+    if (!plugin
+        || plugin->api_version != EMB_TOOL_PLUGIN_API_VERSION
         || !plugin->create || !plugin->destroy) {
-        if (errorOut) *errorOut = QStringLiteral("Incompatible tool plugin ABI (expected v%1)").arg(EMB_TOOL_PLUGIN_API_VERSION);
+        if (errorOut) *errorOut = QStringLiteral("Incompatible tool plugin ABI (expected v%1)")
+                                      .arg(EMB_TOOL_PLUGIN_API_VERSION);
         backend->m_lib->unload();
         return nullptr;
     }
@@ -187,6 +191,9 @@ std::unique_ptr<NativeToolBackend> NativeToolBackend::load(const QString &dllPat
         backend->m_lib->unload();
         return nullptr;
     }
+
+    if (allowBleClient)
+        backend->m_bleClient = std::make_unique<PluginBleClient>(std::move(bleHintProvider));
 
     backend->m_plugin = plugin;
     backend->m_scopeVtable.configure_schema_json = &NativeToolBackend::cbScopeSchema;
@@ -199,10 +206,13 @@ std::unique_ptr<NativeToolBackend> NativeToolBackend::load(const QString &dllPat
     backend->m_hostVtable.log_message    = &NativeToolBackend::cbLogMessage;
     backend->m_hostVtable.scope_sink     = backend->m_scopeSink ? &backend->m_scopeVtable : nullptr;
     backend->m_hostVtable.scope_sink_ctx = backend.get();
+    backend->m_hostVtable.ble            = backend->m_bleClient ? backend->m_bleClient->vtable() : nullptr;
+    backend->m_hostVtable.ble_ctx        = backend->m_bleClient.get();
 
     backend->m_handle = plugin->create(&backend->m_hostVtable, backend.get());
     if (!backend->m_handle) {
         if (errorOut) *errorOut = QStringLiteral("Backend plugin create() returned null");
+        backend->m_bleClient.reset();
         backend->m_lib->unload();
         return nullptr;
     }
@@ -212,10 +222,13 @@ std::unique_ptr<NativeToolBackend> NativeToolBackend::load(const QString &dllPat
 
 NativeToolBackend::~NativeToolBackend()
 {
+    if (m_bleClient)
+        m_bleClient->clearCallbacks();
     if (m_plugin && m_handle && m_plugin->destroy) {
         m_plugin->destroy(m_handle);
         m_handle = nullptr;
     }
+    m_bleClient.reset();
     if (m_lib && m_lib->isLoaded())
         m_lib->unload();
 }
@@ -534,8 +547,10 @@ PluginManager::PluginInstance *PluginManager::ensureInstance(const QString &tool
     if (desc->backendType == QStringLiteral("c-abi") && !desc->backendPath.isEmpty()) {
         QString err;
         const bool allowScope = desc->permissions.contains(QStringLiteral("scope.sink"));
+        const bool allowBle   = desc->permissions.contains(QStringLiteral("ble.client"));
         inst->backend = NativeToolBackend::load(
-            desc->backendPath, desc->id, inst->bridge.get(), m_scopeSink, allowScope, &err);
+            desc->backendPath, desc->id, inst->bridge.get(), m_scopeSink, allowScope,
+            allowBle, m_bleHintProvider, &err);
         if (!inst->backend) {
             setLastMessage(QStringLiteral("Plugin '%1' backend failed: %2").arg(desc->name, err), true);
         }

@@ -669,21 +669,28 @@ ApplicationWindow {
                         delegate: Item {
                             id: toolHolder
                             anchors.fill: parent
+                            readonly property string tid: model.toolId
+                            readonly property bool isBuiltin: model.builtin
+                            readonly property bool isLoaded: !!window.loadedTools[tid]
+                            readonly property int rev: window.reloadVersions[tid] || 0
+                            // Declared on the Repeater delegate root (context object) so external disk
+                            // QML plugins loaded by pageLoader can resolve `toolHost` and `backend` directly.
+                            readonly property var toolHost: (!isBuiltin && isLoaded && rev >= 0 && typeof pluginManager !== "undefined" && pluginManager)
+                                                            ? pluginManager.hostBridge(tid) : null
+                            readonly property var backend: (!isBuiltin && isLoaded && rev >= 0 && typeof pluginManager !== "undefined" && pluginManager)
+                                                           ? pluginManager.backendFor(tid) : null
 
                             Item {
                                 id: toolPane
-                                readonly property string tid: model.toolId
-                                readonly property bool isBuiltin: model.builtin
-                                readonly property bool isLoaded: !!window.loadedTools[tid]
-                                readonly property int rev: window.reloadVersions[tid] || 0
-                                // Scoped host & backend objects visible to external disk QML plugins without polluting rootContext
-                                readonly property var toolHost: (!isBuiltin && isLoaded && typeof pluginManager !== "undefined" && pluginManager)
-                                                                ? pluginManager.hostBridge(tid) : null
-                                readonly property var backend: (!isBuiltin && isLoaded && typeof pluginManager !== "undefined" && pluginManager)
-                                                               ? pluginManager.backendFor(tid) : null
+                                readonly property string tid: toolHolder.tid
+                                readonly property bool isBuiltin: toolHolder.isBuiltin
+                                readonly property bool isLoaded: toolHolder.isLoaded
+                                readonly property int rev: toolHolder.rev
+                                readonly property var toolHost: toolHolder.toolHost
+                                readonly property var backend: toolHolder.backend
 
                                 Connections {
-                                    target: toolPane.toolHost
+                                    target: toolHolder.toolHost
                                     function onOpenToolRequested(targetId, asSplit) {
                                         if (asSplit)
                                             window.pinSecondaryTool(targetId)
@@ -703,8 +710,8 @@ ApplicationWindow {
                                 Loader {
                                     id: pageLoader
                                     anchors.fill: parent
-                                    active: toolPane.isLoaded && (toolPane.isBuiltin || toolPane.toolHost !== null)
-                                    source: active ? (model.qmlSource + (toolPane.rev > 0 ? ("?r=" + toolPane.rev) : "")) : ""
+                                    active: toolHolder.isLoaded && (toolHolder.isBuiltin || (toolHolder.toolHost !== null && toolHolder.backend !== undefined))
+                                    source: active ? (model.qmlSource + (toolHolder.rev > 0 ? ("?r=" + toolHolder.rev) : "")) : ""
                                 }
 
                                 // Error Boundary for external QML plugins (prevents broken plugin from crashing Workbench Shell)

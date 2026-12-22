@@ -19,7 +19,7 @@ my-tool/
 
 ```json
 {
-  "apiVersion": 1,
+  "apiVersion": 2,
   "id": "acme.my-tool",
   "name": "My Tool",
   "version": "1.0.0",
@@ -34,7 +34,9 @@ my-tool/
 }
 ```
 
+- `apiVersion`: `2` (current C-ABI v2 with `scope.sink` and host-managed `"ble.client"` BLE GATT channel vtable).
 - `backend.type`: `"none"` (pure QML) or `"c-abi"` (with `"path": "bin/backend.dll"` implementing [sdk/plugin_c/embstation_plugin_api.h](../sdk/plugin_c/embstation_plugin_api.h)).
+- `permissions`: optional host capabilities: `"clipboard"`, `"export"`, `"scope.sink"` (Wave Scope direct batch sink), `"ble.client"` (v2: injects `host->ble` `emb_ble_host_vtable_t` with WinRT active BLE scanning, GATT Write/Notify channel, automatic MTU chunking/pacing, Bootloader auto-reconnect, and Windows connection interval presets).
 
 ## 3. Host Services (`toolHost`) & UI Module (`EmbUI 1.0`)
 

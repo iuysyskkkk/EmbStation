@@ -10,6 +10,7 @@
 
 #include "app/ToolRegistry.h"
 #include "app/mcp/McpServer.h"
+#include "app/plugin/PluginBleClient.h"
 #include "app/plugin/PluginManager.h"
 #include "core/ClipboardHelper.h"
 #include "core/ExportService.h"
@@ -63,6 +64,7 @@ private slots:
     void testSshTransportAndSavedSessions();
     void testWinRtBlePairingHelpers();
     void testWinRtBleLinkManagerHelpers();
+    void testPluginBleClientV2Helpers();
 };
 
 void TestWorkbench::testParseHexPayload()
@@ -665,7 +667,7 @@ void TestWorkbench::testPluginManagerLifecycleAndScopeBridge()
     QVERIFY(manifestFile.open(QIODevice::WriteOnly));
     manifestFile.write(
         "{"
-        "\"apiVersion\":1,"
+        "\"apiVersion\":2,"
         "\"id\":\"test.ext-tool\","
         "\"name\":\"Ext Tool\","
         "\"version\":\"1.2.3\","
@@ -1807,6 +1809,42 @@ void TestWorkbench::testWinRtBleLinkManagerHelpers()
     QVERIFY(profiles.contains(QStringLiteral("Power")));
     QVERIFY(profiles.value(QStringLiteral("Throughput")).toMap().value(QStringLiteral("minIntervalMs")).toDouble() >= 7.5);
 #endif
+}
+
+void TestWorkbench::testPluginBleClientV2Helpers()
+{
+    bool ok = false;
+    const QBluetoothUuid u16 = PluginBleClient::parseFlexibleUuid(QStringLiteral("FFE0"), &ok);
+    QVERIFY(ok);
+    QCOMPARE(u16, QBluetoothUuid(quint16(0xFFE0)));
+
+    const QBluetoothUuid u16Pref = PluginBleClient::parseFlexibleUuid(QStringLiteral("0xFFE9"), &ok);
+    QVERIFY(ok);
+    QCOMPARE(u16Pref, QBluetoothUuid(quint16(0xFFE9)));
+
+    const QBluetoothUuid u128 = PluginBleClient::parseFlexibleUuid(
+        QStringLiteral("0000FFE4-0000-1000-8000-00805F9B34FB"), &ok);
+    QVERIFY(ok);
+    QCOMPARE(u128, QBluetoothUuid(quint16(0xFFE4)));
+
+    QCOMPARE(PluginBleClient::chunkSizeForMtu(23), 20);
+    QCOMPARE(PluginBleClient::chunkSizeForMtu(247), 244);
+    QCOMPARE(PluginBleClient::chunkSizeForMtu(517), 244);
+
+    PluginBleClient bleClient([]() {
+        return QVariantMap{
+            { QStringLiteral("address"), QStringLiteral("AA:BB:CC:DD:EE:FF") },
+            { QStringLiteral("name"), QStringLiteral("ChargingDock_01") },
+            { QStringLiteral("state"), QStringLiteral("Ready") }
+        };
+    });
+    char buf[1024] = {};
+    const int32_t n = bleClient.vtable()->get_state_json(&bleClient, buf, sizeof(buf));
+    QVERIFY(n > 0);
+    const QJsonObject st = QJsonDocument::fromJson(QByteArray(buf, n)).object();
+    QCOMPARE(st.value(QStringLiteral("state")).toString(), QStringLiteral("Disconnected"));
+    QCOMPARE(st.value(QStringLiteral("workbenchBleAddress")).toString(), QStringLiteral("AA:BB:CC:DD:EE:FF"));
+    QCOMPARE(st.value(QStringLiteral("workbenchBleName")).toString(), QStringLiteral("ChargingDock_01"));
 }
 
 QTEST_MAIN(TestWorkbench)

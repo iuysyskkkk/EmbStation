@@ -2,6 +2,7 @@
 #define PLUGINMANAGER_H
 
 #include "app/ToolRegistry.h"
+#include "app/plugin/PluginBleClient.h"
 #include "core/ClipboardHelper.h"
 #include "core/ExportService.h"
 #include "tools/scope/ScopeTypes.h"
@@ -78,6 +79,8 @@ public:
                                                    PluginHostBridge *hostBridge,
                                                    IScopeDataSink *scopeSink,
                                                    bool allowScopeSink,
+                                                   bool allowBleClient = false,
+                                                   PluginBleClient::WorkbenchBleHintProvider bleHintProvider = {},
                                                    QString *errorOut = nullptr);
     ~NativeToolBackend() override;
 
@@ -108,6 +111,7 @@ private:
 
     PluginHostBridge *m_hostBridge = nullptr;
     IScopeDataSink *m_scopeSink = nullptr;
+    std::unique_ptr<PluginBleClient> m_bleClient;
 };
 
 // ── 3. PluginManager (manifest scanner, lazy lifecycle, install/uninstall/hibernate) ──
@@ -127,6 +131,10 @@ public:
     ~PluginManager() override;
 
     void setQmlEngine(QQmlEngine *engine) { m_qmlEngine = engine; }
+    void setWorkbenchBleHintProvider(PluginBleClient::WorkbenchBleHintProvider provider)
+    {
+        m_bleHintProvider = std::move(provider);
+    }
 
     QString lastMessage() const { return m_lastMessage; }
     bool lastMessageIsError() const { return m_lastMessageIsError; }
@@ -178,6 +186,7 @@ private:
     ClipboardHelper *m_clipboard = nullptr;
     IScopeDataSink *m_scopeSink = nullptr;
     QQmlEngine *m_qmlEngine = nullptr;
+    PluginBleClient::WorkbenchBleHintProvider m_bleHintProvider;
 
     QHash<QString, std::shared_ptr<PluginInstance>> m_instances;
     QString m_lastMessage;

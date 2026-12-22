@@ -12,7 +12,9 @@ SOURCES += \
     tst_workbench.cpp \
     ../../EmbStation/src/app/ToolRegistry.cpp \
     ../../EmbStation/src/app/mcp/McpServer.cpp \
+    ../../EmbStation/src/app/plugin/PluginBleClient.cpp \
     ../../EmbStation/src/app/plugin/PluginManager.cpp \
+    ../../EmbStation/src/tools/ble/WinRtBleAdvWatcher.cpp \
     ../../EmbStation/src/core/ClipboardHelper.cpp \
     ../../EmbStation/src/core/ExportService.cpp \
     ../../EmbStation/src/core/ProtocolUtils.cpp \
@@ -40,7 +42,9 @@ HEADERS += \
     ../../EmbStation/src/app/ToolDescriptor.h \
     ../../EmbStation/src/app/ToolRegistry.h \
     ../../EmbStation/src/app/mcp/McpServer.h \
+    ../../EmbStation/src/app/plugin/PluginBleClient.h \
     ../../EmbStation/src/app/plugin/PluginManager.h \
+    ../../EmbStation/src/tools/ble/WinRtBleAdvWatcher.h \
     ../../EmbStation/src/core/ClipboardHelper.h \
     ../../EmbStation/src/core/ExportService.h \
     ../../EmbStation/src/core/ProtocolUtils.h \

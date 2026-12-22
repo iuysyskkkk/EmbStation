@@ -2,6 +2,16 @@
 
 All notable changes to **EmbStation (Embedded Workstation)** are documented in this file.
 
+## [v4.4.0] - 2026-12-22
+
+### Highlights
+- **Plugin C-ABI v2 & Native Host BLE Export (`sdk/plugin_c/embstation_plugin_api.h`, `PluginBleClient`)**:
+  - Upgraded the pure C-ABI plugin interface cleanly to `EMB_TOOL_PLUGIN_API_VERSION = 2u` (removed legacy v1 compat shims).
+  - Exported EmbStation's native Windows BLE stack to external plugins declaring `"ble.client"` via `host->ble` (`emb_ble_host_vtable_t`): WinRT active BLE advertisement scanning, GATT Service/Write/Notify channel, automatic `min(MTU-3, 244)` chunking & pacing, Bootloader auto-reconnect, live Link Parameters / PHY telemetry, and Windows Connection Interval Presets (`Default / Throughput / Balanced / Power`), keeping plugins thin with zero Qt/WinRT dependency.
+  - Hardened `PluginBleClient` lifecycle with `QPointer` guards and a safe reconnect teardown delay.
+- **External Plugin QML Context Fix (`EmbStation/qml/main.qml`)**:
+  - Moved `toolHost`, `backend`, `tid`, `isBuiltin`, `isLoaded`, and `rev` onto the `Repeater` delegate root (`toolHolder`) so external disk QML plugins loaded by `pageLoader` always resolve `toolHost` and `backend` reliably (including across Split View reparenting and hot-reload).
+
 ## [v4.3.0] - 2026-12-22
 
 ### Highlights

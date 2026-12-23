@@ -35,10 +35,13 @@ Page {
     property int draggingChannelIndex: -1
     property string draggingChannelName: ""
     property string draggingChannelColor: "#0071E3"
+    property int draggingGroupId: -1
+    property string draggingGroupName: ""
     property real dragX: 0
     property real dragY: 0
 
     function beginChannelDrag(chIdx, chName, chColor, overlayPt) {
+        draggingGroupId = -1
         draggingChannelIndex = chIdx
         draggingChannelName = chName
         draggingChannelColor = chColor
@@ -60,6 +63,30 @@ Page {
 
     function cancelChannelDrag() {
         draggingChannelIndex = -1
+    }
+
+    function beginGroupDrag(gid, gName, overlayPt) {
+        draggingChannelIndex = -1
+        draggingGroupId = gid
+        draggingGroupName = gName
+        dragX = overlayPt.x
+        dragY = overlayPt.y
+    }
+
+    function updateGroupDrag(overlayPt) {
+        if (draggingGroupId < 0) return
+        dragX = overlayPt.x
+        dragY = overlayPt.y
+    }
+
+    function finishGroupDrag() {
+        if (draggingGroupId < 0) return
+        groupDragGhost.Drag.drop()
+        draggingGroupId = -1
+    }
+
+    function cancelGroupDrag() {
+        draggingGroupId = -1
     }
 
     background: Rectangle { color: AppleTheme.windowBg }
@@ -117,6 +144,46 @@ Page {
                     Layout.fillWidth: true
                     text: scopePage.draggingChannelName
                     font.family: AppleTheme.fontSans
+                    font.pixelSize: 12
+                    font.weight: Font.DemiBold
+                    color: AppleTheme.textPrimary
+                    elide: Text.ElideRight
+                }
+            }
+        }
+
+        Rectangle {
+            id: groupDragGhost
+            visible: scopePage.draggingGroupId >= 0
+            width: 176
+            height: 32
+            x: scopePage.dragX - width / 2
+            y: scopePage.dragY - height / 2
+            radius: AppleTheme.radiusSm
+            color: AppleTheme.cardBg
+            border.color: AppleTheme.accent
+            border.width: 2
+            opacity: 0.95
+
+            Drag.active: scopePage.draggingGroupId >= 0
+            Drag.hotSpot.x: width / 2
+            Drag.hotSpot.y: height / 2
+            Drag.keys: ["scope-group"]
+
+            RowLayout {
+                anchors.fill: parent
+                anchors.leftMargin: 10
+                anchors.rightMargin: 10
+                spacing: 6
+                Label {
+                    text: "⋮⋮"
+                    font.pixelSize: 12
+                    color: AppleTheme.accent
+                }
+                Label {
+                    Layout.fillWidth: true
+                    text: scopePage.draggingGroupName
+                    font.family: AppleTheme.fontDisplay
                     font.pixelSize: 12
                     font.weight: Font.DemiBold
                     color: AppleTheme.textPrimary
@@ -274,23 +341,38 @@ Page {
                         readonly property var groupData: modelData
                         readonly property int gid: groupData.id
                         readonly property var chList: groupData.channels || []
+                        readonly property int visibleTrackCount: {
+                            var cnt = 0
+                            for (var i = 0; i < chList.length; ++i) {
+                                if (chList[i].visible) ++cnt
+                            }
+                            return Math.max(1, cnt)
+                        }
+                        readonly property bool compactLogicCard: !!groupData.isLogic && !groupData.collapsed && scopePage.gridColumns === 1
+                        readonly property int compactLogicHeight: Math.min(220, Math.max(68, visibleTrackCount * 28 + 38 + (gid === scopePage.lastExpandedGroupId ? 14 : 0)))
 
                         Layout.fillWidth: true
                         Layout.columnSpan: groupData.collapsed ? scopePage.gridColumns : 1
-                        Layout.fillHeight: !groupData.collapsed
-                        Layout.preferredHeight: groupData.collapsed ? 30 : -1
-                        Layout.minimumHeight: groupData.collapsed ? 30 : 115
-                        border.color: plotDrop.containsDrag ? AppleTheme.accent : AppleTheme.hairline
-                        border.width: plotDrop.containsDrag ? 2 : 1
+                        Layout.fillHeight: !groupData.collapsed && !compactLogicCard
+                        Layout.preferredHeight: groupData.collapsed ? 30 : (compactLogicCard ? compactLogicHeight : -1)
+                        Layout.minimumHeight: groupData.collapsed ? 30 : (compactLogicCard ? compactLogicHeight : 115)
+                        opacity: scopePage.draggingGroupId === plotCard.gid ? 0.42 : 1.0
+                        border.color: (plotDrop.containsDrag && scopePage.draggingGroupId !== plotCard.gid)
+                                      ? AppleTheme.accent : AppleTheme.hairline
+                        border.width: (plotDrop.containsDrag && scopePage.draggingGroupId !== plotCard.gid) ? 2 : 1
 
-                        // Allow dragging any channel straight onto a plot pane to stack it here!
+                        // Allow dragging channels onto a plot pane OR dragging plot groups to reorder them!
                         DropArea {
                             id: plotDrop
                             anchors.fill: parent
-                            keys: ["scope-channel"]
+                            keys: ["scope-channel", "scope-group"]
                             onDropped: function(drop) {
-                                if (scopeapp && scopePage.draggingChannelIndex >= 0) {
+                                if (!scopeapp) return
+                                if (scopePage.draggingChannelIndex >= 0) {
                                     scopeapp.moveChannelToGroup(scopePage.draggingChannelIndex, plotCard.gid)
+                                    drop.accept()
+                                } else if (scopePage.draggingGroupId >= 0 && scopePage.draggingGroupId !== plotCard.gid) {
+                                    scopeapp.moveGroup(scopePage.draggingGroupId, plotCard.gid)
                                     drop.accept()
                                 }
                             }
@@ -301,7 +383,7 @@ Page {
                             anchors.margins: 4
                             spacing: 2
 
-                            // Group Plot Header + Channel Legend Chips (click anywhere on bar to expand/collapse)
+                            // Group Plot Header + Channel Legend Chips (click to expand/collapse, drag to reorder!)
                             Rectangle {
                                 Layout.fillWidth: true
                                 Layout.preferredHeight: 22
@@ -312,15 +394,54 @@ Page {
                                     id: headerMouse
                                     anchors.fill: parent
                                     hoverEnabled: true
-                                    cursorShape: Qt.PointingHandCursor
-                                    onClicked: if (scopeapp) scopeapp.setGroupCollapsed(plotCard.gid, !groupData.collapsed)
+                                    preventStealing: true
+                                    cursorShape: dragStarted ? Qt.ClosedHandCursor : Qt.PointingHandCursor
+                                    property point pressPt: Qt.point(0, 0)
+                                    property bool dragStarted: false
+
+                                    onPressed: function(mouse) {
+                                        pressPt = Qt.point(mouse.x, mouse.y)
+                                        dragStarted = false
+                                    }
+                                    onPositionChanged: function(mouse) {
+                                        if (!pressed) return
+                                        if (!dragStarted && (Math.abs(mouse.x - pressPt.x) > 6 || Math.abs(mouse.y - pressPt.y) > 6)) {
+                                            dragStarted = true
+                                            var p0 = headerMouse.mapToItem(dragOverlay, mouse.x, mouse.y)
+                                            scopePage.beginGroupDrag(plotCard.gid, groupData.name, p0)
+                                        }
+                                        if (dragStarted) {
+                                            var p = headerMouse.mapToItem(dragOverlay, mouse.x, mouse.y)
+                                            scopePage.updateGroupDrag(p)
+                                        }
+                                    }
+                                    onReleased: {
+                                        if (dragStarted) {
+                                            scopePage.finishGroupDrag()
+                                            dragStarted = false
+                                        } else if (scopeapp) {
+                                            scopeapp.setGroupCollapsed(plotCard.gid, !groupData.collapsed)
+                                        }
+                                    }
+                                    onCanceled: {
+                                        if (dragStarted) {
+                                            scopePage.cancelGroupDrag()
+                                            dragStarted = false
+                                        }
+                                    }
                                 }
 
                                 RowLayout {
                                     anchors.fill: parent
                                     anchors.leftMargin: 2
                                     anchors.rightMargin: 2
-                                    spacing: 8
+                                    spacing: 6
+
+                                    Label {
+                                        text: "⋮⋮"
+                                        font.pixelSize: 10
+                                        color: headerMouse.containsMouse ? AppleTheme.accent : AppleTheme.textTertiary
+                                    }
 
                                     Label {
                                         text: groupData.name
@@ -399,7 +520,22 @@ Page {
                                         implicitHeight: 22
                                         font.pixelSize: 12
                                         text: groupData.collapsed ? "+" : "−"
+                                        ToolTip.visible: hovered
+                                        ToolTip.text: groupData.collapsed ? "Expand group" : "Collapse group"
                                         onClicked: if (scopeapp) scopeapp.setGroupCollapsed(plotCard.gid, !groupData.collapsed)
+                                    }
+
+                                    AppleButton {
+                                        visible: scopeapp && scopeapp.groupsList.length > 1
+                                        variant: "ghost"
+                                        pill: false
+                                        implicitWidth: 22
+                                        implicitHeight: 22
+                                        font.pixelSize: 12
+                                        text: "×"
+                                        ToolTip.visible: hovered
+                                        ToolTip.text: "Delete group (moves channels to first group)"
+                                        onClicked: if (scopeapp) scopeapp.removeGroup(plotCard.gid)
                                     }
                                 }
                             }
@@ -477,7 +613,7 @@ Page {
                 defaultRightMargin: scopePage.showCommandsPanel ? 250 : 14
                 defaultBottomMargin: 14
                 idleOpacity: 0.48
-                forceOpaque: scopePage.draggingChannelIndex >= 0
+                forceOpaque: scopePage.draggingChannelIndex >= 0 || scopePage.draggingGroupId >= 0
                 onCloseRequested: scopePage.showChannelsPanel = false
 
                 headerExtraData: [
@@ -505,10 +641,15 @@ Page {
                     scope: scopeapp
                     dragOverlayParent: dragOverlay
                     draggingChannelIndex: scopePage.draggingChannelIndex
+                    draggingGroupId: scopePage.draggingGroupId
                     onBeginChannelDrag: function(chIdx, chName, chColor, pt) { scopePage.beginChannelDrag(chIdx, chName, chColor, pt) }
                     onUpdateChannelDrag: function(pt) { scopePage.updateChannelDrag(pt) }
                     onFinishChannelDrag: scopePage.finishChannelDrag()
                     onCancelChannelDrag: scopePage.cancelChannelDrag()
+                    onBeginGroupDrag: function(gid, gName, pt) { scopePage.beginGroupDrag(gid, gName, pt) }
+                    onUpdateGroupDrag: function(pt) { scopePage.updateGroupDrag(pt) }
+                    onFinishGroupDrag: scopePage.finishGroupDrag()
+                    onCancelGroupDrag: scopePage.cancelGroupDrag()
                     onFftRequested: function(chIdx, chName) {
                         scopeFftLoader.pendingChannelIdx = chIdx
                         scopeFftLoader.pendingChannelName = chName

@@ -226,11 +226,16 @@ void WavePlotItem::setStore(QObject *storeObj)
     m_store = next;
     if (m_store) {
         connect(m_store, &ScopeDataStore::dataUpdated, this, &WavePlotItem::scheduleDataRepaint);
-        connect(m_store, &ScopeDataStore::structureChanged, this, &WavePlotItem::scheduleInteractiveRepaint);
+        connect(m_store, &ScopeDataStore::structureChanged, this, [this]() {
+            m_autoYInitialized = false;
+            scheduleInteractiveRepaint();
+        });
         connect(m_store, &ScopeDataStore::axesChanged, this, &WavePlotItem::scheduleInteractiveRepaint);
         connect(m_store, &ScopeDataStore::crosshairChanged, this, &WavePlotItem::scheduleInteractiveRepaint);
         connect(m_store, &ScopeDataStore::markersChanged, this, &WavePlotItem::scheduleInteractiveRepaint);
     }
+    m_autoYInitialized = false;
+    m_yRangeResolved = false;
     emit storeChanged();
     scheduleRepaint(true);
 }
@@ -240,6 +245,8 @@ void WavePlotItem::setGroupId(int id)
     if (m_groupId == id)
         return;
     m_groupId = id;
+    m_autoYInitialized = false;
+    m_yRangeResolved = false;
     emit groupIdChanged();
     scheduleRepaint(true);
 }
@@ -321,7 +328,7 @@ QString WavePlotItem::formatAxisValue(double v)
     return QString::number(v, 'f', 3);
 }
 
-void WavePlotItem::resolveYRange(double xMin, double xMax, double *outYMin, double *outYMax) const
+void WavePlotItem::resolveYRange(double xMin, double xMax, double *outYMin, double *outYMax, bool allowSmoothUpdate) const
 {
     if (!m_store) {
         *outYMin = -10.0;
@@ -331,8 +338,15 @@ void WavePlotItem::resolveYRange(double xMin, double xMax, double *outYMin, doub
 
     const int gIdx = m_store->groupIndexById(m_groupId);
     if (gIdx >= 0 && !m_store->groups().at(gIdx).autoY) {
+        m_autoYInitialized = false;
         *outYMin = m_store->groups().at(gIdx).yMin;
         *outYMax = m_store->groups().at(gIdx).yMax;
+        return;
+    }
+
+    if (!allowSmoothUpdate && m_autoYInitialized) {
+        *outYMin = m_autoYStableMin;
+        *outYMax = m_autoYStableMax;
         return;
     }
 
@@ -351,8 +365,10 @@ void WavePlotItem::resolveYRange(double xMin, double xMax, double *outYMin, doub
         const int iStart = qMax(0, m_store->streamFindIndexForTimestamp(ch.streamId, xMin) - 1);
         const int iEnd = qMin(sCount - 1, m_store->streamFindIndexForTimestamp(ch.streamId, xMax) + 1);
         const int span = iEnd - iStart + 1;
-        const int stride = qMax(1, span / 2000);
-        for (int i = iStart; i <= iEnd; i += stride) {
+        // Scan every sample up to 16k points to eliminate stride parity jitter on noisy signals
+        const int stride = (span > 16000) ? qMax(1, span / 8000) : 1;
+        const int alignedStart = (stride > 1) ? (iStart - (iStart % stride)) : iStart;
+        for (int i = qMax(0, alignedStart); i <= iEnd; i += stride) {
             const double v = m_store->channelValueAt(c, i);
             if (!std::isfinite(v))
                 continue;
@@ -367,17 +383,61 @@ void WavePlotItem::resolveYRange(double xMin, double xMax, double *outYMin, doub
     }
 
     if (!hasAny) {
+        m_autoYInitialized = false;
         *outYMin = -10.0;
         *outYMax = 10.0;
         return;
     }
 
-    double span = hi - lo;
-    if (span < 1e-6)
-        span = qMax(1.0, std::abs(hi) * 0.2);
-    const double pad = span * 0.12;
-    *outYMin = lo - pad;
-    *outYMax = hi + pad;
+    double dataSpan = hi - lo;
+    if (dataSpan < 1e-6)
+        dataSpan = qMax(1.0, std::abs(hi) * 0.2);
+
+    // Target bounds with generous 18% headroom so minor noise spikes do not re-trigger scaling
+    const double pad = dataSpan * 0.18;
+    const double targetMin = lo - pad;
+    const double targetMax = hi + pad;
+
+    if (!m_autoYInitialized) {
+        m_autoYStableMin = targetMin;
+        m_autoYStableMax = targetMax;
+        m_autoYInitialized = true;
+    } else if (allowSmoothUpdate) {
+        const double curSpan = qMax(1e-9, m_autoYStableMax - m_autoYStableMin);
+        const double guard = curSpan * 0.03;
+
+        // 1. Expand immediately if waveform approaches/exceeds current viewport edges
+        bool expanded = false;
+        if (lo < m_autoYStableMin + guard) {
+            m_autoYStableMin = qMin(m_autoYStableMin, targetMin);
+            expanded = true;
+        }
+        if (hi > m_autoYStableMax - guard) {
+            m_autoYStableMax = qMax(m_autoYStableMax, targetMax);
+            expanded = true;
+        }
+
+        // 2. Deadband: if signal occupies >= 42% of the viewport and is well-centered, hold rock-steady!
+        if (!expanded) {
+            const double fillRatio = dataSpan / curSpan;
+            const double topGap = (m_autoYStableMax - hi) / curSpan;
+            const double botGap = (lo - m_autoYStableMin) / curSpan;
+            const bool tooSmall = (fillRatio < 0.42);
+            const bool offCenter = (topGap > 0.42 || botGap > 0.42);
+            if (tooSmall || offCenter) {
+                constexpr double alpha = 0.08;
+                m_autoYStableMin += (targetMin - m_autoYStableMin) * alpha;
+                m_autoYStableMax += (targetMax - m_autoYStableMax) * alpha;
+                if (std::abs(m_autoYStableMin - targetMin) < dataSpan * 0.01)
+                    m_autoYStableMin = targetMin;
+                if (std::abs(m_autoYStableMax - targetMax) < dataSpan * 0.01)
+                    m_autoYStableMax = targetMax;
+            }
+        }
+    }
+
+    *outYMin = m_autoYStableMin;
+    *outYMax = m_autoYStableMax;
 }
 
 double WavePlotItem::pixelToX(double px, const QRectF &pr) const
@@ -480,10 +540,11 @@ QSGNode *WavePlotItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *)
     if (!logicMode) {
         double yMin = -10.0;
         double yMax = 10.0;
-        resolveYRange(xMin, xMax, &yMin, &yMax);
+        resolveYRange(xMin, xMax, &yMin, &yMax, true);
         const double ySpan = qMax(1e-9, yMax - yMin);
         m_lastResolvedYMin = yMin;
         m_lastResolvedYMax = yMax;
+        m_yRangeResolved = true;
 
         auto mapY = [&](double y) -> double {
             return pr.bottom() - ((y - yMin) / ySpan) * pr.height();
@@ -613,8 +674,10 @@ QSGNode *WavePlotItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *)
 
                 const double yTop = pr.top() + r * rowH;
                 const double pad = qBound(3.0, rowH * 0.16, 8.0);
-                const double yHigh = yTop + pad;
-                const double yLow = yTop + rowH - pad;
+                const double barH = qMin(qMax(6.0, rowH - 2.0 * pad), 26.0);
+                const double yMid = yTop + rowH * 0.5;
+                const double yHigh = yMid - barH * 0.5;
+                const double yLow = yMid + barH * 0.5;
 
                 int iStart = m_store->streamFindHoldIndexForTimestamp(ch.streamId, xMin);
                 if (iStart < 0)
@@ -795,7 +858,7 @@ void WavePlotItem::paintAnalogOverlay(QPainter *painter, const QRectF &pr, doubl
 
     double yMin = -10.0;
     double yMax = 10.0;
-    resolveYRange(xMin, xMax, &yMin, &yMax);
+    resolveYRange(xMin, xMax, &yMin, &yMax, false);
     const double ySpan = qMax(1e-9, yMax - yMin);
     m_lastResolvedYMin = yMin;
     m_lastResolvedYMax = yMax;
@@ -964,8 +1027,10 @@ void WavePlotItem::paintLogicOverlay(QPainter *painter, const QRectF &pr, double
 
         const double yTop = pr.top() + r * rowH;
         const double pad = qBound(3.0, rowH * 0.16, 8.0);
-        const double yHigh = yTop + pad;
-        const double yLow = yTop + rowH - pad;
+        const double barH = qMin(qMax(6.0, rowH - 2.0 * pad), 26.0);
+        const double yMid = yTop + rowH * 0.5;
+        const double yHigh = yMid - barH * 0.5;
+        const double yLow = yMid + barH * 0.5;
 
         int iStart = m_store->streamFindHoldIndexForTimestamp(ch.streamId, xMin);
         if (iStart < 0)
@@ -1287,6 +1352,7 @@ void WavePlotItem::mousePressEvent(QMouseEvent *event)
         if (shift && m_store->anchorActive()) {
             m_store->clearAnchor();
         } else {
+            m_autoYInitialized = false;
             m_store->setGroupAutoY(m_groupId, true);
         }
         event->accept();
@@ -1333,6 +1399,7 @@ void WavePlotItem::mouseDoubleClickEvent(QMouseEvent *event)
 {
     if (!m_store)
         return;
+    m_autoYInitialized = false;
     m_store->setGroupAutoY(m_groupId, true);
     m_store->setFollowLive(true);
     event->accept();

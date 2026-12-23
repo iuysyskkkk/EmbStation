@@ -59,7 +59,7 @@ private:
     void scheduleInteractiveRepaint();
     bool isLogicGroup() const;
     QRectF plotRect() const;
-    void resolveYRange(double xMin, double xMax, double *outYMin, double *outYMax) const;
+    void resolveYRange(double xMin, double xMax, double *outYMin, double *outYMax, bool allowSmoothUpdate = false) const;
 
     void paintAnalogOverlay(QPainter *painter, const QRectF &pr, double xMin, double xMax,
                             const QColor &bgColor, const QColor &axisTextColor, const QColor &borderColor);
@@ -93,6 +93,10 @@ private:
     double m_dragStartYMax = 10.0;
     mutable double m_lastResolvedYMin = -10.0;
     mutable double m_lastResolvedYMax = 10.0;
+    mutable bool m_autoYInitialized = false;
+    mutable double m_autoYStableMin = -10.0;
+    mutable double m_autoYStableMax = 10.0;
+    mutable bool m_yRangeResolved = false;
 };
 
 #endif // WAVEPLOTITEM_H

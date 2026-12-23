@@ -2,6 +2,18 @@
 
 All notable changes to **EmbStation (Embedded Workstation)** are documented in this file.
 
+## [v4.7.1] - 2026-12-23
+
+### Bug Fixes & Polish
+- **Wave Scope Smooth Hysteresis Auto-Y (`WavePlotItem`)**:
+  - Eliminated Y-axis breathing/jitter during live high-frequency streaming by removing stride-parity aliasing (full-sample scan up to 16k points), adding an 18% headroom + 42% deadband hysteresis window (immediate expand on peaks, rock-steady hold during steady noise, gentle shrink when amplitude drops), and locking GPU grid lines with overlay Y-axis labels in O(1).
+- **Drag-to-Reorder Plot Groups (`ScopeDataStore`, `ScopeViewModel`, `ScopeToolPage`, `ScopeChannelSidebar`)**:
+  - Added `moveGroup()` reordering support so users can drag any plot group header bar (or its `⋮⋮` grip in the floating `Groups` panel) to reorder waveform groups freely while keeping single-click expand/collapse.
+- **Compact Logic/State Track Height (`WavePlotItem`, `ScopeToolPage`)**:
+  - Capped Logic/State bar thickness to 26 px and sized Logic groups proportionally to their visible track count in 1-column mode, returning vertical space to Analog waveform panes.
+- **Auto-Save Waveform Captures (`ScopeViewModel`, `ScopeSourceBar`)**:
+  - Aligned Wave Scope with Serial/RTT & SSH auto-save UX: automatically archives `.embcap` captures on Stop/Disconnect/Exit to `Documents/EmbStation/captures/` (configurable & toggleable via `Data ▾` menu with `Open Captures Folder`).
+
 ## [v4.7.0] - 2026-12-23
 
 ### Performance

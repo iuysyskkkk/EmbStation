@@ -124,6 +124,7 @@ public:
     int addGroup(const QString &name = QString(), ScopeGroupKind kind = ScopeGroupKind::AnalogPlot);
     bool renameGroup(int groupId, const QString &name);
     bool removeGroup(int groupId); // Moves any channels in this group to the first remaining group
+    bool moveGroup(int sourceGroupId, int targetGroupId);
     void setGroupKind(int groupId, ScopeGroupKind kind);
     void setGroupAutoY(int groupId, bool autoY);
     void setGroupYRange(int groupId, double yMin, double yMax);

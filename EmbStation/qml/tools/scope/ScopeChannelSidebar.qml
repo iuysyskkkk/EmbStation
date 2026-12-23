@@ -10,12 +10,17 @@ Item {
     property var scope
     property Item dragOverlayParent: null
     property int draggingChannelIndex: -1
+    property int draggingGroupId: -1
     property string channelFilter: ""
 
     signal beginChannelDrag(int chIdx, string chName, string chColor, point overlayPt)
     signal updateChannelDrag(point overlayPt)
     signal finishChannelDrag()
     signal cancelChannelDrag()
+    signal beginGroupDrag(int gid, string gName, point overlayPt)
+    signal updateGroupDrag(point overlayPt)
+    signal finishGroupDrag()
+    signal cancelGroupDrag()
     signal fftRequested(int chIdx, string chName)
 
     readonly property var paletteColors: [
@@ -108,17 +113,24 @@ Item {
                         Layout.fillWidth: true
                         implicitHeight: groupCol.implicitHeight + 16
                         radius: AppleTheme.radiusMd
-                        color: groupDrop.containsDrag ? AppleTheme.accentTint : AppleTheme.surfaceSubtle
-                        border.color: groupDrop.containsDrag ? AppleTheme.accent : AppleTheme.hairline
-                        border.width: groupDrop.containsDrag ? 2 : 1
+                        opacity: channelSidebar.draggingGroupId === groupDropCard.gid ? 0.42 : 1.0
+                        color: (groupDrop.containsDrag && channelSidebar.draggingGroupId !== groupDropCard.gid)
+                               ? AppleTheme.accentTint : AppleTheme.surfaceSubtle
+                        border.color: (groupDrop.containsDrag && channelSidebar.draggingGroupId !== groupDropCard.gid)
+                                      ? AppleTheme.accent : AppleTheme.hairline
+                        border.width: (groupDrop.containsDrag && channelSidebar.draggingGroupId !== groupDropCard.gid) ? 2 : 1
 
                         DropArea {
                             id: groupDrop
                             anchors.fill: parent
-                            keys: ["scope-channel"]
+                            keys: ["scope-channel", "scope-group"]
                             onDropped: function(drop) {
-                                if (scope && channelSidebar.draggingChannelIndex >= 0) {
+                                if (!scope) return
+                                if (channelSidebar.draggingChannelIndex >= 0) {
                                     scope.moveChannelToGroup(channelSidebar.draggingChannelIndex, groupDropCard.gid)
+                                    drop.accept()
+                                } else if (channelSidebar.draggingGroupId >= 0 && channelSidebar.draggingGroupId !== groupDropCard.gid) {
+                                    scope.moveGroup(channelSidebar.draggingGroupId, groupDropCard.gid)
                                     drop.accept()
                                 }
                             }
@@ -130,10 +142,39 @@ Item {
                             anchors.margins: 8
                             spacing: 6
 
-                            // Group Title Row
+                            // Group Title Row (with drag grip for group reordering)
                             RowLayout {
                                 Layout.fillWidth: true
                                 spacing: 4
+
+                                Item {
+                                    Layout.preferredWidth: 18
+                                    Layout.preferredHeight: 22
+                                    Label {
+                                        anchors.centerIn: parent
+                                        text: "⋮⋮"
+                                        font.pixelSize: 11
+                                        color: groupDragArea.containsMouse ? AppleTheme.accent : AppleTheme.textTertiary
+                                    }
+                                    MouseArea {
+                                        id: groupDragArea
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        preventStealing: true
+                                        cursorShape: pressed ? Qt.ClosedHandCursor : Qt.OpenHandCursor
+                                        onPressed: function(mouse) {
+                                            var p = groupDragArea.mapToItem(channelSidebar.dragOverlayParent || channelSidebar, mouse.x, mouse.y)
+                                            channelSidebar.beginGroupDrag(groupDropCard.gid, groupData.name, p)
+                                        }
+                                        onPositionChanged: function(mouse) {
+                                            if (!pressed) return
+                                            var p = groupDragArea.mapToItem(channelSidebar.dragOverlayParent || channelSidebar, mouse.x, mouse.y)
+                                            channelSidebar.updateGroupDrag(p)
+                                        }
+                                        onReleased: channelSidebar.finishGroupDrag()
+                                        onCanceled: channelSidebar.cancelGroupDrag()
+                                    }
+                                }
 
                                 TextInput {
                                     Layout.fillWidth: true

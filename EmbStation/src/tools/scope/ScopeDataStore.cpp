@@ -524,6 +524,18 @@ bool ScopeDataStore::removeGroup(int groupId)
     return true;
 }
 
+bool ScopeDataStore::moveGroup(int sourceGroupId, int targetGroupId)
+{
+    const int srcIdx = groupIndexById(sourceGroupId);
+    const int dstIdx = groupIndexById(targetGroupId);
+    if (srcIdx < 0 || dstIdx < 0 || srcIdx == dstIdx)
+        return false;
+    ScopeGroup moved = m_groups.takeAt(srcIdx);
+    m_groups.insert(dstIdx, std::move(moved));
+    emit structureChanged();
+    return true;
+}
+
 void ScopeDataStore::setGroupKind(int groupId, ScopeGroupKind kind)
 {
     const int idx = groupIndexById(groupId);

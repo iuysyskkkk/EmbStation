@@ -69,6 +69,8 @@ class ScopeViewModel : public QObject
     Q_PROPERTY(bool paused READ paused WRITE setPaused NOTIFY runtimeStateChanged)
     Q_PROPERTY(bool followLive READ followLive WRITE setFollowLive NOTIFY runtimeStateChanged)
     Q_PROPERTY(bool autoGroupMode READ autoGroupMode WRITE setAutoGroupMode NOTIFY runtimeStateChanged)
+    Q_PROPERTY(bool autoSaveEnabled READ autoSaveEnabled WRITE setAutoSaveEnabled NOTIFY autoSaveChanged)
+    Q_PROPERTY(QString autoSaveDir READ autoSaveDir WRITE setAutoSaveDir NOTIFY autoSaveChanged)
     Q_PROPERTY(QString endpointSummary READ endpointSummary NOTIFY runtimeStateChanged)
     Q_PROPERTY(int sampleCount READ sampleCount NOTIFY metricsChanged)
     Q_PROPERTY(int streamCount READ streamCount NOTIFY metricsChanged)
@@ -187,6 +189,12 @@ public:
     void setFollowLive(bool follow);
     bool autoGroupMode() const { return m_autoGroupMode; }
     void setAutoGroupMode(bool enabled);
+    bool autoSaveEnabled() const { return m_autoSaveEnabled; }
+    void setAutoSaveEnabled(bool enabled);
+    QString autoSaveDir() const { return m_autoSaveDir; }
+    void setAutoSaveDir(const QString &dir);
+    Q_INVOKABLE void pickAutoSaveDir();
+    Q_INVOKABLE void openAutoSaveFolder() const;
     QString endpointSummary() const;
 
     int sampleCount() const { return m_store.totalSampleCount(); }
@@ -241,6 +249,7 @@ public:
     Q_INVOKABLE int addGroup(const QString &name = QString(), bool asLogic = false);
     Q_INVOKABLE void renameGroup(int groupId, const QString &name);
     Q_INVOKABLE void removeGroup(int groupId);
+    Q_INVOKABLE void moveGroup(int sourceGroupId, int targetGroupId);
     Q_INVOKABLE void setGroupLogicMode(int groupId, bool isLogic);
     Q_INVOKABLE void setGroupAutoY(int groupId, bool autoY);
     Q_INVOKABLE void setGroupCollapsed(int groupId, bool collapsed);
@@ -285,6 +294,7 @@ signals:
     void serialPortsChanged();
     void usbDevicesChanged();
     void runtimeStateChanged();
+    void autoSaveChanged();
     void metricsChanged();
     void liveValuesChanged();
     void structureViewChanged();
@@ -295,6 +305,9 @@ private slots:
     void onRawBytesReceived(const QByteArray &data);
     void loadSourceSettings();
     void saveSourceSettings() const;
+    QString defaultAutoSaveDir() const;
+    QString currentAutoSaveTag() const;
+    void autoSaveCaptureIfNeeded(bool synchronous = false);
     void flushPendingRx();
     void onSourceConnectedChanged(bool isConn);
     void onSourceError(const QString &err);
@@ -374,6 +387,9 @@ private:
     bool m_autoGroupMode = false;
     bool m_autoGroupPending = false;
     int m_autoGroupChannelCount = 0;
+    bool m_autoSaveEnabled = true;
+    QString m_autoSaveDir;
+    bool m_captureDirty = false;
     QString m_statusMessage;
     bool m_statusIsError = false;
 

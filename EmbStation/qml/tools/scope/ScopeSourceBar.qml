@@ -784,6 +784,39 @@ AppleCard {
                             }
                         }
 
+                        // Auto-Save Capture on Stop Toggle (matches Serial/RTT & SSH auto-save UX)
+                        Rectangle {
+                            Layout.fillWidth: true
+                            height: 28
+                            radius: 6
+                            color: autoSaveMouse.containsMouse ? AppleTheme.surfaceHover : "transparent"
+                            RowLayout {
+                                anchors.fill: parent
+                                anchors.leftMargin: 8
+                                anchors.rightMargin: 8
+                                Label {
+                                    text: "Auto-Save Capture on Stop"
+                                    font.pixelSize: 12
+                                    color: AppleTheme.textPrimary
+                                    Layout.fillWidth: true
+                                }
+                                Label {
+                                    text: (scope && scope.autoSaveEnabled) ? "ON" : "OFF"
+                                    font.family: AppleTheme.fontMono
+                                    font.pixelSize: 10
+                                    font.bold: true
+                                    color: (scope && scope.autoSaveEnabled) ? AppleTheme.accent : AppleTheme.textTertiary
+                                }
+                            }
+                            MouseArea {
+                                id: autoSaveMouse
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: if (scope) scope.autoSaveEnabled = !scope.autoSaveEnabled
+                            }
+                        }
+
                         Rectangle { Layout.fillWidth: true; height: 1; color: AppleTheme.hairline }
 
                         Repeater {
@@ -791,6 +824,9 @@ AppleCard {
                                 { label: "Save Capture (.embcap)…", action: "saveData", needSamples: true },
                                 { label: "Load / Replay Capture…",  action: "loadData", needSamples: false },
                                 { label: "Export CSV…",             action: "exportCsv", needSamples: true },
+                                { label: "---",                     action: "", needSamples: false },
+                                { label: "Choose Auto-Save Folder…", action: "pickAutoSaveDir", needSamples: false },
+                                { label: "Open Captures Folder",     action: "openAutoSaveDir", needSamples: false },
                                 { label: "---",                     action: "", needSamples: false },
                                 { label: "Import Layout Profile…",  action: "impProf", needSamples: false },
                                 { label: "Save Layout Profile…",    action: "expProf", needSamples: false }
@@ -833,6 +869,8 @@ AppleCard {
                                             if (modelData.action === "saveData") scope.saveCapture()
                                             else if (modelData.action === "loadData") scope.loadCapture()
                                             else if (modelData.action === "exportCsv") scope.exportCsv()
+                                            else if (modelData.action === "pickAutoSaveDir") scope.pickAutoSaveDir()
+                                            else if (modelData.action === "openAutoSaveDir") scope.openAutoSaveFolder()
                                             else if (modelData.action === "impProf") scope.importProfile()
                                             else if (modelData.action === "expProf") scope.exportProfile()
                                         }

@@ -5,10 +5,13 @@
 #include "core/ProtocolUtils.h"
 
 #include <QCoreApplication>
+#include <QDateTime>
+#include <QDesktopServices>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonDocument>
+#include <QRegularExpression>
 #include <QSerialPortInfo>
 #include <QSettings>
 #include <QStandardPaths>
@@ -85,7 +88,115 @@ ScopeViewModel::ScopeViewModel(ExportService *exportService,
 ScopeViewModel::~ScopeViewModel()
 {
     saveSourceSettings();
+    autoSaveCaptureIfNeeded(true);
     disconnectSource();
+}
+
+QString ScopeViewModel::defaultAutoSaveDir() const
+{
+    const QString docs = QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation);
+    const QString base = docs.isEmpty() ? QDir::homePath() : docs;
+    return QDir::cleanPath(base + QStringLiteral("/EmbStation/captures"));
+}
+
+QString ScopeViewModel::currentAutoSaveTag() const
+{
+    QString raw;
+    if (m_sourceType == QStringLiteral("J-Link RTT (Native)")) {
+        const QString dev = JLinkSessionHub::instance().isSessionConnected()
+                                ? JLinkSessionHub::instance().activeDevice()
+                                : m_rttDevice;
+        raw = QStringLiteral("RTT_%1_U%2").arg(dev.isEmpty() ? QStringLiteral("MCU") : dev).arg(m_rttUpChannel);
+    } else if (m_sourceType == QStringLiteral("Serial (COM / CDC)")) {
+        raw = QStringLiteral("Serial_%1_%2").arg(m_serialPortName.isEmpty() ? QStringLiteral("COM") : m_serialPortName).arg(m_serialBaudRate);
+    } else if (m_sourceType == QStringLiteral("TCP / RTT Bridge")) {
+        raw = QStringLiteral("TCP_%1_%2").arg(m_tcpHost).arg(m_tcpPort);
+    } else if (m_sourceType == QStringLiteral("UDP")) {
+        raw = QStringLiteral("UDP_%1").arg(m_udpListenPort);
+    } else if (m_sourceType == QStringLiteral("Local Feeder")) {
+        raw = QStringLiteral("Feeder_%1").arg(m_feederUdpPort);
+    } else {
+        raw = m_sourceType;
+    }
+    raw.replace(QRegularExpression(QStringLiteral("[^A-Za-z0-9_.-]+")), QStringLiteral("_"));
+    return raw.left(48);
+}
+
+void ScopeViewModel::setAutoSaveEnabled(bool enabled)
+{
+    if (m_autoSaveEnabled == enabled)
+        return;
+    m_autoSaveEnabled = enabled;
+    saveSourceSettings();
+    emit autoSaveChanged();
+}
+
+void ScopeViewModel::setAutoSaveDir(const QString &dir)
+{
+    const QString cleaned = QDir::cleanPath(dir.trimmed());
+    if (cleaned.isEmpty() || cleaned == m_autoSaveDir)
+        return;
+    m_autoSaveDir = cleaned;
+    saveSourceSettings();
+    emit autoSaveChanged();
+}
+
+void ScopeViewModel::pickAutoSaveDir()
+{
+    if (!m_exportService)
+        return;
+    const QString chosen = m_exportService->pickDirectory(
+        QStringLiteral("Select Auto-Save Captures Folder"),
+        m_autoSaveDir.isEmpty() ? defaultAutoSaveDir() : m_autoSaveDir);
+    if (!chosen.isEmpty())
+        setAutoSaveDir(chosen);
+}
+
+void ScopeViewModel::openAutoSaveFolder() const
+{
+    const QString dirPath = m_autoSaveDir.isEmpty() ? defaultAutoSaveDir() : m_autoSaveDir;
+    QDir dir(dirPath);
+    if (!dir.exists())
+        dir.mkpath(QStringLiteral("."));
+    QDesktopServices::openUrl(QUrl::fromLocalFile(dir.absolutePath()));
+}
+
+void ScopeViewModel::autoSaveCaptureIfNeeded(bool synchronous)
+{
+    if (!m_autoSaveEnabled || !m_captureDirty || m_replayLoaded || m_store.totalSampleCount() == 0)
+        return;
+    m_captureDirty = false;
+
+    const QString dirPath = m_autoSaveDir.isEmpty() ? defaultAutoSaveDir() : m_autoSaveDir;
+    QDir dir(dirPath);
+    if (!dir.exists() && !dir.mkpath(QStringLiteral(".")))
+        return;
+
+    const QString ts = QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd_HHmmss"));
+    const QString fileName = QStringLiteral("Scope_%1_%2.embcap").arg(currentAutoSaveTag(), ts);
+    const QString outPath = dir.filePath(fileName);
+    const QByteArray payload = m_store.buildCaptureArchive();
+    if (payload.isEmpty())
+        return;
+
+    if (synchronous || !m_exportService) {
+        QFile f(outPath);
+        if (f.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+            f.write(payload);
+            f.close();
+        }
+        return;
+    }
+
+    m_exportService->writeAsync(
+        outPath,
+        [payload]() { return payload; },
+        [this](bool ok, const QString &path, const QString &err) {
+            setStatus(ok ? QStringLiteral("Auto-saved capture: %1 (%2 KB)")
+                               .arg(QFileInfo(path).fileName())
+                               .arg(QFileInfo(path).size() / 1024.0, 0, 'f', 1)
+                         : QStringLiteral("Auto-save capture failed: %1").arg(err), !ok);
+        });
 }
 
 void ScopeViewModel::loadSourceSettings()
@@ -147,6 +258,10 @@ void ScopeViewModel::loadSourceSettings()
     m_autoGroupMode = s.value(QStringLiteral("autoGroupMode"), m_autoGroupMode).toBool();
     if (m_autoGroupMode)
         m_autoGroupPending = true;
+    m_autoSaveEnabled = s.value(QStringLiteral("autoSaveEnabled"), true).toBool();
+    m_autoSaveDir = s.value(QStringLiteral("autoSaveDir"), defaultAutoSaveDir()).toString().trimmed();
+    if (m_autoSaveDir.isEmpty())
+        m_autoSaveDir = defaultAutoSaveDir();
 
     s.endGroup();
 
@@ -186,6 +301,8 @@ void ScopeViewModel::saveSourceSettings() const
     s.setValue(QStringLiteral("winUsbInEpHex"), m_winUsbInEpHex);
     s.setValue(QStringLiteral("winUsbOutEpHex"), m_winUsbOutEpHex);
     s.setValue(QStringLiteral("autoGroupMode"), m_autoGroupMode);
+    s.setValue(QStringLiteral("autoSaveEnabled"), m_autoSaveEnabled);
+    s.setValue(QStringLiteral("autoSaveDir"), m_autoSaveDir);
     s.endGroup();
 }
 
@@ -714,6 +831,11 @@ void ScopeViewModel::connectSource()
 
 void ScopeViewModel::disconnectSource()
 {
+    flushPendingRx();
+    m_rxFlushTimer.stop();
+    m_rxPending.clear();
+    autoSaveCaptureIfNeeded(false);
+
     m_serialSource.close();
     m_jlinkRttSource.close();
     m_tcpSource.close();
@@ -915,7 +1037,10 @@ void ScopeViewModel::flushPendingRx()
     const double nowSec = static_cast<double>(m_clock.elapsed()) / 1000.0;
     QByteArray batch;
     batch.swap(m_rxPending);
+    const int beforeSamples = m_store.totalSampleCount();
     m_activeCodec->feed(batch, nowSec, m_store);
+    if (m_store.totalSampleCount() > beforeSamples)
+        m_captureDirty = true;
 }
 
 void ScopeViewModel::onSourceConnectedChanged(bool isConn)
@@ -938,9 +1063,11 @@ void ScopeViewModel::onSourceConnectedChanged(bool isConn)
             activeSource()->sendBytes(syncFrame, nullptr);
         }
     } else {
+        flushPendingRx();
         m_rxFlushTimer.stop();
         m_rxPending.clear();
         m_sampleRateHz = 0.0;
+        autoSaveCaptureIfNeeded(false);
         if (!m_statusIsError)
             setStatus(QStringLiteral("Disconnected"), false);
     }
@@ -986,6 +1113,8 @@ void ScopeViewModel::onMetricsTimer()
 
 void ScopeViewModel::clearWaveforms()
 {
+    m_rxPending.clear();
+    m_captureDirty = false;
     m_store.clearData();
     m_store.clearAnchor();
     m_clock.restart();
@@ -1036,6 +1165,11 @@ void ScopeViewModel::renameGroup(int groupId, const QString &name)
 void ScopeViewModel::removeGroup(int groupId)
 {
     m_store.removeGroup(groupId);
+}
+
+void ScopeViewModel::moveGroup(int sourceGroupId, int targetGroupId)
+{
+    m_store.moveGroup(sourceGroupId, targetGroupId);
 }
 
 void ScopeViewModel::setGroupLogicMode(int groupId, bool isLogic)
@@ -1491,6 +1625,8 @@ void ScopeViewModel::saveCapture()
         outPath,
         [payload]() { return payload; },
         [this](bool ok, const QString &path, const QString &err) {
+            if (ok)
+                m_captureDirty = false;
             setStatus(ok ? QStringLiteral("Saved capture: %1 (%2 KB)")
                                .arg(QFileInfo(path).fileName())
                                .arg(QFileInfo(path).size() / 1024.0, 0, 'f', 1)

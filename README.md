@@ -24,7 +24,7 @@ No Qt installation or build setup required to try it:
 - **Full GATT Client, SMP Bonding & Link-Layer Diagnostics**: Service/Characteristic/Descriptor discovery with standard + vendor UUID names (SIG, Nordic NUS/DFU, BluFi), Read/Write/WriteNoResp, confirmed CCCD Notify/Indicate, WinRT SMP Bonding/Unpairing (`Bonded` tab with live scan & `Refresh Bonds`, `LESC` detection), live Link Parameters (**ATT MTU**, **Connection Interval**, **Latency**, **Timeout**, **TX/RX PHY**) with Windows interval presets (`Default / Throughput / Balanced / Power`), one-click uncached **`Refresh GATT`**, auto-reconnect, and async CSV/JSON export.
 
 ### 2. High-Throughput Serial & Native J-Link RTT Console
-- **UART / USB-CDC + Native SEGGER J-Link RTT**: Dedicated off-UI-thread `SerialWorker` with a shared `JLinkSessionHub` (14,000+ MCU database, auto CB scan or custom control block address, live Up/Down channel inspection & switching, and symmetric Ozone / JLinkGDBServer coexistence with transient bus-error recovery).
+- **UART / USB-CDC + Native SEGGER J-Link RTT**: Dedicated off-UI-thread `SerialWorker` with live COM hardware descriptions, 1 s hotplug disconnect detection & auto-reconnect, and a shared `JLinkSessionHub` (dynamically reads the full MCU device catalog at runtime from the installed SEGGER `JLink_x64.dll`, multiple saved RTT profiles per MCU, auto CB scan or custom control block address, live Up/Down channel inspection & switching, and symmetric Ozone / JLinkGDBServer coexistence with transient bus-error recovery).
 - **Dense ANSI Terminal & Auto-Save**: Full ANSI/VT100 color rendering, virtualized ring-buffered log view with substring search highlighting, default auto-save to log files, saved/recent device presets with aliases, and single-line `↑/↓` command history input.
 - **Protocol-Friendly TX**: HEX/ASCII display & transmit, DTR/RTS controls, configurable RX frame-idle timeout, automatic checksum/CRC append (`CRC16-Modbus`, `CRC16-CCITT`, `Sum8`, `XOR8`), grouped Quick Send (`quick-send.json`), and async TXT/CSV/JSON export.
 
@@ -32,13 +32,11 @@ No Qt installation or build setup required to try it:
 - **Direct Interactive OpenSSH Terminal**: Type commands directly in the terminal canvas, manage saved/recent hosts with custom aliases & notes, and run side-by-side with Serial/RTT via Split View.
 - **MobaXterm-Style SFTP Browser**: Built-in remote directory tree with breadcrumb/button navigation, double-click folder browsing, drag-and-drop upload, and native OS drag-out download directly to Windows Explorer.
 
-### 4. Wave Scope (Real-Time Multi-Stream Plotter)
-- **8 Data Sources**: `UART / USB-CDC`, `J-Link RTT (Native DLL)` (shares the probe session with Serial/RTT Console), `TCP Client` (OpenOCD / RTT Telnet), `UDP`, `USB HID`, `USB Raw (WinUSB)`, `Local Feeder` (Windows Named Pipe / UDP), plus a built-in **Motor FOC Multi-Stream Simulator**.
-- **Analog + Logic/State + Markers + Capture Replay**: 60 FPS native C++ Min-Max decimated plotting combining analog waveforms, logic/state tracks, and event markers on one synchronized timeline, plus `.embcap` / `.csv` save & replay (auto-grouped on CSV import).
-- **Floating Groups, FFT & Cursors**:
-  - Floating 8-edge resizable `Groups` drawer (`AppleFloatingPanel`), drag-and-drop cross-group channel reordering, and one-click **`Auto Group`** by numeric value range;
-  - Right-click any analog channel in the floating **`Groups`** drawer to open a floating **Radix-2 FFT** spectrum analyzer over the visible window or full buffer;
-  - `Wheel` zooms X+Y (`Ctrl+Wheel` X-only, `Shift+Wheel` Y-only), `Left-Drag` pans, `Double-Click` fits (`Auto Y` + `Follow Live`), `Right-Click` resets `Auto Y`, and `Shift+Click` places/toggles reference cursor **A** (`Δt` / `1/|Δt|` against hover crosshair; `Shift+Right-Click` clears **A**), alongside parameter-slider TX commands and `.json` workspace profiles.
+### 4. Wave Scope (GPU-Accelerated Real-Time Multi-Stream Plotter)
+- **GPU-Accelerated 60 FPS Pipeline**: Native Qt Quick `QSGGeometryNode` (Direct3D 11) renders analog waveforms (`DrawLineStrip`), digital logic tracks (`DrawTriangles`), grid, markers, and cursors directly on the GPU (zero CPU curve rasterization), paired with a lightweight 25/60 FPS HUD overlay, **per-pixel Min-Max envelope decimation** (`O(screen width)` vertices with 100% spike/glitch preservation), **16 ms / 64 KB RX batch coalescing**, **50,000-sample/stream** ring buffers, and jitter-free **hysteresis Auto-Y**.
+- **8 Data Sources**: `Serial (COM / CDC)`, `J-Link RTT (Native DLL)` (shares the probe session with Serial/RTT Console), `TCP / RTT Bridge`, `UDP`, `USB HID`, `USB Bulk (WinUSB)`, `Local Feeder` (Named Pipe / UDP), and a built-in **Motor FOC Simulator** (settings persist automatically).
+- **Analog + Logic/State + Auto-Save Replay**: Pixel-aligned Analog & Logic cursors, subtle packet-drop tick markers, event markers, default auto-save `.embcap` captures on disconnect/exit, and drag-and-drop `.embcap` / `.csv` offline replay.
+- **Flexible Layout, FFT & Cursors**: 1/2-column plot grid, drag-reorderable groups, floating resizable `Groups` drawer with cross-group channel drag, one-click `Auto Group` (custom names/colors/groups survive MCU schema resyncs), right-click **Radix-2 FFT** spectrum analyzer, `Wheel` / `Ctrl+Wheel` / `Shift+Wheel` zoom, `Shift+Click` reference cursor **A** (`Δt` / `1/|Δt|`), parameter-slider TX commands, and `.json` workspace profiles.
 
 ### 5. MCU Firmware Diff (BIN / HEX / S19)
 - **Cross-Format Address-Level Diff**: Drag and drop any two files to compare **BIN (custom base address)**, **Intel HEX**, and **Motorola S19/S28/S37** aligned at real flash addresses.
@@ -81,8 +79,9 @@ Wave Scope decouples plotting from protocol decoding and supports three ways to 
 2. **Declarative JSON Codec (zero compile)**: Define custom binary frame headers/fields/scaling in JSON — see [sdk/examples/custom-codec-json/demo_frame_codec.json](sdk/examples/custom-codec-json/demo_frame_codec.json).
 3. **Pure C-ABI Native DLL Codec (hot-loadable even in static EXE)**: Implement [sdk/plugin_c/embstation_codec_api.h](sdk/plugin_c/embstation_codec_api.h) with zero Qt dependency — see [sdk/examples/sample-native-codec/sample_codec.c](sdk/examples/sample-native-codec/sample_codec.c).
 
-### 2. Sidebar Tool Plugin Framework
-Extend the sidebar with external `manifest.json` + QML UI + optional pure C-ABI native backends ([sdk/plugin_c/embstation_plugin_api.h](sdk/plugin_c/embstation_plugin_api.h)), with access to host clipboard, async export, and cross-tool Wave Scope injection.
+### 2. Sidebar Tool Plugin Framework (Modular C-ABI)
+Extend the sidebar with external `manifest.json` + QML UI + optional zero-Qt C-ABI native backends built on the stable core ABI ([sdk/plugin_c/emb_plugin_core.h](sdk/plugin_c/emb_plugin_core.h)). Permission-gated host capabilities are queried dynamically at runtime via `host->query_interface(...)` with independent per-interface versioning:
+- `emb.scope` ([emb_scope_api.h](sdk/plugin_c/emb_scope_api.h)), `emb.ble` ([emb_ble_api.h](sdk/plugin_c/emb_ble_api.h)), `emb.serial` ([emb_serial_api.h](sdk/plugin_c/emb_serial_api.h)), `emb.jlink` ([emb_jlink_api.h](sdk/plugin_c/emb_jlink_api.h)), `emb.ssh` ([emb_ssh_api.h](sdk/plugin_c/emb_ssh_api.h)), plus host clipboard, async export, and settings.
 - Minimal QML tool example: [sdk/examples/sample-qml-tool/](sdk/examples/sample-qml-tool/)
 
 ### 3. Architecture Docs & Repository Layout
@@ -112,7 +111,7 @@ EmbStation/
 ├── scripts/                    # Auto-detecting build, test, portable package & static Qt build scripts
 ├── releases/static/            # Prebuilt single-file static EmbStation.exe + SHA256SUMS.txt
 ├── docs/                       # Architecture, protocol, plugin & MCP specifications
-└── tests/unit/                 # Qt Test automated suite (24 unit tests)
+└── tests/unit/                 # Qt Test automated suite (25 unit tests)
 ```
 
 ### 4. Build, Test & Static Packaging
@@ -125,7 +124,7 @@ All PowerShell scripts under `scripts/` auto-detect Qt 6, Visual Studio (2019 / 
 # Build Release (auto-selects MSVC if available, otherwise MinGW)
 .\scripts\build.ps1
 
-# Build + run all 24 unit tests
+# Build + run all 25 unit tests
 .\scripts\build.ps1 -Test
 
 # Run unit tests only / MinGW Debug / Launch app
@@ -139,7 +138,7 @@ All PowerShell scripts under `scripts/` auto-detect Qt 6, Visual Studio (2019 / 
 # Static single-file EXE (zero Qt/MSVC DLL dependencies -> releases/static/)
 .\scripts\build-qt-static.ps1             # One-time per machine: downloads & builds static Qt 6
 .\scripts\build-app-static.ps1            # Builds & verifies releases/static/EmbStation.exe + SHA256SUMS.txt
-.\scripts\build.ps1 -Kit static -Test     # Build & run all 24 unit tests with static Qt
+.\scripts\build.ps1 -Kit static -Test     # Build & run all 25 unit tests with static Qt
 ```
 
 Override non-standard install paths via script parameters (`-QtVersion`, `-QtBin`, `-VsVarsBat`, `-MirrorUrl`) or environment variables (`EMBSTATION_QT_ROOT`, `EMBSTATION_QT_MSVC_BIN`, `EMBSTATION_QT_MINGW_BIN`, `EMBSTATION_QT_STATIC_BIN`, `EMBSTATION_VSVARS_BAT`).

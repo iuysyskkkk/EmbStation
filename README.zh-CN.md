@@ -24,7 +24,7 @@
 - **GATT 全功能调试、SMP 绑定与链路层参数管理**：支持服务/特征/描述符发现（内置 SIG 标准与 Nordic NUS/DFU、BluFi 等常见厂商 UUID 名称表）、Read / Write / WriteNoResp、CCCD Notify/Indicate 订阅、WinRT 原生 SMP 配对/删绑（独立 `Bonded` 页支持直接扫描在线状态与 `Refresh Bonds`，显示 `LESC` 状态）、实时链路参数观测（**ATT MTU**、**连接间隔**、**Latency**、**Supervision Timeout**、**TX/RX PHY**）与 Windows 间隔预设切换（`Default / Throughput / Balanced / Power`）、一键跳过缓存 **`Refresh GATT`**、断线自动重连及 CSV / JSON 异步导出。
 
 ### 2. 高速串口与原生 J-Link RTT 终端
-- **串口 + 原生 SEGGER J-Link RTT 一体化**：独立后台收发线程，支持 UART / USB-CDC 以及免 Telnet 的原生 J-Link RTT（内置 14,000+ MCU 型号库、自动扫描或指定控制块地址、连接后动态读取与切换 Up/Down 通道，并支持与 Ozone / JLinkGDBServer 双向共存及瞬时总线异常自动恢复）。
+- **串口 + 原生 SEGGER J-Link RTT 一体化**：独立后台收发线程，支持 UART / USB-CDC（实时显示 COM 硬件设备描述、1 s 常驻热插拔断链监测与自动重连）以及免 Telnet 的原生 J-Link RTT（运行时直接从本机 SEGGER `JLink_x64.dll` 动态读取完整 MCU 型号列表、单芯片多套 RTT 历史配置保存、自动扫描或指定控制块地址、连接后动态读取与切换 Up/Down 通道，并支持与 Ozone / JLinkGDBServer 双向共存及瞬时总线异常自动恢复）。
 - **紧凑 ANSI 彩色日志与默认自动落盘**：完整支持 ANSI/VT100 彩色日志渲染、搜索关键字字符级高亮、默认自动保存日志文件、历史/收藏设备备注管理，以及单行输入框 `↑/↓` 历史回溯。
 - **二进制协议与快捷指令**：支持 HEX / ASCII 收发、可配帧空闲断包时间、DTR / RTS 硬件流控、发送自动追加 `CRC16-Modbus` / `CRC16-CCITT` / `Sum8` / `XOR8`、分组快捷指令（`quick-send.json`）与 TXT / CSV / JSON 异步导出。
 
@@ -32,13 +32,11 @@
 - **交互式 OpenSSH 终端**：支持在终端区域直接键入命令、历史主机与别名备注管理、ANSI 彩色渲染与自动保存日志，可与串口/RTT 通过分屏同时使用。
 - **MobaXterm 风格 SFTP 浏览器**：支持路径栏与按钮目录切换、双击进入目录、文件拖拽上传以及直接拖出到 Windows 资源管理器任意位置下载。
 
-### 4. 实时波形示波器（Wave Scope）
-- **8 种数据源接入**：支持 **串口 (UART / USB-CDC)**、**原生 J-Link RTT（与串口/RTT 共享探针会话，可同探针一边看 Ch0 日志一边画 Ch1/Ch2 波形）**、**TCP 客户端 (OpenOCD / RTT Telnet)**、**UDP**、**USB HID**、**USB Raw (WinUSB)**、**本地管道/UDP 推流**，以及内置 **电机 FOC 多通道仿真源**。
-- **模拟 + 逻辑混合与离线录制回放**：支持多采样流、60 FPS 流畅绘图、模拟曲线与数字逻辑/状态轨同屏时间对齐、事件标记线（Marker），以及 `.embcap` / `.csv` 录制保存与回放（CSV 导入自动分组）。
-- **浮动分组、频谱与游标**：
-  - 浮动可自由拖拽与 8 方向缩放的 `Groups` 面板，支持拖拽通道跨分组与一键 **`Auto Group`** 按量级自动分组；
-  - 在浮动 **`Groups`** 面板中右键任意模拟通道，即可打开浮动 **Radix-2 FFT 频谱分析**（支持当前视野或全缓冲加窗频谱与峰值统计）；
-  - 支持 `滚轮` 同时缩放 X/Y（`Ctrl+滚轮` 仅缩放时间轴、`Shift+滚轮` 仅缩放纵轴）、`左键拖拽` 平移、`双击` 复位视野（`Auto Y` + `Follow Live`）、`右键` 单组恢复 `Auto Y`、`Shift+左键` 放置/取消参考锚点游标 **A**（配合悬停十字线实时测 `Δt` 与 `1/|Δt|`，`Shift+右键` 清除），以及参数滑块下发指令与 `.json` 配置导入导出。
+### 4. 实时波形示波器（Wave Scope — GPU 加速多流示波器）
+- **GPU 60 FPS 高性能绘图管线**：基于 Qt Quick `QSGGeometryNode`（Direct3D 11）全 GPU 渲染模拟曲线（`DrawLineStrip`）、数字逻辑轨（`DrawTriangles`）、网格与游标（零 CPU 曲线光栅化）；配合 25/60 FPS 双刷新率 HUD 覆盖层、**逐像素 Min-Max 包络抽稀**（`O(屏幕宽度)` 顶点且 100% 保留窄尖峰）、**16 ms / 64 KB 高频 RX 批合并**、每流 **50,000 点**环形缓冲与无抖动**滞回 Auto-Y**。
+- **8 种数据源接入**：支持 **串口 (`Serial (COM / CDC)`)**、**原生 J-Link RTT（与串口/RTT 共享探针会话）**、**`TCP / RTT Bridge`**、**UDP**、**USB HID**、**USB Bulk (WinUSB)**、**本地管道/UDP 推流** 及内置 **电机 FOC 仿真源**（配置自动记忆）。
+- **模拟 + 逻辑混合与自动录波回放**：模拟/逻辑区游标像素级对齐、轻量丢包刻度与事件标记、断开/退出默认自动保存 `.embcap` 录波，支持 `.embcap` / `.csv` 拖拽离线回放。
+- **灵活布局、FFT 与游标**：支持 1/2 列网格、分组拖拽排序、浮动可缩放 `Groups` 面板与通道跨组拖拽、一键 `Auto Group`（MCU 重发 Schema 时保留自定义分组与配色）、右键 **Radix-2 FFT** 频谱分析、`滚轮 / Ctrl+滚轮 / Shift+滚轮` 缩放、`Shift+左键` 参考游标 **A**（测 `Δt` 与 `1/|Δt|`）、参数滑块下发及 `.json` 配置导入导出。
 
 ### 5. MCU 固件差异比对（BIN / HEX / S19）
 - **跨格式按地址精准比对**：直接拖入两个文件即可对比，支持 **BIN（可自定义基地址）**、**Intel HEX**、**Motorola S19 / S28 / S37** 任意两两跨格式按真实 Flash 地址对齐比对。
@@ -87,8 +85,9 @@
 2. **声明式 JSON 解码器（免编译）**：用 JSON 描述帧头、字段类型与缩放系数即可解析自有私有帧，示例见 [sdk/examples/custom-codec-json/demo_frame_codec.json](sdk/examples/custom-codec-json/demo_frame_codec.json)。
 3. **纯 C-ABI 动态库解码器（DLL 热加载）**：只需实现 [sdk/plugin_c/embstation_codec_api.h](sdk/plugin_c/embstation_codec_api.h)，**不依赖 Qt**，静态单文件版也可直接加载，示例见 [sdk/examples/sample-native-codec/sample_codec.c](sdk/examples/sample-native-codec/sample_codec.c)。
 
-### 2. 侧边栏工具插件开发
-支持通过 `manifest.json` + QML UI + 可选纯 C-ABI 后端（[sdk/plugin_c/embstation_plugin_api.h](sdk/plugin_c/embstation_plugin_api.h)）扩展独立侧边栏工具，可调用宿主剪贴板、文件导出与跨工具波形推送接口。
+### 2. 侧边栏工具插件开发（模块化 C-ABI）
+支持通过 `manifest.json` + QML UI + 可选零 Qt 依赖的纯 C-ABI 动态库后端扩展独立侧边栏工具：核心 ABI 保持稳定（[sdk/plugin_c/emb_plugin_core.h](sdk/plugin_c/emb_plugin_core.h)），按权限通过 `host->query_interface(...)` 动态获取独立版本化的宿主能力接口：
+- `emb.scope`（[emb_scope_api.h](sdk/plugin_c/emb_scope_api.h)）、`emb.ble`（[emb_ble_api.h](sdk/plugin_c/emb_ble_api.h)）、`emb.serial`（[emb_serial_api.h](sdk/plugin_c/emb_serial_api.h)）、`emb.jlink`（[emb_jlink_api.h](sdk/plugin_c/emb_jlink_api.h)）、`emb.ssh`（[emb_ssh_api.h](sdk/plugin_c/emb_ssh_api.h)），以及宿主剪贴板、异步导出与持久化设置。
 - 最小可运行 QML 插件示例：[sdk/examples/sample-qml-tool/](sdk/examples/sample-qml-tool/)
 
 ### 3. 架构文档与目录结构
@@ -118,7 +117,7 @@ EmbStation/
 ├── scripts/                    # 通用自动检测编译、测试、便携打包与静态编译脚本
 ├── releases/static/            # 预编译单文件静态版 EmbStation.exe + SHA256SUMS.txt
 ├── docs/                       # 架构、协议、插件与 MCP 设计文档
-└── tests/unit/                 # Qt Test 自动化单元测试（24 项用例）
+└── tests/unit/                 # Qt Test 自动化单元测试（25 项用例）
 ```
 
 ### 4. 从源码编译、测试与静态打包
@@ -131,7 +130,7 @@ EmbStation/
 # 1. 编译 Release（自动优先选择 MSVC，否则回退 MinGW）
 .\scripts\build.ps1
 
-# 2. 编译并运行全部 24 项单元测试
+# 2. 编译并运行全部 25 项单元测试
 .\scripts\build.ps1 -Test
 
 # 3. 仅运行测试 / 指定 MinGW / 编译并直接启动
@@ -145,7 +144,7 @@ EmbStation/
 # 5. 构建单文件静态 EXE（零 Qt/MSVC DLL 依赖，输出至 releases/static/）
 .\scripts\build-qt-static.ps1             # 每台机器首次运行一次：自动拉取并编译静态 Qt 6
 .\scripts\build-app-static.ps1            # 编译、校验零外部 DLL 依赖并生成 SHA256SUMS.txt
-.\scripts\build.ps1 -Kit static -Test     # 使用静态 Qt 套件运行 24 项单元测试
+.\scripts\build.ps1 -Kit static -Test     # 使用静态 Qt 套件运行 25 项单元测试
 ```
 
 如果本机存在多个 Qt 版本或自定义安装路径，可通过脚本参数（`-QtVersion`、`-QtBin`、`-VsVarsBat`、`-MirrorUrl`）或环境变量（`EMBSTATION_QT_ROOT`、`EMBSTATION_QT_MSVC_BIN`、`EMBSTATION_QT_STATIC_BIN`、`EMBSTATION_VSVARS_BAT`）覆盖。

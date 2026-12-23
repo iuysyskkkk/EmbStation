@@ -221,6 +221,11 @@ bool FirmwareDiffViewModel::loadSide(bool isA, const QString &localPath)
     }
 
     m_statusIsError = false;
+    if (isA)
+        m_fileADirty = false;
+    else
+        m_fileBDirty = false;
+    m_undoStack.clear();
     m_statusMessage = QStringLiteral("Loaded %1 (%2)").arg(QFileInfo(localPath).fileName(), res.formatName);
     runComparisonIfReady();
     emit stateChanged();
@@ -265,7 +270,9 @@ void FirmwareDiffViewModel::swapFiles()
     std::swap(m_fileAFormat, m_fileBFormat);
     std::swap(m_fileABaseAddr, m_fileBBaseAddr);
     std::swap(m_fileAError, m_fileBError);
+    std::swap(m_fileADirty, m_fileBDirty);
     std::swap(m_imageA, m_imageB);
+    m_undoStack.clear();
     runComparisonIfReady();
     emit stateChanged();
 }
@@ -276,6 +283,9 @@ void FirmwareDiffViewModel::clearAll()
     m_fileBPath.clear();
     m_fileAError.clear();
     m_fileBError.clear();
+    m_fileADirty = false;
+    m_fileBDirty = false;
+    m_undoStack.clear();
     m_imageA.clear();
     m_imageB.clear();
     m_model.clear();
@@ -351,4 +361,243 @@ void FirmwareDiffViewModel::copySummary()
     m_statusIsError = false;
     m_statusMessage = QStringLiteral("Summary copied to clipboard");
     emit stateChanged();
+}
+
+void FirmwareDiffViewModel::pushUndoSnapshot()
+{
+    constexpr int kMaxUndo = 30;
+    if (m_undoStack.size() >= kMaxUndo)
+        m_undoStack.removeFirst();
+    EditSnapshot snap;
+    snap.imageA = m_imageA;
+    snap.imageB = m_imageB;
+    snap.dirtyA = m_fileADirty;
+    snap.dirtyB = m_fileBDirty;
+    m_undoStack.push_back(std::move(snap));
+}
+
+bool FirmwareDiffViewModel::patchBytes(int side, const QString &hexAddress, const QString &hexBytes)
+{
+    const bool isA = (side == 0);
+    FirmwareImage &target = isA ? m_imageA : m_imageB;
+    if (target.isEmpty()) {
+        m_statusIsError = true;
+        m_statusMessage = QStringLiteral("Load File %1 before patching").arg(isA ? QStringLiteral("A") : QStringLiteral("B"));
+        emit stateChanged();
+        return false;
+    }
+
+    quint32 addr = 0;
+    if (!FirmwareImage::parseHexAddress(hexAddress, &addr)) {
+        m_statusIsError = true;
+        m_statusMessage = QStringLiteral("Invalid patch address: %1").arg(hexAddress);
+        emit stateChanged();
+        return false;
+    }
+
+    QByteArray patch;
+    QString parseErr;
+    if (!FirmwareImage::parseHexByteString(hexBytes, &patch, &parseErr)) {
+        m_statusIsError = true;
+        m_statusMessage = parseErr;
+        emit stateChanged();
+        return false;
+    }
+
+    pushUndoSnapshot();
+    target.setBytes(addr, patch);
+    if (isA)
+        m_fileADirty = true;
+    else
+        m_fileBDirty = true;
+
+    runComparisonIfReady();
+    m_statusIsError = false;
+    m_statusMessage = QStringLiteral("Patched File %1 @ %2 (%3 byte(s))")
+                          .arg(isA ? QStringLiteral("A") : QStringLiteral("B"),
+                               FirmwareImage::formatAddress(addr))
+                          .arg(patch.size());
+    emit stateChanged();
+    return true;
+}
+
+bool FirmwareDiffViewModel::syncRow(int visibleRow, bool aToB)
+{
+    if (!m_hasComparison)
+        return false;
+    quint32 startAddr = 0;
+    quint32 endAddr = 0;
+    if (!m_model.rowAddressBounds(visibleRow, &startAddr, &endAddr))
+        return false;
+
+    pushUndoSnapshot();
+    if (aToB) {
+        m_imageB.copyRangeFrom(m_imageA, startAddr, endAddr);
+        m_fileBDirty = true;
+    } else {
+        m_imageA.copyRangeFrom(m_imageB, startAddr, endAddr);
+        m_fileADirty = true;
+    }
+
+    runComparisonIfReady();
+    m_statusIsError = false;
+    m_statusMessage = QStringLiteral("Synced row %1 (%2)")
+                          .arg(FirmwareImage::formatAddress(startAddr),
+                               aToB ? QStringLiteral("A → B") : QStringLiteral("B → A"));
+    emit stateChanged();
+    return true;
+}
+
+bool FirmwareDiffViewModel::syncDiffBlock(int visibleRow, bool aToB)
+{
+    if (!m_hasComparison)
+        return false;
+    quint32 startAddr = 0;
+    quint32 endAddr = 0;
+    if (!m_model.diffBlockBoundsForRow(visibleRow, &startAddr, &endAddr)) {
+        m_statusIsError = true;
+        m_statusMessage = QStringLiteral("Selected row has no differences to sync");
+        emit stateChanged();
+        return false;
+    }
+
+    pushUndoSnapshot();
+    if (aToB) {
+        m_imageB.copyRangeFrom(m_imageA, startAddr, endAddr);
+        m_fileBDirty = true;
+    } else {
+        m_imageA.copyRangeFrom(m_imageB, startAddr, endAddr);
+        m_fileADirty = true;
+    }
+
+    runComparisonIfReady();
+    m_statusIsError = false;
+    m_statusMessage = QStringLiteral("Synced diff block %1..%2 (%3)")
+                          .arg(FirmwareImage::formatAddress(startAddr),
+                               FirmwareImage::formatAddress(endAddr),
+                               aToB ? QStringLiteral("A → B") : QStringLiteral("B → A"));
+    emit stateChanged();
+    return true;
+}
+
+bool FirmwareDiffViewModel::syncAllDiffs(bool aToB)
+{
+    if (!m_hasComparison)
+        return false;
+
+    pushUndoSnapshot();
+    if (aToB) {
+        m_imageB.copyAllFrom(m_imageA);
+        m_fileBDirty = true;
+    } else {
+        m_imageA.copyAllFrom(m_imageB);
+        m_fileADirty = true;
+    }
+
+    runComparisonIfReady();
+    m_statusIsError = false;
+    m_statusMessage = QStringLiteral("Synced all bytes (%1) — images are now identical")
+                          .arg(aToB ? QStringLiteral("A → B") : QStringLiteral("B → A"));
+    emit stateChanged();
+    return true;
+}
+
+bool FirmwareDiffViewModel::undoEdit()
+{
+    if (m_undoStack.isEmpty())
+        return false;
+    EditSnapshot snap = m_undoStack.takeLast();
+    m_imageA = std::move(snap.imageA);
+    m_imageB = std::move(snap.imageB);
+    m_fileADirty = snap.dirtyA;
+    m_fileBDirty = snap.dirtyB;
+
+    runComparisonIfReady();
+    m_statusIsError = false;
+    m_statusMessage = QStringLiteral("Undid last firmware edit (%1 remaining)").arg(m_undoStack.size());
+    emit stateChanged();
+    return true;
+}
+
+void FirmwareDiffViewModel::saveSideAs(int side, const QString &formatHint)
+{
+    if (!m_exportService)
+        return;
+    const bool isA = (side == 0);
+    const FirmwareImage &img = isA ? m_imageA : m_imageB;
+    if (img.isEmpty())
+        return;
+
+    const QString srcPath = isA ? m_fileAPath : m_fileBPath;
+    const QFileInfo fi(srcPath);
+    const QString baseName = fi.completeBaseName().isEmpty()
+        ? (isA ? QStringLiteral("firmware_A") : QStringLiteral("firmware_B"))
+        : (fi.completeBaseName() + QStringLiteral("_patched"));
+
+    FirmwareImage::Format targetFmt = FirmwareImage::parseFormatName(formatHint);
+    if (targetFmt == FirmwareImage::Format::Auto)
+        targetFmt = img.detectedFormat();
+
+    QString ext = QStringLiteral("bin");
+    QString pickerHint = QStringLiteral("FIRMWARE_BIN");
+    if (targetFmt == FirmwareImage::Format::IntelHex) {
+        ext = QStringLiteral("hex");
+        pickerHint = QStringLiteral("FIRMWARE_HEX");
+    } else if (targetFmt == FirmwareImage::Format::MotorolaSrec) {
+        ext = QStringLiteral("s19");
+        pickerHint = QStringLiteral("FIRMWARE_S19");
+    }
+
+    const QString outPath = m_exportService->pickSaveFile(
+        QStringLiteral("Save Modified Firmware (File %1)").arg(isA ? QStringLiteral("A") : QStringLiteral("B")),
+        baseName + QLatin1Char('.') + ext,
+        pickerHint,
+        fi.absolutePath());
+    if (outPath.isEmpty())
+        return;
+
+    // Infer output format from chosen file extension if user switched filter in Save dialog
+    const QString outExt = QFileInfo(outPath).suffix().toLower();
+    FirmwareImage::Format saveFmt = targetFmt;
+    if (outExt == QStringLiteral("hex") || outExt == QStringLiteral("ihex") || outExt == QStringLiteral("ihx"))
+        saveFmt = FirmwareImage::Format::IntelHex;
+    else if (outExt == QStringLiteral("s19") || outExt == QStringLiteral("s28")
+             || outExt == QStringLiteral("s37") || outExt == QStringLiteral("srec")
+             || outExt == QStringLiteral("mot"))
+        saveFmt = FirmwareImage::Format::MotorolaSrec;
+    else if (outExt == QStringLiteral("bin"))
+        saveFmt = FirmwareImage::Format::Bin;
+
+    quint32 binBase = img.minAddress();
+    FirmwareImage::parseHexAddress(isA ? m_fileABaseAddr : m_fileBBaseAddr, &binBase);
+
+    QByteArray payload;
+    QString serErr;
+    if (!img.serialize(saveFmt, &payload, &serErr, binBase, 0xFF)) {
+        m_statusIsError = true;
+        m_statusMessage = QStringLiteral("Save failed: %1").arg(serErr);
+        emit stateChanged();
+        return;
+    }
+
+    m_exportService->writeAsync(
+        outPath,
+        [payload]() { return payload; },
+        [this, isA, saveFmt](bool ok, const QString &path, const QString &err) {
+            m_statusIsError = !ok;
+            if (ok) {
+                if (isA)
+                    m_fileADirty = false;
+                else
+                    m_fileBDirty = false;
+                m_statusMessage = QStringLiteral("Saved File %1 (%2) → %3")
+                                      .arg(isA ? QStringLiteral("A") : QStringLiteral("B"),
+                                           FirmwareImage::formatToString(saveFmt),
+                                           path);
+            } else {
+                m_statusMessage = QStringLiteral("Save failed: %1").arg(err);
+            }
+            emit stateChanged();
+        },
+        true /* binaryMode */);
 }

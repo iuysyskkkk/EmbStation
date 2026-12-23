@@ -10,8 +10,15 @@ Page {
 
     property int selectedRow: -1
     property var selectedDetail: ({})
+    property int editSide: 0 // 0 = File A, 1 = File B
 
     background: Rectangle { color: AppleTheme.windowBg }
+
+    Shortcut {
+        sequence: StandardKey.Undo
+        enabled: fwDiff && fwDiff.canUndo
+        onActivated: if (fwDiff) fwDiff.undoEdit()
+    }
 
     // Keep RichText diff highlight palette synchronized with Light / Dark mode
     Binding {
@@ -25,6 +32,8 @@ Page {
             return
         selectedRow = row
         selectedDetail = fwDiff.inspectRow(row)
+        if (selectedDetail.firstDiffAddr)
+            patchAddrField.text = selectedDetail.firstDiffAddr
         diffListView.positionViewAtIndex(row, ListView.Center)
     }
 
@@ -114,6 +123,11 @@ Page {
                         spacing: 6
 
                         AppleBadge { tone: "accent"; text: "A" }
+                        AppleBadge {
+                            visible: fwDiff && fwDiff.fileADirty
+                            tone: "warning"
+                            text: "Modified"
+                        }
 
                         Label {
                             Layout.fillWidth: true
@@ -216,6 +230,17 @@ Page {
                         }
 
                         AppleButton {
+                            visible: fwDiff && fwDiff.fileALoaded
+                            variant: (fwDiff && fwDiff.fileADirty) ? "primary" : "secondary"
+                            implicitHeight: AppleTheme.controlHeight
+                            font.pixelSize: 11
+                            text: (fwDiff && fwDiff.fileADirty) ? "Save A*" : "Save A"
+                            ToolTip.visible: hovered
+                            ToolTip.text: "Save File A as BIN / Intel HEX / Motorola S19"
+                            onClicked: if (fwDiff) fwDiff.saveSideAs(0)
+                        }
+
+                        AppleButton {
                             variant: "secondary"
                             implicitHeight: AppleTheme.controlHeight
                             font.pixelSize: 11
@@ -281,6 +306,11 @@ Page {
                         spacing: 6
 
                         AppleBadge { tone: "success"; text: "B" }
+                        AppleBadge {
+                            visible: fwDiff && fwDiff.fileBDirty
+                            tone: "warning"
+                            text: "Modified"
+                        }
 
                         Label {
                             Layout.fillWidth: true
@@ -380,6 +410,17 @@ Page {
                                     }
                                 }
                             }
+                        }
+
+                        AppleButton {
+                            visible: fwDiff && fwDiff.fileBLoaded
+                            variant: (fwDiff && fwDiff.fileBDirty) ? "primary" : "secondary"
+                            implicitHeight: AppleTheme.controlHeight
+                            font.pixelSize: 11
+                            text: (fwDiff && fwDiff.fileBDirty) ? "Save B*" : "Save B"
+                            ToolTip.visible: hovered
+                            ToolTip.text: "Save File B as BIN / Intel HEX / Motorola S19"
+                            onClicked: if (fwDiff) fwDiff.saveSideAs(1)
                         }
 
                         AppleButton {
@@ -496,6 +537,38 @@ Page {
                             onClicked: {
                                 var r = fwDiff.jumpToAddress(jumpAddrField.text)
                                 if (r >= 0) selectAndScrollTo(r)
+                            }
+                        }
+                    }
+
+                    AppleButton {
+                        variant: "secondary"
+                        text: (fwDiff && fwDiff.undoCount > 0) ? ("Undo (" + fwDiff.undoCount + ")") : "Undo"
+                        ToolTip.visible: hovered
+                        ToolTip.text: "Undo last byte patch or block sync (Ctrl+Z)"
+                        enabled: fwDiff && fwDiff.canUndo
+                        onClicked: if (fwDiff) fwDiff.undoEdit()
+                    }
+
+                    AppleButton {
+                        id: syncAllBtn
+                        variant: "secondary"
+                        text: "Sync All ▾"
+                        ToolTip.visible: hovered && !syncAllMenu.visible
+                        ToolTip.text: "Copy entire firmware image between File A and File B"
+                        enabled: fwDiff && fwDiff.hasComparison && fwDiff.diffRows > 0
+                        onClicked: syncAllMenu.open()
+
+                        Menu {
+                            id: syncAllMenu
+                            y: parent.height + 4
+                            MenuItem {
+                                text: "Sync All: A → B (overwrite File B)"
+                                onTriggered: if (fwDiff) fwDiff.syncAllDiffs(true)
+                            }
+                            MenuItem {
+                                text: "Sync All: B → A (overwrite File A)"
+                                onTriggered: if (fwDiff) fwDiff.syncAllDiffs(false)
                             }
                         }
                     }
@@ -728,7 +801,11 @@ Page {
                                         anchors.fill: parent
                                         onClicked: {
                                             fwDiffPage.selectedRow = index
-                                            if (fwDiff) fwDiffPage.selectedDetail = fwDiff.inspectRow(index)
+                                            if (fwDiff) {
+                                                fwDiffPage.selectedDetail = fwDiff.inspectRow(index)
+                                                if (fwDiffPage.selectedDetail.firstDiffAddr)
+                                                    patchAddrField.text = fwDiffPage.selectedDetail.firstDiffAddr
+                                            }
                                         }
                                     }
 
@@ -821,45 +898,177 @@ Page {
                     }
                 }
 
-                // Bottom Row Inspector Footer
+                // Bottom Row Inspector + Block Sync & Inline Hex Patcher Footer
                 Rectangle {
                     Layout.fillWidth: true
-                    Layout.preferredHeight: 28
+                    Layout.preferredHeight: inspectorCol.implicitHeight + 12
                     radius: AppleTheme.radiusSm
                     color: AppleTheme.surfaceSubtle
+                    border.width: 1
+                    border.color: AppleTheme.hairline
                     visible: fwDiff && fwDiff.hasComparison
 
-                    RowLayout {
+                    ColumnLayout {
+                        id: inspectorCol
                         anchors.fill: parent
                         anchors.leftMargin: 10
                         anchors.rightMargin: 10
-                        spacing: 12
+                        anchors.topMargin: 6
+                        anchors.bottomMargin: 6
+                        spacing: 6
 
-                        Label {
-                            font.family: AppleTheme.fontMono
-                            font.pixelSize: 11
-                            font.bold: true
-                            color: AppleTheme.accent
-                            text: selectedDetail.address ? selectedDetail.address : "Click any row to inspect byte-level diffs"
-                        }
-
-                        Label {
-                            visible: !!selectedDetail.address
-                            font.family: AppleTheme.fontMono
-                            font.pixelSize: 11
-                            color: AppleTheme.textSecondary
-                            text: "u32[0] (" + (selectedDetail.endianLabel || "LE") + "): "
-                                  + (selectedDetail.leftWord0 || "—") + " → " + (selectedDetail.rightWord0 || "—")
-                        }
-
-                        Label {
+                        RowLayout {
                             Layout.fillWidth: true
-                            visible: !!selectedDetail.diffList
-                            font.family: AppleTheme.fontMono
-                            font.pixelSize: 11
-                            color: AppleTheme.textPrimary
-                            elide: Text.ElideRight
-                            text: selectedDetail.diffList || ""
+                            spacing: 10
+
+                            Label {
+                                font.family: AppleTheme.fontMono
+                                font.pixelSize: 11
+                                font.bold: true
+                                color: AppleTheme.accent
+                                text: selectedDetail.address ? selectedDetail.address : "Click any row to inspect, sync diff blocks, or patch bytes"
+                            }
+
+                            Label {
+                                visible: !!selectedDetail.address
+                                font.family: AppleTheme.fontMono
+                                font.pixelSize: 11
+                                color: AppleTheme.textSecondary
+                                text: "u32[0] (" + (selectedDetail.endianLabel || "LE") + "): "
+                                      + (selectedDetail.leftWord0 || "—") + " → " + (selectedDetail.rightWord0 || "—")
+                            }
+
+                            Label {
+                                Layout.fillWidth: true
+                                visible: !!selectedDetail.diffList
+                                font.family: AppleTheme.fontMono
+                                font.pixelSize: 11
+                                color: AppleTheme.textPrimary
+                                elide: Text.ElideRight
+                                text: selectedDetail.diffList || ""
+                            }
+
+                            // Row / Diff-Block Synchronization Actions
+                            Row {
+                                visible: fwDiffPage.selectedRow >= 0
+                                spacing: 4
+
+                                AppleButton {
+                                    variant: "secondary"
+                                    implicitHeight: 24
+                                    font.pixelSize: 11
+                                    text: "Block A → B"
+                                    enabled: !!selectedDetail.hasDiff
+                                    ToolTip.visible: hovered
+                                    ToolTip.text: selectedDetail.blockStartAddr
+                                                  ? ("Sync contiguous diff block " + selectedDetail.blockStartAddr + ".." + selectedDetail.blockEndAddr + " from A to B")
+                                                  : "Select a differing row to sync its diff block"
+                                    onClicked: if (fwDiff) fwDiff.syncDiffBlock(fwDiffPage.selectedRow, true)
+                                }
+                                AppleButton {
+                                    variant: "secondary"
+                                    implicitHeight: 24
+                                    font.pixelSize: 11
+                                    text: "Block B → A"
+                                    enabled: !!selectedDetail.hasDiff
+                                    ToolTip.visible: hovered
+                                    ToolTip.text: selectedDetail.blockStartAddr
+                                                  ? ("Sync contiguous diff block " + selectedDetail.blockStartAddr + ".." + selectedDetail.blockEndAddr + " from B to A")
+                                                  : "Select a differing row to sync its diff block"
+                                    onClicked: if (fwDiff) fwDiff.syncDiffBlock(fwDiffPage.selectedRow, false)
+                                }
+                                AppleButton {
+                                    variant: "secondary"
+                                    implicitHeight: 24
+                                    font.pixelSize: 11
+                                    text: "Row A → B"
+                                    ToolTip.visible: hovered
+                                    ToolTip.text: "Copy this 16-byte row from File A to File B"
+                                    onClicked: if (fwDiff) fwDiff.syncRow(fwDiffPage.selectedRow, true)
+                                }
+                                AppleButton {
+                                    variant: "secondary"
+                                    implicitHeight: 24
+                                    font.pixelSize: 11
+                                    text: "Row B → A"
+                                    ToolTip.visible: hovered
+                                    ToolTip.text: "Copy this 16-byte row from File B to File A"
+                                    onClicked: if (fwDiff) fwDiff.syncRow(fwDiffPage.selectedRow, false)
+                                }
+                            }
+                        }
+
+                        // Compact Inline Hex Patch Bar
+                        RowLayout {
+                            Layout.fillWidth: true
+                            visible: fwDiffPage.selectedRow >= 0
+                            spacing: 6
+
+                            Label {
+                                text: "Edit"
+                                font.pixelSize: 11
+                                font.weight: Font.Medium
+                                color: AppleTheme.textSecondary
+                            }
+
+                            AppleSegmentedControl {
+                                model: ["File A", "File B"]
+                                currentIndex: fwDiffPage.editSide
+                                onCurrentIndexChanged: fwDiffPage.editSide = currentIndex
+                            }
+
+                            Label {
+                                text: "Addr"
+                                font.pixelSize: 11
+                                color: AppleTheme.textSecondary
+                            }
+
+                            AppleTextField {
+                                id: patchAddrField
+                                Layout.preferredWidth: 112
+                                implicitHeight: 26
+                                font.family: AppleTheme.fontMono
+                                font.pixelSize: 11
+                                placeholderText: "0x08000000"
+                            }
+
+                            Label {
+                                text: "Hex Bytes"
+                                font.pixelSize: 11
+                                color: AppleTheme.textSecondary
+                            }
+
+                            AppleTextField {
+                                id: patchHexField
+                                Layout.fillWidth: true
+                                implicitHeight: 26
+                                font.family: AppleTheme.fontMono
+                                font.pixelSize: 11
+                                placeholderText: {
+                                    var cur = fwDiffPage.editSide === 0
+                                        ? (selectedDetail.leftFirstByte || "")
+                                        : (selectedDetail.rightFirstByte || "")
+                                    return cur !== ""
+                                        ? ("e.g. " + cur + " or DE AD BE EF")
+                                        : "e.g. DE AD BE EF"
+                                }
+                                onAccepted: {
+                                    if (fwDiff && fwDiff.patchBytes(fwDiffPage.editSide, patchAddrField.text, text))
+                                        text = ""
+                                }
+                            }
+
+                            AppleButton {
+                                variant: "primary"
+                                implicitHeight: 26
+                                font.pixelSize: 11
+                                text: "Patch"
+                                enabled: patchAddrField.text.trim() !== "" && patchHexField.text.trim() !== ""
+                                onClicked: {
+                                    if (fwDiff && fwDiff.patchBytes(fwDiffPage.editSide, patchAddrField.text, patchHexField.text))
+                                        patchHexField.text = ""
+                                }
+                            }
                         }
                     }
                 }

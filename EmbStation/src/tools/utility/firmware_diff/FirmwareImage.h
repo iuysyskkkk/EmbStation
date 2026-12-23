@@ -57,7 +57,23 @@ public:
     // Collects all 16-byte-aligned row base addresses covered by this image.
     void collectAlignedRows(QVector<quint32> &outRows) const;
 
+    // In-memory editing & cross-image synchronization
+    void setByte(quint32 address, quint8 value);
+    void setBytes(quint32 address, const QByteArray &bytes);
+    void removeRange(quint32 startAddr, quint32 endAddrInclusive);
+    void copyRangeFrom(const FirmwareImage &src, quint32 startAddr, quint32 endAddrInclusive);
+    void copyAllFrom(const FirmwareImage &src);
+
+    // Lossless serialization back to MCU firmware formats
+    bool serialize(Format fmt, QByteArray *outBytes, QString *outError = nullptr,
+                   quint32 binBaseAddress = 0, quint8 fillByte = 0xFF) const;
+    bool serializeToBin(QByteArray *outBytes, QString *outError = nullptr,
+                        quint32 baseAddress = 0, quint8 fillByte = 0xFF) const;
+    QByteArray serializeToIntelHex() const;
+    QByteArray serializeToSrec() const;
+
     static bool parseHexAddress(const QString &text, quint32 *outAddress);
+    static bool parseHexByteString(const QString &hexText, QByteArray *outBytes, QString *outError = nullptr);
     static QString formatAddress(quint32 address);
     static Format parseFormatName(const QString &name);
     static QString formatToString(Format fmt);
@@ -68,6 +84,7 @@ private:
     LoadResult parseBin(const QByteArray &raw, quint32 baseAddress);
 
     void addChunk(quint32 address, const char *bytes, int len);
+    void eraseRangeNoFinalize(quint32 startAddr, quint32 endAddrInclusive);
     void finalizeSegments();
 
     static Format detectFormat(const QByteArray &raw, const QString &fileNameHint);

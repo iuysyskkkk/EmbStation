@@ -1853,6 +1853,29 @@ ApplicationWindow {
 
                     RowLayout {
                         Layout.fillWidth: true
+                        spacing: 10
+                        Label {
+                            text: "Auto-Start"
+                            font.pixelSize: 12
+                            font.weight: Font.Medium
+                            color: AppleTheme.textPrimary
+                            Layout.preferredWidth: 96
+                        }
+                        AppleSwitch {
+                            checked: mcpServer ? mcpServer.autoStart : true
+                            onToggled: if (mcpServer) mcpServer.autoStart = checked
+                        }
+                        Label {
+                            Layout.fillWidth: true
+                            text: "Start automatically in Read-Only mode on app launch (auto-picks next free port if busy)"
+                            font.pixelSize: 11
+                            color: AppleTheme.textSecondary
+                            elide: Text.ElideRight
+                        }
+                    }
+
+                    RowLayout {
+                        Layout.fillWidth: true
                         spacing: 8
                         Label {
                             text: "Endpoint"

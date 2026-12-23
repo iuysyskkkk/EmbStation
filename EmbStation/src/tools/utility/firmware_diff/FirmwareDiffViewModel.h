@@ -44,6 +44,10 @@ class FirmwareDiffViewModel : public QObject
     Q_PROPERTY(QString identicalPercentText READ identicalPercentText NOTIFY stateChanged)
     Q_PROPERTY(QString statusMessage READ statusMessage NOTIFY stateChanged)
     Q_PROPERTY(bool statusIsError READ statusIsError NOTIFY stateChanged)
+    Q_PROPERTY(bool fileADirty READ fileADirty NOTIFY stateChanged)
+    Q_PROPERTY(bool fileBDirty READ fileBDirty NOTIFY stateChanged)
+    Q_PROPERTY(bool canUndo READ canUndo NOTIFY stateChanged)
+    Q_PROPERTY(int undoCount READ undoCount NOTIFY stateChanged)
 
 public:
     explicit FirmwareDiffViewModel(ExportService *exportService,
@@ -85,6 +89,10 @@ public:
     QString identicalPercentText() const;
     QString statusMessage() const { return m_statusMessage; }
     bool statusIsError() const { return m_statusIsError; }
+    bool fileADirty() const { return m_fileADirty; }
+    bool fileBDirty() const { return m_fileBDirty; }
+    bool canUndo() const { return !m_undoStack.isEmpty(); }
+    int undoCount() const { return m_undoStack.size(); }
 
     Q_INVOKABLE void pickFileA();
     Q_INVOKABLE void pickFileB();
@@ -101,6 +109,14 @@ public:
     Q_INVOKABLE void exportDiffReport();
     Q_INVOKABLE void copySummary();
 
+    // Editing, block/row/full synchronization, Undo & Save modified firmware
+    Q_INVOKABLE bool patchBytes(int side, const QString &hexAddress, const QString &hexBytes);
+    Q_INVOKABLE bool syncRow(int visibleRow, bool aToB);
+    Q_INVOKABLE bool syncDiffBlock(int visibleRow, bool aToB);
+    Q_INVOKABLE bool syncAllDiffs(bool aToB);
+    Q_INVOKABLE bool undoEdit();
+    Q_INVOKABLE void saveSideAs(int side, const QString &formatHint = QStringLiteral("Auto"));
+
 signals:
     void stateChanged();
 
@@ -109,6 +125,14 @@ private:
     static QString formatImageSummary(const FirmwareImage &img);
     bool loadSide(bool isA, const QString &localPath);
     void runComparisonIfReady();
+    void pushUndoSnapshot();
+
+    struct EditSnapshot {
+        FirmwareImage imageA;
+        FirmwareImage imageB;
+        bool dirtyA = false;
+        bool dirtyB = false;
+    };
 
     ExportService *m_exportService = nullptr;
     ClipboardHelper *m_clipboard = nullptr;
@@ -116,16 +140,19 @@ private:
     FirmwareImage m_imageA;
     FirmwareImage m_imageB;
     FirmwareDiffStats m_stats;
+    QVector<EditSnapshot> m_undoStack;
 
     QString m_fileAPath;
     QString m_fileAFormat = QStringLiteral("Auto");
     QString m_fileABaseAddr = QStringLiteral("0x00000000");
     QString m_fileAError;
+    bool m_fileADirty = false;
 
     QString m_fileBPath;
     QString m_fileBFormat = QStringLiteral("Auto");
     QString m_fileBBaseAddr = QStringLiteral("0x00000000");
     QString m_fileBError;
+    bool m_fileBDirty = false;
 
     bool m_hasComparison = false;
     QString m_statusMessage;

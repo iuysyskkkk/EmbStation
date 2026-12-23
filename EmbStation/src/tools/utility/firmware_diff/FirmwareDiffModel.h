@@ -72,6 +72,10 @@ public:
     // Inspection details for a clicked visible row
     QVariantMap rowDetail(int visibleRow) const;
 
+    // Address range helpers for row / contiguous diff-block sync
+    bool rowAddressBounds(int visibleRow, quint32 *outStartAddr, quint32 *outEndAddr) const;
+    bool diffBlockBoundsForRow(int visibleRow, quint32 *outStartAddr, quint32 *outEndAddr) const;
+
     // Export report builders (called on background thread via ExportService::writeAsync)
     QByteArray buildTextReport(const QString &leftLabel, const QString &rightLabel,
                                const FirmwareDiffStats &stats) const;

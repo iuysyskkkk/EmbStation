@@ -224,6 +224,24 @@ QString ExportService::pickSaveFile(const QString &title,
             L"All Files (*.*)\0*.*\0\0";
         filterIdx = 1;
         defExt = L"embcap";
+    } else if (fmt == QStringLiteral("FIRMWARE_BIN") || fmt == QStringLiteral("FIRMWARE_HEX")
+               || fmt == QStringLiteral("FIRMWARE_S19") || fmt == QStringLiteral("HEX")
+               || fmt == QStringLiteral("S19")) {
+        filterStr =
+            L"Binary Files (*.bin)\0*.bin\0"
+            L"Intel HEX (*.hex)\0*.hex\0"
+            L"Motorola S-Record (*.s19;*.srec;*.mot)\0*.s19;*.srec;*.mot\0"
+            L"All Files (*.*)\0*.*\0\0";
+        if (fmt == QStringLiteral("FIRMWARE_HEX") || fmt == QStringLiteral("HEX")) {
+            filterIdx = 2;
+            defExt = L"hex";
+        } else if (fmt == QStringLiteral("FIRMWARE_S19") || fmt == QStringLiteral("S19")) {
+            filterIdx = 3;
+            defExt = L"s19";
+        } else {
+            filterIdx = 1;
+            defExt = L"bin";
+        }
     } else if (fmt == QStringLiteral("BIN")) {
         filterStr =
             L"Binary Files (*.bin)\0*.bin\0"
@@ -453,9 +471,10 @@ QString ExportService::resolveFilePath(const QString &targetPath,
 
 void ExportService::writeAsync(const QString &filePath,
                                ContentBuilder builder,
-                               CompletionCallback onDone)
+                               CompletionCallback onDone,
+                               bool binaryMode)
 {
-    QThread *worker = QThread::create([this, filePath, builder = std::move(builder), onDone = std::move(onDone)]() {
+    QThread *worker = QThread::create([this, filePath, builder = std::move(builder), onDone = std::move(onDone), binaryMode]() {
         QFileInfo info(filePath);
         QDir dir = info.absoluteDir();
         QString errMsg;
@@ -466,10 +485,13 @@ void ExportService::writeAsync(const QString &filePath,
         } else {
             const QByteArray payload = builder ? builder() : QByteArray();
             QFile file(filePath);
-            if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text)) {
+            const QIODevice::OpenMode mode = binaryMode
+                ? (QIODevice::WriteOnly | QIODevice::Truncate)
+                : (QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text);
+            if (!file.open(mode)) {
                 errMsg = file.errorString();
             } else {
-                ok = (file.write(payload) >= 0);
+                ok = (file.write(payload) == payload.size());
                 file.close();
                 if (!ok)
                     errMsg = QStringLiteral("Failed to write export file");

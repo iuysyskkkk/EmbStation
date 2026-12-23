@@ -57,7 +57,8 @@ public:
 
     void writeAsync(const QString &filePath,
                     ContentBuilder builder,
-                    CompletionCallback onDone);
+                    CompletionCallback onDone,
+                    bool binaryMode = false);
 
 signals:
     void configChanged();

@@ -15,7 +15,7 @@ Use this skill to interact with a running **EmbStation** instance over its built
 
 ## 1. Prerequisites & Connection Discovery
 
-1. EmbStation must be running with **`AI MCP`** switched **ON** in the top bar (`AI · RO` for Read-Only, or `AI · R/W` for Read + Hardware Write).
+1. EmbStation starts **`AI MCP`** automatically in **Read-Only** mode (`AI · RO`) on launch (if port `27182` is busy, it automatically falls back to the next free localhost port). Switch to **`Read + Hardware Write`** (`AI · R/W`) only when write tools are needed.
 2. While running, EmbStation writes its live endpoint and token to:
    - `%LOCALAPPDATA%\EmbStation\mcp.json` (`url`, `port`, `token`, `permissionMode`).
 3. **Two ways to invoke EmbStation tools**:
@@ -30,7 +30,7 @@ Use this skill to interact with a running **EmbStation** instance over its built
 
 ## 2. Safety & Hardware Protection Rules
 
-- **Default is Read-Only (`AI · RO`)**: Never ask the user to enable `Read + Hardware Write` unless a hardware write action (`serial_open`, `serial_close`, `serial_send`, `ble_connect`, `ble_disconnect`, `ble_write_char`, `scope_send_command`) is explicitly needed for the user's request.
+- **Default is Read-Only (`AI · RO`)**: Never ask the user to enable `Read + Hardware Write` unless a hardware write action (`serial_open`, `serial_close`, `serial_send`, `rtt_open`, `rtt_set_channels`, `ble_connect`, `ble_disconnect`, `ble_write_char`, `ble_subscribe`, `ble_bond`, `ssh_send_command`, `scope_send_command`, `scope_control`) is explicitly needed for the user's request.
 - If a write tool returns `Blocked by EmbStation Read-Only safety policy`, stop and ask the user to switch **Safety Policy** to **`Read + Hardware Write`** in EmbStation's top-bar `AI MCP` panel (and confirm the exact payload/command first if it affects actuators, motors, or flash memory).
 - Always prefer **summarized / bounded queries** (`scope_get_stats`, `serial_read_logs` with `limit`, `ble_get_devices` with `name_filter`/`rssi_min`) rather than dumping huge raw buffers.
 
@@ -82,11 +82,15 @@ Use this skill to interact with a running **EmbStation** instance over its built
 | `app_switch_tool` | RO | `tool_id` (`ble`/`serial`/`ssh`/`wave-scope`/`protocol-lab`/`firmware-diff`/`crypto-lab`/plugin ID), `as_split` |
 | `serial_list_ports` / `serial_read_logs` | RO | `limit`, `tag` (`RX`/`TX`/`ERR`/`INFO`; covers UART & active J-Link RTT logs) |
 | `serial_open` / `serial_close` / `serial_send` | **R/W** | `port`, `baud_rate`; `data`, `as_hex`, `newline`, `checksum` |
+| `rtt_list_channels` | RO | *(none — reports active J-Link RTT up/down channels & target MCU)* |
+| `rtt_open` / `rtt_set_channels` | **R/W** | `device`, `interface`, `speed_khz`, `up_channel`, `down_channel` |
 | `ble_scan_start` / `ble_scan_stop` / `ble_get_devices` | RO | `name_filter`, `rssi_min`, `limit` |
-| `ble_get_gatt` / `ble_read_char` | RO | `node_key`, `node_type` |
-| `ble_connect` / `ble_disconnect` / `ble_write_char` | **R/W** | `address`; `node_key`, `data`, `format`, `with_response` |
-| `scope_get_channels` / `scope_get_stats` / `scope_push_marker` / `scope_auto_group` | RO | `window_sec`; `label`, `level` |
-| `scope_send_command` | **R/W** | `data`, `as_hex` |
+| `ble_get_gatt` / `ble_read_char` / `ble_get_link_info` / `ble_refresh_gatt` | RO | `node_key`, `node_type` |
+| `ble_connect` / `ble_disconnect` / `ble_write_char` / `ble_subscribe` / `ble_bond` | **R/W** | `address`; `node_key`, `data`, `format`, `with_response`; `mode` (`none`/`notify`/`indicate`); `action` (`pair`/`unpair`) |
+| `ssh_status` / `ssh_read_logs` / `sftp_list_dir` | RO | `limit`, `path` |
+| `ssh_send_command` | **R/W** | `command`, `append_newline` |
+| `scope_get_channels` / `scope_get_stats` / `scope_get_fft` / `scope_push_marker` / `scope_auto_group` / `scope_save_capture` | RO | `window_sec`; `channel`, `window_size`; `label`, `level`; `path`, `format` (`embcap`/`csv`) |
+| `scope_send_command` / `scope_control` | **R/W** | `data`, `as_hex`; `action` (`pause`/`resume`/`clear`/`reset_view`) |
 | `diff_compare_files` | RO | `file_a`, `file_b`, `base_a`, `base_b`, `width`, `endian`, `max_diffs` |
 | `protocol_crc` / `crypto_hash` | RO | `data`, `as_hex` |
 

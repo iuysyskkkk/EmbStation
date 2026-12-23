@@ -5,7 +5,9 @@
 #include <QCryptographicHash>
 #include <QFile>
 #include <QFileInfo>
+#include <QRegularExpression>
 #include <algorithm>
+#include <cstring>
 #include <map>
 
 namespace {
@@ -443,8 +445,14 @@ void FirmwareImage::addChunk(quint32 address, const char *bytes, int len)
 
 void FirmwareImage::finalizeSegments()
 {
-    if (m_segments.isEmpty())
+    if (m_segments.isEmpty()) {
+        m_minAddress = 0;
+        m_maxAddress = 0;
+        m_totalBytes = 0;
+        m_crc32 = 0;
+        m_sha256Hex.clear();
         return;
+    }
 
     // Sort segments by baseAddress and merge contiguous/overlapping chunks
     std::stable_sort(m_segments.begin(), m_segments.end(), [](const Segment &a, const Segment &b) {
@@ -528,5 +536,364 @@ void FirmwareImage::collectAlignedRows(QVector<quint32> &outRows) const
         const quint32 endRow = static_cast<quint32>(endAddr & ~0xFULL);
         for (quint64 r = startRow; r <= endRow; r += 16)
             outRows.push_back(static_cast<quint32>(r));
+    }
+}
+
+void FirmwareImage::eraseRangeNoFinalize(quint32 startAddr, quint32 endAddrInclusive)
+{
+    if (m_segments.isEmpty() || startAddr > endAddrInclusive)
+        return;
+
+    const quint64 delStart = static_cast<quint64>(startAddr);
+    const quint64 delEndExcl = static_cast<quint64>(endAddrInclusive) + 1ULL;
+
+    QVector<Segment> updated;
+    updated.reserve(m_segments.size() + 1);
+
+    for (const Segment &seg : std::as_const(m_segments)) {
+        if (seg.data.isEmpty())
+            continue;
+        const quint64 segStart = static_cast<quint64>(seg.baseAddress);
+        const quint64 segEndExcl = seg.endAddress();
+
+        if (segEndExcl <= delStart || segStart >= delEndExcl) {
+            updated.push_back(seg);
+            continue;
+        }
+        if (segStart < delStart) {
+            Segment prefix;
+            prefix.baseAddress = seg.baseAddress;
+            prefix.data = seg.data.left(static_cast<int>(delStart - segStart));
+            if (!prefix.data.isEmpty())
+                updated.push_back(std::move(prefix));
+        }
+        if (segEndExcl > delEndExcl) {
+            Segment suffix;
+            suffix.baseAddress = static_cast<quint32>(delEndExcl);
+            const int cutOffset = static_cast<int>(delEndExcl - segStart);
+            suffix.data = seg.data.mid(cutOffset);
+            if (!suffix.data.isEmpty())
+                updated.push_back(std::move(suffix));
+        }
+    }
+
+    m_segments = std::move(updated);
+}
+
+void FirmwareImage::removeRange(quint32 startAddr, quint32 endAddrInclusive)
+{
+    eraseRangeNoFinalize(startAddr, endAddrInclusive);
+    finalizeSegments();
+}
+
+void FirmwareImage::setByte(quint32 address, quint8 value)
+{
+    const char ch = static_cast<char>(value);
+    setBytes(address, QByteArray(&ch, 1));
+}
+
+void FirmwareImage::setBytes(quint32 address, const QByteArray &bytes)
+{
+    if (bytes.isEmpty())
+        return;
+
+    const quint64 maxLen64 = (0x100000000ULL - static_cast<quint64>(address));
+    const int clampedLen = static_cast<int>(qMin<quint64>(static_cast<quint64>(bytes.size()), maxLen64));
+    if (clampedLen <= 0)
+        return;
+
+    const quint32 endAddr = static_cast<quint32>(static_cast<quint64>(address) + static_cast<quint64>(clampedLen) - 1ULL);
+    eraseRangeNoFinalize(address, endAddr);
+
+    Segment seg;
+    seg.baseAddress = address;
+    seg.data = (clampedLen == bytes.size()) ? bytes : bytes.left(clampedLen);
+    m_segments.push_back(std::move(seg));
+    finalizeSegments();
+}
+
+void FirmwareImage::copyRangeFrom(const FirmwareImage &src, quint32 startAddr, quint32 endAddrInclusive)
+{
+    if (startAddr > endAddrInclusive)
+        return;
+
+    eraseRangeNoFinalize(startAddr, endAddrInclusive);
+
+    const quint64 rngStart = static_cast<quint64>(startAddr);
+    const quint64 rngEndExcl = static_cast<quint64>(endAddrInclusive) + 1ULL;
+
+    for (const Segment &seg : src.m_segments) {
+        if (seg.data.isEmpty())
+            continue;
+        const quint64 segStart = static_cast<quint64>(seg.baseAddress);
+        const quint64 segEndExcl = seg.endAddress();
+        if (segEndExcl <= rngStart || segStart >= rngEndExcl)
+            continue;
+
+        const quint64 ovStart = qMax(segStart, rngStart);
+        const quint64 ovEndExcl = qMin(segEndExcl, rngEndExcl);
+        if (ovEndExcl <= ovStart)
+            continue;
+
+        Segment copy;
+        copy.baseAddress = static_cast<quint32>(ovStart);
+        copy.data = seg.data.mid(static_cast<int>(ovStart - segStart), static_cast<int>(ovEndExcl - ovStart));
+        m_segments.push_back(std::move(copy));
+    }
+
+    finalizeSegments();
+}
+
+void FirmwareImage::copyAllFrom(const FirmwareImage &src)
+{
+    m_segments = src.m_segments;
+    finalizeSegments();
+}
+
+bool FirmwareImage::parseHexByteString(const QString &hexText, QByteArray *outBytes, QString *outError)
+{
+    if (!outBytes)
+        return false;
+    outBytes->clear();
+
+    QString cleaned = hexText.trimmed();
+    if (cleaned.isEmpty()) {
+        if (outError)
+            *outError = QStringLiteral("Hex bytes cannot be empty");
+        return false;
+    }
+
+    // Support space/comma/semicolon-separated tokens (with optional 0x prefix) or continuous hex string
+    QString compact;
+    compact.reserve(cleaned.size());
+    const QStringList tokens = cleaned.split(QRegularExpression(QStringLiteral("[\\s,;:-]+")), Qt::SkipEmptyParts);
+    for (QString tok : tokens) {
+        if (tok.startsWith(QStringLiteral("0x"), Qt::CaseInsensitive))
+            tok = tok.mid(2);
+        if (tok.isEmpty())
+            continue;
+        if (tok.size() == 1 && tokens.size() > 1)
+            tok.prepend(QLatin1Char('0'));
+        compact.append(tok);
+    }
+
+    if (compact.isEmpty() || (compact.size() % 2) != 0) {
+        if (outError)
+            *outError = QStringLiteral("Hex input must contain an even number of hex digits (e.g. 'DE AD BE EF')");
+        return false;
+    }
+
+    QByteArray parsed;
+    parsed.reserve(compact.size() / 2);
+    for (int i = 0; i < compact.size(); i += 2) {
+        bool ok = false;
+        const int v = compact.mid(i, 2).toInt(&ok, 16);
+        if (!ok || v < 0 || v > 255) {
+            if (outError)
+                *outError = QStringLiteral("Invalid hex byte '%1'").arg(compact.mid(i, 2));
+            return false;
+        }
+        parsed.append(static_cast<char>(v));
+    }
+
+    *outBytes = std::move(parsed);
+    return true;
+}
+
+bool FirmwareImage::serializeToBin(QByteArray *outBytes, QString *outError,
+                                   quint32 baseAddress, quint8 fillByte) const
+{
+    if (!outBytes)
+        return false;
+    outBytes->clear();
+
+    if (m_segments.isEmpty()) {
+        if (outError)
+            *outError = QStringLiteral("Firmware image is empty");
+        return false;
+    }
+
+    quint32 startAddr = m_minAddress;
+    if (baseAddress < m_minAddress) {
+        const quint64 spanWithBase = static_cast<quint64>(m_maxAddress) - static_cast<quint64>(baseAddress) + 1ULL;
+        if (spanWithBase <= 64ULL * 1024ULL * 1024ULL)
+            startAddr = baseAddress;
+    }
+
+    const quint64 span = static_cast<quint64>(m_maxAddress) - static_cast<quint64>(startAddr) + 1ULL;
+    constexpr quint64 kMaxFlatBinBytes = 64ULL * 1024ULL * 1024ULL;
+    if (span == 0 || span > kMaxFlatBinBytes) {
+        if (outError) {
+            *outError = QStringLiteral("Address span (%1 bytes) is too large for flat BIN export; save as Intel HEX or Motorola S19 instead.")
+                            .arg(span);
+        }
+        return false;
+    }
+
+    QByteArray flat(static_cast<int>(span), static_cast<char>(fillByte));
+    for (const Segment &seg : m_segments) {
+        const quint64 off = static_cast<quint64>(seg.baseAddress) - static_cast<quint64>(startAddr);
+        memcpy(flat.data() + off, seg.data.constData(), static_cast<size_t>(seg.data.size()));
+    }
+    *outBytes = std::move(flat);
+    return true;
+}
+
+QByteArray FirmwareImage::serializeToIntelHex() const
+{
+    static const char kHex[] = "0123456789ABCDEF";
+    auto appendHexByte = [](QByteArray &dst, quint8 b) {
+        dst.append(kHex[(b >> 4) & 0x0F]);
+        dst.append(kHex[b & 0x0F]);
+    };
+
+    QByteArray out;
+    out.reserve(static_cast<int>(m_totalBytes * 3 + 256));
+
+    quint32 currentUpper16 = 0xFFFFFFFFu;
+    for (const Segment &seg : m_segments) {
+        int pos = 0;
+        while (pos < seg.data.size()) {
+            const quint32 addr = seg.baseAddress + static_cast<quint32>(pos);
+            const quint32 upper16 = (addr >> 16) & 0xFFFFu;
+            const quint32 low16 = addr & 0xFFFFu;
+
+            if (upper16 != currentUpper16) {
+                currentUpper16 = upper16;
+                const quint8 hi = static_cast<quint8>((upper16 >> 8) & 0xFFu);
+                const quint8 lo = static_cast<quint8>(upper16 & 0xFFu);
+                const quint8 sum = static_cast<quint8>(0x02u + 0x00u + 0x00u + 0x04u + hi + lo);
+                const quint8 cksum = static_cast<quint8>((~sum + 1u) & 0xFFu);
+                out.append(":02000004");
+                appendHexByte(out, hi);
+                appendHexByte(out, lo);
+                appendHexByte(out, cksum);
+                out.append("\r\n");
+            }
+
+            const int untilBoundary = static_cast<int>(0x10000u - low16);
+            const int chunkLen = qMin(16, qMin(seg.data.size() - pos, untilBoundary));
+
+            quint8 sum = static_cast<quint8>(chunkLen);
+            const quint8 addrHi = static_cast<quint8>((low16 >> 8) & 0xFFu);
+            const quint8 addrLo = static_cast<quint8>(low16 & 0xFFu);
+            sum = static_cast<quint8>(sum + addrHi + addrLo + 0x00u);
+
+            out.append(':');
+            appendHexByte(out, static_cast<quint8>(chunkLen));
+            appendHexByte(out, addrHi);
+            appendHexByte(out, addrLo);
+            appendHexByte(out, 0x00u);
+
+            for (int i = 0; i < chunkLen; ++i) {
+                const quint8 b = static_cast<quint8>(seg.data.at(pos + i));
+                sum = static_cast<quint8>(sum + b);
+                appendHexByte(out, b);
+            }
+            const quint8 cksum = static_cast<quint8>((~sum + 1u) & 0xFFu);
+            appendHexByte(out, cksum);
+            out.append("\r\n");
+
+            pos += chunkLen;
+        }
+    }
+
+    out.append(":00000001FF\r\n");
+    return out;
+}
+
+QByteArray FirmwareImage::serializeToSrec() const
+{
+    static const char kHex[] = "0123456789ABCDEF";
+    auto appendHexByte = [](QByteArray &dst, quint8 b) {
+        dst.append(kHex[(b >> 4) & 0x0F]);
+        dst.append(kHex[b & 0x0F]);
+    };
+
+    QByteArray out;
+    out.reserve(static_cast<int>(m_totalBytes * 3 + 256));
+
+    // S0 header ("EmbStation")
+    {
+        const QByteArray hdr("EmbStation");
+        const quint8 count = static_cast<quint8>(2 + hdr.size() + 1);
+        quint8 sum = count;
+        out.append("S0");
+        appendHexByte(out, count);
+        appendHexByte(out, 0x00);
+        appendHexByte(out, 0x00);
+        for (char c : hdr) {
+            const quint8 b = static_cast<quint8>(c);
+            sum = static_cast<quint8>(sum + b);
+            appendHexByte(out, b);
+        }
+        appendHexByte(out, static_cast<quint8>(~sum));
+        out.append("\r\n");
+    }
+
+    // S3 32-bit address data records (16 bytes per line)
+    for (const Segment &seg : m_segments) {
+        int pos = 0;
+        while (pos < seg.data.size()) {
+            const quint32 addr = seg.baseAddress + static_cast<quint32>(pos);
+            const int chunkLen = qMin(16, seg.data.size() - pos);
+            const quint8 count = static_cast<quint8>(4 + chunkLen + 1);
+            quint8 sum = count;
+
+            out.append("S3");
+            appendHexByte(out, count);
+            for (int shift = 24; shift >= 0; shift -= 8) {
+                const quint8 ab = static_cast<quint8>((addr >> shift) & 0xFFu);
+                sum = static_cast<quint8>(sum + ab);
+                appendHexByte(out, ab);
+            }
+            for (int i = 0; i < chunkLen; ++i) {
+                const quint8 b = static_cast<quint8>(seg.data.at(pos + i));
+                sum = static_cast<quint8>(sum + b);
+                appendHexByte(out, b);
+            }
+            appendHexByte(out, static_cast<quint8>(~sum));
+            out.append("\r\n");
+
+            pos += chunkLen;
+        }
+    }
+
+    // S7 32-bit termination record with minAddress as start address
+    {
+        const quint32 start = m_minAddress;
+        const quint8 count = 5; // 4 addr bytes + 1 checksum
+        quint8 sum = count;
+        out.append("S7");
+        appendHexByte(out, count);
+        for (int shift = 24; shift >= 0; shift -= 8) {
+            const quint8 ab = static_cast<quint8>((start >> shift) & 0xFFu);
+            sum = static_cast<quint8>(sum + ab);
+            appendHexByte(out, ab);
+        }
+        appendHexByte(out, static_cast<quint8>(~sum));
+        out.append("\r\n");
+    }
+
+    return out;
+}
+
+bool FirmwareImage::serialize(Format fmt, QByteArray *outBytes, QString *outError,
+                              quint32 binBaseAddress, quint8 fillByte) const
+{
+    if (!outBytes)
+        return false;
+    const Format effective = (fmt == Format::Auto) ? m_detectedFormat : fmt;
+    switch (effective) {
+    case Format::IntelHex:
+        *outBytes = serializeToIntelHex();
+        return true;
+    case Format::MotorolaSrec:
+        *outBytes = serializeToSrec();
+        return true;
+    case Format::Bin:
+    case Format::Auto:
+    default:
+        return serializeToBin(outBytes, outError, binBaseAddress, fillByte);
     }
 }

@@ -17,8 +17,13 @@ param(
 $ErrorActionPreference = "Stop"
 
 if (-not (Test-Path $DiscoveryFile)) {
-    Write-Error "EmbStation MCP discovery file not found at '$DiscoveryFile'. Launch EmbStation.exe and turn ON 'AI MCP' in the top bar."
-    exit 1
+    $legacyPath = Join-Path $env:LOCALAPPDATA "EmbStation\EmbStation\mcp.json"
+    if (Test-Path $legacyPath) {
+        $DiscoveryFile = $legacyPath
+    } else {
+        Write-Error "EmbStation MCP discovery file not found at '$DiscoveryFile'. Launch EmbStation.exe (AI MCP starts automatically in Read-Only mode)."
+        exit 1
+    }
 }
 
 $cfg = Get-Content $DiscoveryFile -Raw -Encoding UTF8 | ConvertFrom-Json

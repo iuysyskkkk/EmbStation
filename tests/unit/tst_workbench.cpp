@@ -49,6 +49,7 @@ private slots:
     void testToolRegistryExtensibility();
     void testExportServiceNamingRules();
     void testFirmwareParsersAndCrossFormatDiff();
+    void testFirmwareDiffEditSyncAndSerialize();
     void testCryptoAesSm4CmacHash();
     void testCryptoFileByteRange();
     void testTelemetryProtocolsAndScopeStore();
@@ -571,10 +572,18 @@ void TestWorkbench::testEmbPlotMultiStreamLogicAndSdk()
     QCOMPARE(store.channelLatestFormatted(3), QStringLiteral("LOW"));
     QCOMPARE(store.channelLatestFormatted(5), QStringLiteral("RUN"));
 
-    // Verify Marker decoded
-    QCOMPARE(store.markerCount(), 1);
-    QCOMPARE(store.markers().first().label, QStringLiteral("OCP Fault"));
-    QCOMPARE(store.markers().first().level, uint8_t(2));
+    // Verify Marker decoded (user OCP Fault marker level=2 + automatic subtle packet-drop marker level=3)
+    QCOMPARE(store.markerCount(), 2);
+    bool foundOcp = false;
+    bool foundDrop = false;
+    for (const auto &m : store.markers()) {
+        if (m.label == QStringLiteral("OCP Fault") && m.level == uint8_t(2))
+            foundOcp = true;
+        if (m.level == uint8_t(3))
+            foundDrop = true;
+    }
+    QVERIFY(foundOcp);
+    QVERIFY(foundDrop);
 }
 
 void TestWorkbench::testDeclarativeJsonAndNativeDllCodecs()
@@ -948,7 +957,7 @@ void TestWorkbench::testMcpServerProtocolAndSecurity()
     QCOMPARE(status, 200);
     const QJsonArray tools = QJsonDocument::fromJson(listBody).object().value(QStringLiteral("result")).toObject()
                                  .value(QStringLiteral("tools")).toArray();
-    QVERIFY(tools.size() >= 20);
+    QVERIFY(tools.size() >= 34);
 
     // 4. Call protocol_crc (read-only) -> exact CRC16-Modbus 0x0BC4
     const QByteArray crcBody = httpReq("POST", "/mcp",
@@ -974,14 +983,48 @@ void TestWorkbench::testMcpServerProtocolAndSecurity()
     QCOMPARE(store.markerCount(), 1);
     QCOMPARE(store.markers().first().label, QStringLiteral("[AI] AI Spike"));
 
-    // 6. Write tool blocked by default ReadOnly safety policy
-    const QByteArray sendBody = httpReq("POST", "/mcp",
-                                        R"({"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"serial_send","arguments":{"data":"AT"}}})",
-                                        tok, &status);
+    // 6. Write tools blocked by default ReadOnly safety policy
+    for (const char *blockedCall : {
+             R"({"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"serial_send","arguments":{"data":"AT"}}})",
+             R"({"jsonrpc":"2.0","id":61,"method":"tools/call","params":{"name":"rtt_open","arguments":{"device":"STM32F407VG"}}})",
+             R"({"jsonrpc":"2.0","id":62,"method":"tools/call","params":{"name":"ble_bond","arguments":{"address":"AA:BB:CC:DD:EE:FF","action":"pair"}}})",
+             R"({"jsonrpc":"2.0","id":63,"method":"tools/call","params":{"name":"ssh_send_command","arguments":{"command":"uname -a"}}})",
+             R"({"jsonrpc":"2.0","id":64,"method":"tools/call","params":{"name":"scope_control","arguments":{"action":"clear"}}})"
+         }) {
+        const QByteArray sendBody = httpReq("POST", "/mcp", blockedCall, tok, &status);
+        QCOMPARE(status, 200);
+        const QJsonObject sendRes = QJsonDocument::fromJson(sendBody).object().value(QStringLiteral("result")).toObject();
+        QCOMPARE(sendRes.value(QStringLiteral("isError")).toBool(), true);
+        QVERIFY(sendBody.contains("Read-Only"));
+    }
+
+    // 6b. New read-only tools (rtt_list_channels + scope_save_capture)
+    const QByteArray rttBody = httpReq("POST", "/mcp",
+                                       R"({"jsonrpc":"2.0","id":65,"method":"tools/call","params":{"name":"rtt_list_channels","arguments":{}}})",
+                                       tok, &status);
     QCOMPARE(status, 200);
-    const QJsonObject sendRes = QJsonDocument::fromJson(sendBody).object().value(QStringLiteral("result")).toObject();
-    QCOMPARE(sendRes.value(QStringLiteral("isError")).toBool(), true);
-    QVERIFY(sendBody.contains("Read-Only"));
+    QCOMPARE(QJsonDocument::fromJson(rttBody).object().value(QStringLiteral("result")).toObject().value(QStringLiteral("isError")).toBool(), false);
+    QVERIFY(rttBody.contains("sessionConnected"));
+
+    QTemporaryDir capDir;
+    QVERIFY(capDir.isValid());
+    const QString capPath = QDir(capDir.path()).filePath(QStringLiteral("mcp_test.embcap"));
+    const QByteArray saveCapReq = QJsonDocument(QJsonObject{
+        { QStringLiteral("jsonrpc"), QStringLiteral("2.0") },
+        { QStringLiteral("id"), 66 },
+        { QStringLiteral("method"), QStringLiteral("tools/call") },
+        { QStringLiteral("params"), QJsonObject{
+            { QStringLiteral("name"), QStringLiteral("scope_save_capture") },
+            { QStringLiteral("arguments"), QJsonObject{
+                { QStringLiteral("path"), capPath },
+                { QStringLiteral("format"), QStringLiteral("embcap") }
+            } }
+        } }
+    }).toJson(QJsonDocument::Compact);
+    const QByteArray capBody = httpReq("POST", "/mcp", saveCapReq, tok, &status);
+    QCOMPARE(status, 200);
+    QCOMPARE(QJsonDocument::fromJson(capBody).object().value(QStringLiteral("result")).toObject().value(QStringLiteral("isError")).toBool(), false);
+    QVERIFY(QFileInfo::exists(capPath));
 
     // 7. Resource read
     const QByteArray resBody = httpReq("POST", "/mcp",
@@ -991,6 +1034,19 @@ void TestWorkbench::testMcpServerProtocolAndSecurity()
     QVERIFY(resBody.contains("ReadOnly"));
 
     server.stop();
+
+    // 8. Automatic port-conflict fallback when configured port is already occupied
+    QTcpServer portBlocker;
+    QVERIFY(portBlocker.listen(QHostAddress::LocalHost, 0));
+    const int busyPort = static_cast<int>(portBlocker.serverPort());
+    server.setPort(busyPort);
+    QVERIFY2(server.start(), qPrintable(server.lastError()));
+    QVERIFY(server.isRunning());
+    QVERIFY(server.listeningPort() != busyPort);
+    QVERIFY(server.listeningPort() > 0);
+    QVERIFY(server.lastError().isEmpty());
+    server.stop();
+    portBlocker.close();
 }
 
 void TestWorkbench::testScopeCaptureSaveLoadAndCsvImport()
@@ -1885,6 +1941,76 @@ void TestWorkbench::testPluginBleClientV2Helpers()
     QVERIFY(shn > 0);
     QCOMPARE(QJsonDocument::fromJson(QByteArray(sshBuf, shn)).object().value(QStringLiteral("sshState")).toString(),
              QStringLiteral("Disconnected"));
+}
+
+void TestWorkbench::testFirmwareDiffEditSyncAndSerialize()
+{
+    QByteArray rawA(48, '\x11');
+    QByteArray rawB = rawA;
+    // Block 1: rows 0..1 (0x08000000..0x0800001F) modified
+    rawB[2] = '\xAA';
+    rawB[18] = '\xBB';
+    // Row 2 (0x08000020..0x0800002F) identical initially
+
+    FirmwareImage imgA;
+    FirmwareImage imgB;
+    QVERIFY(imgA.loadFromBytes(rawA, FirmwareImage::Format::Bin, 0x08000000u).ok);
+    QVERIFY(imgB.loadFromBytes(rawB, FirmwareImage::Format::Bin, 0x08000000u).ok);
+
+    FirmwareDiffModel model;
+    FirmwareDiffStats st = model.computeDiff(imgA, imgB);
+    QCOMPARE(st.diffBlocks, 1);
+    QCOMPARE(st.modifiedBytes, quint64(2));
+
+    // Verify contiguous diff-block bounds cover both row 0 and row 1
+    quint32 blkStart = 0;
+    quint32 blkEnd = 0;
+    QVERIFY(model.diffBlockBoundsForRow(0, &blkStart, &blkEnd));
+    QCOMPARE(blkStart, quint32(0x08000000u));
+    QCOMPARE(blkEnd, quint32(0x0800001Fu));
+
+    // Sync diff block A -> B makes both images identical
+    imgB.copyRangeFrom(imgA, blkStart, blkEnd);
+    st = model.computeDiff(imgA, imgB);
+    QCOMPARE(st.diffRows, 0);
+    QCOMPARE(st.modifiedBytes, quint64(0));
+
+    // Parse flexible hex patch string & apply multi-byte patch to File B
+    QByteArray patchBytes;
+    QString err;
+    QVERIFY2(FirmwareImage::parseHexByteString(QStringLiteral("0xDE, AD BE EF"), &patchBytes, &err), qPrintable(err));
+    QCOMPARE(patchBytes, QByteArray::fromHex("DEADBEEF"));
+    imgB.setBytes(0x08000020u, patchBytes);
+    quint8 b0 = 0, b3 = 0;
+    QVERIFY(imgB.byteAt(0x08000020u, &b0) && b0 == 0xDE);
+    QVERIFY(imgB.byteAt(0x08000023u, &b3) && b3 == 0xEF);
+    st = model.computeDiff(imgA, imgB);
+    QCOMPARE(st.modifiedBytes, quint64(4));
+
+    // Round-trip serialization: BIN, Intel HEX, Motorola S19
+    QByteArray outBin, outHex, outS19;
+    QVERIFY2(imgB.serialize(FirmwareImage::Format::Bin, &outBin, &err, 0x08000000u), qPrintable(err));
+    QCOMPARE(outBin.size(), 48);
+    QCOMPARE(static_cast<quint8>(outBin[0x20]), quint8(0xDE));
+    QCOMPARE(static_cast<quint8>(outBin[0x23]), quint8(0xEF));
+
+    QVERIFY2(imgB.serialize(FirmwareImage::Format::IntelHex, &outHex, &err), qPrintable(err));
+    FirmwareImage reloadedHex;
+    const auto hexRes = reloadedHex.loadFromBytes(outHex, FirmwareImage::Format::Auto, 0);
+    QVERIFY2(hexRes.ok, qPrintable(hexRes.error));
+    QCOMPARE(reloadedHex.detectedFormat(), FirmwareImage::Format::IntelHex);
+    QCOMPARE(reloadedHex.crc32(), imgB.crc32());
+    QCOMPARE(reloadedHex.minAddress(), quint32(0x08000000u));
+    QCOMPARE(reloadedHex.maxAddress(), quint32(0x0800002Fu));
+
+    QVERIFY2(imgB.serialize(FirmwareImage::Format::MotorolaSrec, &outS19, &err), qPrintable(err));
+    FirmwareImage reloadedS19;
+    const auto s19Res = reloadedS19.loadFromBytes(outS19, FirmwareImage::Format::Auto, 0);
+    QVERIFY2(s19Res.ok, qPrintable(s19Res.error));
+    QCOMPARE(reloadedS19.detectedFormat(), FirmwareImage::Format::MotorolaSrec);
+    QCOMPARE(reloadedS19.crc32(), imgB.crc32());
+    QCOMPARE(reloadedS19.minAddress(), quint32(0x08000000u));
+    QCOMPARE(reloadedS19.maxAddress(), quint32(0x0800002Fu));
 }
 
 QTEST_MAIN(TestWorkbench)

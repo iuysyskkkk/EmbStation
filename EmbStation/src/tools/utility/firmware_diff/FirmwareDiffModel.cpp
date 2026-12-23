@@ -389,6 +389,51 @@ int FirmwareDiffModel::findRowForAddress(quint32 address) const
     return static_cast<int>(it - m_visibleIndices.cbegin());
 }
 
+bool FirmwareDiffModel::rowAddressBounds(int visibleRow, quint32 *outStartAddr, quint32 *outEndAddr) const
+{
+    if (visibleRow < 0 || visibleRow >= m_visibleIndices.size())
+        return false;
+    const DiffRow &r = m_rows.at(m_visibleIndices.at(visibleRow));
+    if (outStartAddr)
+        *outStartAddr = r.address;
+    if (outEndAddr) {
+        const quint64 end64 = static_cast<quint64>(r.address) + 15ULL;
+        *outEndAddr = static_cast<quint32>(qMin<quint64>(end64, 0xFFFFFFFFULL));
+    }
+    return true;
+}
+
+bool FirmwareDiffModel::diffBlockBoundsForRow(int visibleRow, quint32 *outStartAddr, quint32 *outEndAddr) const
+{
+    if (visibleRow < 0 || visibleRow >= m_visibleIndices.size())
+        return false;
+    const int idx = m_visibleIndices.at(visibleRow);
+    if (m_rows.at(idx).diffMask == 0)
+        return false;
+
+    int lo = idx;
+    while (lo > 0
+           && m_rows.at(lo - 1).diffMask != 0
+           && static_cast<quint64>(m_rows.at(lo - 1).address) + 16ULL == static_cast<quint64>(m_rows.at(lo).address)) {
+        --lo;
+    }
+
+    int hi = idx;
+    while (hi + 1 < m_rows.size()
+           && m_rows.at(hi + 1).diffMask != 0
+           && static_cast<quint64>(m_rows.at(hi).address) + 16ULL == static_cast<quint64>(m_rows.at(hi + 1).address)) {
+        ++hi;
+    }
+
+    if (outStartAddr)
+        *outStartAddr = m_rows.at(lo).address;
+    if (outEndAddr) {
+        const quint64 end64 = static_cast<quint64>(m_rows.at(hi).address) + 15ULL;
+        *outEndAddr = static_cast<quint32>(qMin<quint64>(end64, 0xFFFFFFFFULL));
+    }
+    return true;
+}
+
 QVariantMap FirmwareDiffModel::rowDetail(int visibleRow) const
 {
     QVariantMap out;
@@ -399,6 +444,35 @@ QVariantMap FirmwareDiffModel::rowDetail(int visibleRow) const
     out.insert(QStringLiteral("address"), FirmwareImage::formatAddress(r.address));
     out.insert(QStringLiteral("kind"), kindToString(r.kind));
     out.insert(QStringLiteral("diffCount"), static_cast<int>(r.diffCount));
+    out.insert(QStringLiteral("hasDiff"), r.diffMask != 0);
+
+    quint32 firstDiffAddr = r.address;
+    int firstDiffOffset = 0;
+    if (r.diffMask != 0) {
+        for (int i = 0; i < 16; ++i) {
+            if ((r.diffMask & static_cast<quint16>(1u << i)) != 0) {
+                firstDiffOffset = i;
+                firstDiffAddr = r.address + static_cast<quint32>(i);
+                break;
+            }
+        }
+    }
+    out.insert(QStringLiteral("firstDiffAddr"), FirmwareImage::formatAddress(firstDiffAddr));
+    const quint16 firstBit = static_cast<quint16>(1u << firstDiffOffset);
+    out.insert(QStringLiteral("leftFirstByte"),
+               (r.leftMask & firstBit) ? byteHex(r.leftBytes[firstDiffOffset]) : QString());
+    out.insert(QStringLiteral("rightFirstByte"),
+               (r.rightMask & firstBit) ? byteHex(r.rightBytes[firstDiffOffset]) : QString());
+
+    quint32 blkStart = 0;
+    quint32 blkEnd = 0;
+    if (diffBlockBoundsForRow(visibleRow, &blkStart, &blkEnd)) {
+        out.insert(QStringLiteral("blockStartAddr"), FirmwareImage::formatAddress(blkStart));
+        out.insert(QStringLiteral("blockEndAddr"), FirmwareImage::formatAddress(blkEnd));
+    } else {
+        out.insert(QStringLiteral("blockStartAddr"), QString());
+        out.insert(QStringLiteral("blockEndAddr"), QString());
+    }
 
     QStringList diffs;
     for (int base = 0; base < 16; base += m_groupSize) {

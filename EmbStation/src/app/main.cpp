@@ -120,6 +120,7 @@ int main(int argc, char *argv[])
         return failures == 0 ? 0 : 1;
     }
 
+    bootstrap.startBackgroundServices();
     const QUrl url(QStringLiteral("qrc:/main.qml"));
     QObject::connect(&engine, &QQmlApplicationEngine::objectCreated,
                      &app, [url](QObject *obj, const QUrl &objUrl) {

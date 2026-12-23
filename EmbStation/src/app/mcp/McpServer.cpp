@@ -5,14 +5,17 @@
 #include "core/ClipboardHelper.h"
 #include "core/ProtocolUtils.h"
 #include "tools/scope/ScopeDataStore.h"
+#include "tools/scope/ScopeFft.h"
 #include "tools/serial/SerialLogModel.h"
 #include "tools/utility/crypto/CryptoEngine.h"
 #include "tools/utility/firmware_diff/FirmwareDiffModel.h"
 #include "tools/utility/firmware_diff/FirmwareImage.h"
+#include "transport/JLinkSessionHub.h"
 #ifndef EMBSTATION_MCP_CORE_ONLY
 #include "tools/ble/BleViewModel.h"
 #include "tools/scope/ScopeViewModel.h"
 #include "tools/serial/SerialViewModel.h"
+#include "tools/ssh/SshViewModel.h"
 #include "tools/utility/firmware_diff/FirmwareDiffViewModel.h"
 #endif
 
@@ -20,9 +23,11 @@
 #include <QDateTime>
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QHostAddress>
 #include <QJsonDocument>
 #include <QRandomGenerator>
+#include <QSettings>
 #include <QStandardPaths>
 #include <algorithm>
 #include <cmath>
@@ -96,6 +101,7 @@ McpServer::McpServer(const Dependencies &deps, QObject *parent)
     , m_authToken(generateRandomToken())
 {
     connect(&m_server, &QTcpServer::newConnection, this, &McpServer::onNewConnection);
+    loadConfig();
 
 #ifndef EMBSTATION_MCP_CORE_ONLY
     if (!m_deps.scopeStore && m_deps.scopeVm)
@@ -156,9 +162,43 @@ QString McpServer::generateRandomToken()
 
 QString McpServer::discoveryFilePath()
 {
-    const QString baseDir = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
-    QDir().mkpath(baseDir);
-    return QDir(baseDir).filePath(QStringLiteral("mcp.json"));
+    QString genericBase = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation);
+    if (genericBase.isEmpty())
+        genericBase = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
+    const QString dir = QDir(genericBase).filePath(QStringLiteral("EmbStation"));
+    QDir().mkpath(dir);
+    return QDir(dir).filePath(QStringLiteral("mcp.json"));
+}
+
+void McpServer::loadConfig()
+{
+    QSettings s;
+    s.beginGroup(QStringLiteral("McpServer"));
+    m_autoStart = s.value(QStringLiteral("autoStart"), true).toBool();
+    const int savedPort = s.value(QStringLiteral("port"), 27182).toInt();
+    if (savedPort >= 1024 && savedPort <= 65535)
+        m_desiredPort = savedPort;
+    s.endGroup();
+    // Always start in Read-Only safety mode on launch regardless of previous session
+    m_allowHardwareWrite = false;
+}
+
+void McpServer::saveConfig() const
+{
+    QSettings s;
+    s.beginGroup(QStringLiteral("McpServer"));
+    s.setValue(QStringLiteral("autoStart"), m_autoStart);
+    s.setValue(QStringLiteral("port"), m_desiredPort);
+    s.endGroup();
+}
+
+void McpServer::setAutoStart(bool enabled)
+{
+    if (m_autoStart == enabled)
+        return;
+    m_autoStart = enabled;
+    saveConfig();
+    emit configChanged();
 }
 
 void McpServer::setPort(int port)
@@ -167,6 +207,7 @@ void McpServer::setPort(int port)
     if (m_desiredPort == clamped)
         return;
     m_desiredPort = clamped;
+    saveConfig();
     emit configChanged();
     if (isRunning()) {
         stop();
@@ -203,13 +244,34 @@ bool McpServer::start(int overridePort)
     if (isRunning())
         return true;
 
-    const quint16 bindPort = (overridePort >= 0)
-                                 ? static_cast<quint16>(overridePort)
-                                 : static_cast<quint16>(m_desiredPort);
+    bool bound = false;
+    bool usedFallback = false;
+    const quint16 requestedPort = (overridePort >= 0)
+                                      ? static_cast<quint16>(overridePort)
+                                      : static_cast<quint16>(m_desiredPort);
 
-    if (!m_server.listen(QHostAddress::LocalHost, bindPort)) {
+    if (m_server.listen(QHostAddress::LocalHost, requestedPort)) {
+        bound = true;
+    } else if (overridePort < 0) {
+        // Auto-fallback to the next free localhost port (e.g. 27183..27202 or OS ephemeral)
+        // when 27182 is already held by another EmbStation instance or Windows port reservation.
+        const int maxTry = qMin(65535, static_cast<int>(requestedPort) + 20);
+        for (int candidate = static_cast<int>(requestedPort) + 1; candidate <= maxTry; ++candidate) {
+            if (m_server.listen(QHostAddress::LocalHost, static_cast<quint16>(candidate))) {
+                bound = true;
+                usedFallback = true;
+                break;
+            }
+        }
+        if (!bound && m_server.listen(QHostAddress::LocalHost, 0)) {
+            bound = true;
+            usedFallback = true;
+        }
+    }
+
+    if (!bound) {
         m_lastError = QStringLiteral("Failed to listen on 127.0.0.1:%1 — %2")
-                          .arg(bindPort)
+                          .arg(requestedPort)
                           .arg(m_server.errorString());
         emit stateChanged();
         return false;
@@ -218,9 +280,13 @@ bool McpServer::start(int overridePort)
     m_lastError.clear();
     if (overridePort < 0)
         writeDiscoveryFile();
+    const QString modeText = m_allowHardwareWrite ? QStringLiteral("ReadWrite") : QStringLiteral("ReadOnly");
     appendAudit(QStringLiteral("mcp_server"), QStringLiteral("OK"),
-                QStringLiteral("Listening on %1 (%2)")
-                    .arg(endpointUrl(), m_allowHardwareWrite ? QStringLiteral("ReadWrite") : QStringLiteral("ReadOnly")));
+                usedFallback
+                    ? QStringLiteral("Port %1 busy; auto-switched to %2 (%3)")
+                          .arg(requestedPort)
+                          .arg(endpointUrl(), modeText)
+                    : QStringLiteral("Listening on %1 (%2)").arg(endpointUrl(), modeText));
     emit stateChanged();
     return true;
 }
@@ -619,10 +685,16 @@ bool McpServer::isWriteTool(const QString &name) const
         QStringLiteral("serial_open"),
         QStringLiteral("serial_close"),
         QStringLiteral("serial_send"),
+        QStringLiteral("rtt_open"),
+        QStringLiteral("rtt_set_channels"),
         QStringLiteral("ble_connect"),
         QStringLiteral("ble_disconnect"),
         QStringLiteral("ble_write_char"),
-        QStringLiteral("scope_send_command")
+        QStringLiteral("ble_subscribe"),
+        QStringLiteral("ble_bond"),
+        QStringLiteral("ssh_send_command"),
+        QStringLiteral("scope_send_command"),
+        QStringLiteral("scope_control")
     };
     return kWriteTools.contains(name);
 }
@@ -674,6 +746,29 @@ QJsonArray McpServer::buildToolSchemas() const
                                   { QStringLiteral("tag"), prop(QStringLiteral("string"), QStringLiteral("Optional filter: RX, TX, ERR, INFO")) }
                               }));
 
+    // J-Link RTT
+    arr.append(makeToolSchema(QStringLiteral("rtt_list_channels"),
+                              QStringLiteral("Inspect active SEGGER J-Link RTT session status and Up/Down channel descriptors."),
+                              QJsonObject{}));
+    arr.append(makeToolSchema(QStringLiteral("rtt_open"),
+                              QStringLiteral("[WRITE] Open native SEGGER J-Link RTT console session via shared JLinkSessionHub."),
+                              QJsonObject{
+                                  { QStringLiteral("device"), prop(QStringLiteral("string"), QStringLiteral("Target MCU name, e.g. STM32F407VG")) },
+                                  { QStringLiteral("iface"), prop(QStringLiteral("string"), QStringLiteral("SWD or JTAG (default SWD)")) },
+                                  { QStringLiteral("speed_khz"), prop(QStringLiteral("integer"), QStringLiteral("Clock speed in kHz (default 4000)")) },
+                                  { QStringLiteral("up_channel"), prop(QStringLiteral("integer"), QStringLiteral("RTT Up channel index (0..15, default 0)")) },
+                                  { QStringLiteral("down_channel"), prop(QStringLiteral("integer"), QStringLiteral("RTT Down channel index (0..15, default 0)")) },
+                                  { QStringLiteral("rtt_address"), prop(QStringLiteral("string"), QStringLiteral("Optional RTT Control Block hex address")) }
+                              },
+                              { QStringLiteral("device") }));
+    arr.append(makeToolSchema(QStringLiteral("rtt_set_channels"),
+                              QStringLiteral("[WRITE] Live-switch active J-Link RTT Up/Down channel indices without reconnecting."),
+                              QJsonObject{
+                                  { QStringLiteral("up_channel"), prop(QStringLiteral("integer"), QStringLiteral("Up channel index (0..15)")) },
+                                  { QStringLiteral("down_channel"), prop(QStringLiteral("integer"), QStringLiteral("Down channel index (0..15)")) }
+                              },
+                              { QStringLiteral("up_channel"), QStringLiteral("down_channel") }));
+
     // BLE
     arr.append(makeToolSchema(QStringLiteral("ble_scan_start"),
                               QStringLiteral("Start native WinRT Active BLE scan (captures ADV_IND + SCAN_RSP + 0xFF vendor data)."),
@@ -717,6 +812,48 @@ QJsonArray McpServer::buildToolSchemas() const
                                   { QStringLiteral("node_type"), prop(QStringLiteral("string"), QStringLiteral("Characteristic or Descriptor (default Characteristic)")) }
                               },
                               { QStringLiteral("node_key"), QStringLiteral("data") }));
+    arr.append(makeToolSchema(QStringLiteral("ble_subscribe"),
+                              QStringLiteral("[WRITE] Subscribe or unsubscribe Notify/Indicate on a GATT Characteristic."),
+                              QJsonObject{
+                                  { QStringLiteral("node_key"), prop(QStringLiteral("string"), QStringLiteral("nodeKey from ble_get_gatt")) },
+                                  { QStringLiteral("mode"), prop(QStringLiteral("string"), QStringLiteral("notify, indicate, or off (default notify)")) }
+                              },
+                              { QStringLiteral("node_key") }));
+    arr.append(makeToolSchema(QStringLiteral("ble_get_link_info"),
+                              QStringLiteral("Inspect BLE Link-Layer parameters (MTU, Connection Interval, Latency, Timeout, TX/RX PHY, LESC) and Windows bonded devices."),
+                              QJsonObject{}));
+    arr.append(makeToolSchema(QStringLiteral("ble_bond"),
+                              QStringLiteral("[WRITE] Bond (SMP pair) or unbond (delete Windows bond) a BLE peripheral."),
+                              QJsonObject{
+                                  { QStringLiteral("address"), prop(QStringLiteral("string"), QStringLiteral("BLE MAC address (omit to target active device)")) },
+                                  { QStringLiteral("action"), prop(QStringLiteral("string"), QStringLiteral("bond or unbond (default bond)")) },
+                                  { QStringLiteral("level"), prop(QStringLiteral("string"), QStringLiteral("Default, Encryption, or EncryptionAndAuthentication")) }
+                              }));
+    arr.append(makeToolSchema(QStringLiteral("ble_refresh_gatt"),
+                              QStringLiteral("Force uncached GATT service rediscovery on the connected BLE device."),
+                              QJsonObject{}));
+
+    // SSH / SFTP
+    arr.append(makeToolSchema(QStringLiteral("ssh_status"),
+                              QStringLiteral("Get standalone SSH terminal connection state, active host, and SFTP browser status."),
+                              QJsonObject{}));
+    arr.append(makeToolSchema(QStringLiteral("ssh_read_logs"),
+                              QStringLiteral("Read recent SSH terminal output lines (tail-capped for compact AI context)."),
+                              QJsonObject{
+                                  { QStringLiteral("limit"), prop(QStringLiteral("integer"), QStringLiteral("Max rows to return (1..200, default 50)")) }
+                              }));
+    arr.append(makeToolSchema(QStringLiteral("ssh_send_command"),
+                              QStringLiteral("[WRITE] Send a command or raw text to the connected SSH terminal PTY."),
+                              QJsonObject{
+                                  { QStringLiteral("command"), prop(QStringLiteral("string"), QStringLiteral("Command text to send")) },
+                                  { QStringLiteral("append_newline"), prop(QStringLiteral("boolean"), QStringLiteral("Append LF newline (default true)")) }
+                              },
+                              { QStringLiteral("command") }));
+    arr.append(makeToolSchema(QStringLiteral("sftp_list_dir"),
+                              QStringLiteral("List cached remote directory entries from the connected SFTP session (optionally navigate to a path)."),
+                              QJsonObject{
+                                  { QStringLiteral("path"), prop(QStringLiteral("string"), QStringLiteral("Optional remote directory path to navigate to before listing")) }
+                              }));
 
     // Wave Scope
     arr.append(makeToolSchema(QStringLiteral("scope_get_channels"),
@@ -744,6 +881,28 @@ QJsonArray McpServer::buildToolSchemas() const
                                   { QStringLiteral("as_hex"), prop(QStringLiteral("boolean"), QStringLiteral("Interpret data as HEX (default false)")) }
                               },
                               { QStringLiteral("data") }));
+    arr.append(makeToolSchema(QStringLiteral("scope_control"),
+                              QStringLiteral("[WRITE] Control Wave Scope acquisition: start, stop, pause, resume, clear, or switch source_type."),
+                              QJsonObject{
+                                  { QStringLiteral("action"), prop(QStringLiteral("string"), QStringLiteral("start, stop, pause, resume, or clear")) },
+                                  { QStringLiteral("source_type"), prop(QStringLiteral("string"), QStringLiteral("Optional source type before start (e.g. 'Motor FOC Simulator', 'Serial (COM / CDC)', 'J-Link RTT (Native)')")) }
+                              },
+                              { QStringLiteral("action") }));
+    arr.append(makeToolSchema(QStringLiteral("scope_get_fft"),
+                              QStringLiteral("Compute Radix-2 FFT spectrum peak frequency, harmonics, and summary for an analog Wave Scope channel."),
+                              QJsonObject{
+                                  { QStringLiteral("channel_index"), prop(QStringLiteral("integer"), QStringLiteral("Channel index from scope_get_channels (default 0)")) },
+                                  { QStringLiteral("channel_name"), prop(QStringLiteral("string"), QStringLiteral("Optional channel name (overrides channel_index if matched)")) },
+                                  { QStringLiteral("visible_only"), prop(QStringLiteral("boolean"), QStringLiteral("Use visible X window only (default false = full buffer)")) },
+                                  { QStringLiteral("hann_window"), prop(QStringLiteral("boolean"), QStringLiteral("Apply Hann window (default true)")) },
+                                  { QStringLiteral("remove_dc"), prop(QStringLiteral("boolean"), QStringLiteral("Remove DC offset (default true)")) }
+                              }));
+    arr.append(makeToolSchema(QStringLiteral("scope_save_capture"),
+                              QStringLiteral("Save current Wave Scope waveforms to a lossless .embcap or .csv file."),
+                              QJsonObject{
+                                  { QStringLiteral("path"), prop(QStringLiteral("string"), QStringLiteral("Absolute output file path (.embcap or .csv)")) }
+                              },
+                              { QStringLiteral("path") }));
 
     // Diff / Protocol / Crypto
     arr.append(makeToolSchema(QStringLiteral("diff_compare_files"),
@@ -821,6 +980,9 @@ QJsonObject McpServer::executeToolCall(const QString &name, const QJsonObject &a
     if (name == QStringLiteral("serial_close"))       return toolSerialClose();
     if (name == QStringLiteral("serial_send"))        return toolSerialSend(args, isError);
     if (name == QStringLiteral("serial_read_logs"))   return toolSerialReadLogs(args);
+    if (name == QStringLiteral("rtt_open"))           return toolRttOpen(args, isError);
+    if (name == QStringLiteral("rtt_set_channels"))   return toolRttSetChannels(args, isError);
+    if (name == QStringLiteral("rtt_list_channels"))  return toolRttListChannels();
     if (name == QStringLiteral("ble_scan_start"))     return toolBleScanStart();
     if (name == QStringLiteral("ble_scan_stop"))      return toolBleScanStop();
     if (name == QStringLiteral("ble_get_devices"))    return toolBleGetDevices(args);
@@ -829,11 +991,22 @@ QJsonObject McpServer::executeToolCall(const QString &name, const QJsonObject &a
     if (name == QStringLiteral("ble_disconnect"))     return toolBleDisconnect();
     if (name == QStringLiteral("ble_read_char"))      return toolBleReadChar(args, isError);
     if (name == QStringLiteral("ble_write_char"))     return toolBleWriteChar(args, isError);
+    if (name == QStringLiteral("ble_subscribe"))      return toolBleSubscribe(args, isError);
+    if (name == QStringLiteral("ble_get_link_info"))  return toolBleGetLinkInfo();
+    if (name == QStringLiteral("ble_bond"))           return toolBleBond(args, isError);
+    if (name == QStringLiteral("ble_refresh_gatt"))   return toolBleRefreshGatt();
+    if (name == QStringLiteral("ssh_status"))         return toolSshStatus();
+    if (name == QStringLiteral("ssh_read_logs"))      return toolSshReadLogs(args);
+    if (name == QStringLiteral("ssh_send_command"))   return toolSshSendCommand(args, isError);
+    if (name == QStringLiteral("sftp_list_dir"))      return toolSftpListDir(args, isError);
     if (name == QStringLiteral("scope_get_channels")) return toolScopeGetChannels();
     if (name == QStringLiteral("scope_get_stats"))    return toolScopeGetStats(args);
     if (name == QStringLiteral("scope_push_marker"))  return toolScopePushMarker(args, isError);
     if (name == QStringLiteral("scope_auto_group"))   return toolScopeAutoGroup();
     if (name == QStringLiteral("scope_send_command")) return toolScopeSendCommand(args, isError);
+    if (name == QStringLiteral("scope_control"))      return toolScopeControl(args, isError);
+    if (name == QStringLiteral("scope_get_fft"))      return toolScopeGetFft(args, isError);
+    if (name == QStringLiteral("scope_save_capture")) return toolScopeSaveCapture(args, isError);
     if (name == QStringLiteral("diff_compare_files")) return toolDiffCompareFiles(args, isError);
     if (name == QStringLiteral("protocol_crc"))       return toolProtocolCrc(args, isError);
     if (name == QStringLiteral("crypto_hash"))        return toolCryptoHash(args, isError);
@@ -894,6 +1067,16 @@ QJsonObject McpServer::toolAppStatus() const
             { QStringLiteral("sampleRateHz"), m_deps.scopeVm->sampleRateHz() },
             { QStringLiteral("streamCount"), m_deps.scopeVm->streamCount() },
             { QStringLiteral("markerCount"), m_deps.scopeVm->markerCount() }
+        });
+    }
+
+    if (m_deps.sshVm) {
+        o.insert(QStringLiteral("ssh"), QJsonObject{
+            { QStringLiteral("connected"), m_deps.sshVm->connected() },
+            { QStringLiteral("state"), m_deps.sshVm->connectionState() },
+            { QStringLiteral("host"), m_deps.sshVm->activeHostLabel() },
+            { QStringLiteral("sftpConnected"), m_deps.sshVm->sftpConnected() },
+            { QStringLiteral("sftpCurrentPath"), m_deps.sshVm->sftpCurrentPath() }
         });
     }
 #else
@@ -1045,6 +1228,80 @@ QJsonObject McpServer::toolSerialReadLogs(const QJsonObject &args) const
     Q_UNUSED(args)
     return QJsonObject{ { QStringLiteral("entries"), QJsonArray{} } };
 #endif
+}
+
+QJsonObject McpServer::toolRttOpen(const QJsonObject &args, bool *isError)
+{
+#ifndef EMBSTATION_MCP_CORE_ONLY
+    if (!m_deps.serialVm) {
+        if (isError) *isError = true;
+        return QJsonObject{ { QStringLiteral("error"), QStringLiteral("Serial/RTT subsystem unavailable") } };
+    }
+    const QString device = args.value(QStringLiteral("device")).toString().trimmed();
+    const QString iface = args.value(QStringLiteral("iface")).toString(QStringLiteral("SWD")).trimmed();
+    const int speedKhz = args.value(QStringLiteral("speed_khz")).toInt(4000);
+    const int upCh = args.value(QStringLiteral("up_channel")).toInt(0);
+    const int downCh = args.value(QStringLiteral("down_channel")).toInt(0);
+    const QString rttAddr = args.value(QStringLiteral("rtt_address")).toString().trimmed();
+    if (device.isEmpty()) {
+        if (isError) *isError = true;
+        return QJsonObject{ { QStringLiteral("error"), QStringLiteral("device is required") } };
+    }
+    const bool ok = m_deps.serialVm->openJLinkRtt(device, iface, speedKhz, upCh, downCh, rttAddr);
+    if (!ok && isError)
+        *isError = true;
+    return QJsonObject{
+        { QStringLiteral("ok"), ok },
+        { QStringLiteral("device"), device },
+        { QStringLiteral("iface"), iface },
+        { QStringLiteral("speedKhz"), speedKhz },
+        { QStringLiteral("upChannel"), upCh },
+        { QStringLiteral("downChannel"), downCh },
+        { QStringLiteral("error"), ok ? QString() : m_deps.serialVm->lastError() }
+    };
+#else
+    Q_UNUSED(args)
+    if (isError) *isError = true;
+    return QJsonObject{ { QStringLiteral("error"), QStringLiteral("RTT subsystem unavailable") } };
+#endif
+}
+
+QJsonObject McpServer::toolRttSetChannels(const QJsonObject &args, bool *isError)
+{
+#ifndef EMBSTATION_MCP_CORE_ONLY
+    if (!m_deps.serialVm) {
+        if (isError) *isError = true;
+        return QJsonObject{ { QStringLiteral("error"), QStringLiteral("Serial/RTT subsystem unavailable") } };
+    }
+    const int upCh = qBound(0, args.value(QStringLiteral("up_channel")).toInt(0), 15);
+    const int downCh = qBound(0, args.value(QStringLiteral("down_channel")).toInt(0), 15);
+    m_deps.serialVm->setRttChannels(upCh, downCh);
+    return QJsonObject{ { QStringLiteral("ok"), true }, { QStringLiteral("upChannel"), upCh }, { QStringLiteral("downChannel"), downCh } };
+#else
+    Q_UNUSED(args)
+    if (isError) *isError = true;
+    return QJsonObject{ { QStringLiteral("error"), QStringLiteral("RTT subsystem unavailable") } };
+#endif
+}
+
+QJsonObject McpServer::toolRttListChannels() const
+{
+    auto &hub = JLinkSessionHub::instance();
+    QJsonArray upArr, downArr;
+    for (const QVariant &v : hub.upChannelsInfo())
+        upArr.append(QJsonObject::fromVariantMap(v.toMap()));
+    for (const QVariant &v : hub.downChannelsInfo())
+        downArr.append(QJsonObject::fromVariantMap(v.toMap()));
+    return QJsonObject{
+        { QStringLiteral("sessionConnected"), hub.isSessionConnected() },
+        { QStringLiteral("device"), hub.activeDevice() },
+        { QStringLiteral("interface"), hub.activeInterface() },
+        { QStringLiteral("speedKhz"), hub.activeSpeedKhz() },
+        { QStringLiteral("rttAddress"), hub.activeRttAddress() },
+        { QStringLiteral("summary"), hub.rttSummaryText() },
+        { QStringLiteral("upChannels"), upArr },
+        { QStringLiteral("downChannels"), downArr }
+    };
 }
 
 QJsonObject McpServer::toolBleScanStart()
@@ -1207,6 +1464,202 @@ QJsonObject McpServer::toolBleWriteChar(const QJsonObject &args, bool *isError)
     Q_UNUSED(args)
     if (isError) *isError = true;
     return QJsonObject{ { QStringLiteral("error"), QStringLiteral("BLE subsystem unavailable") } };
+#endif
+}
+
+QJsonObject McpServer::toolBleSubscribe(const QJsonObject &args, bool *isError)
+{
+#ifndef EMBSTATION_MCP_CORE_ONLY
+    const QString key = args.value(QStringLiteral("node_key")).toString().trimmed();
+    const QString mode = args.value(QStringLiteral("mode")).toString(QStringLiteral("notify")).trimmed().toLower();
+    if (!m_deps.bleVm || key.isEmpty()) {
+        if (isError) *isError = true;
+        return QJsonObject{ { QStringLiteral("error"), QStringLiteral("node_key is required") } };
+    }
+    if (mode == QStringLiteral("off") || mode == QStringLiteral("none") || mode == QStringLiteral("unsubscribe")) {
+        m_deps.bleVm->unsubscribeNode(key);
+        return QJsonObject{ { QStringLiteral("ok"), true }, { QStringLiteral("node_key"), key }, { QStringLiteral("mode"), QStringLiteral("off") } };
+    }
+    const bool indicate = (mode == QStringLiteral("indicate"));
+    m_deps.bleVm->subscribeNode(key, indicate);
+    return QJsonObject{
+        { QStringLiteral("ok"), true },
+        { QStringLiteral("node_key"), key },
+        { QStringLiteral("mode"), indicate ? QStringLiteral("indicate") : QStringLiteral("notify") }
+    };
+#else
+    Q_UNUSED(args)
+    if (isError) *isError = true;
+    return QJsonObject{ { QStringLiteral("error"), QStringLiteral("BLE subsystem unavailable") } };
+#endif
+}
+
+QJsonObject McpServer::toolBleGetLinkInfo() const
+{
+#ifndef EMBSTATION_MCP_CORE_ONLY
+    if (!m_deps.bleVm)
+        return QJsonObject{ { QStringLiteral("available"), false } };
+    QJsonArray bondedArr;
+    for (const QVariant &v : m_deps.bleVm->bondedDevices())
+        bondedArr.append(QJsonObject::fromVariantMap(v.toMap()));
+    return QJsonObject{
+        { QStringLiteral("connectState"), m_deps.bleVm->connectState() },
+        { QStringLiteral("activeAddress"), m_deps.bleVm->activeAddress() },
+        { QStringLiteral("activeDeviceName"), m_deps.bleVm->activeDeviceName() },
+        { QStringLiteral("mtu"), m_deps.bleVm->mtu() },
+        { QStringLiteral("hasLinkParams"), m_deps.bleVm->hasLinkParams() },
+        { QStringLiteral("connIntervalMs"), m_deps.bleVm->connIntervalMs() },
+        { QStringLiteral("connLatency"), m_deps.bleVm->connLatency() },
+        { QStringLiteral("supervisionTimeoutMs"), m_deps.bleVm->supervisionTimeoutMs() },
+        { QStringLiteral("txPhy"), m_deps.bleVm->txPhy() },
+        { QStringLiteral("rxPhy"), m_deps.bleVm->rxPhy() },
+        { QStringLiteral("activeBonded"), m_deps.bleVm->activeBonded() },
+        { QStringLiteral("bondProtection"), m_deps.bleVm->activeBondProtection() },
+        { QStringLiteral("lescUsed"), m_deps.bleVm->wasSecureConnectionUsed() },
+        { QStringLiteral("bondedDevices"), bondedArr }
+    };
+#else
+    return QJsonObject{ { QStringLiteral("available"), false }, { QStringLiteral("bondedDevices"), QJsonArray{} } };
+#endif
+}
+
+QJsonObject McpServer::toolBleBond(const QJsonObject &args, bool *isError)
+{
+#ifndef EMBSTATION_MCP_CORE_ONLY
+    if (!m_deps.bleVm) {
+        if (isError) *isError = true;
+        return QJsonObject{ { QStringLiteral("error"), QStringLiteral("BLE subsystem unavailable") } };
+    }
+    const QString addr = args.value(QStringLiteral("address")).toString().trimmed();
+    const QString action = args.value(QStringLiteral("action")).toString(QStringLiteral("bond")).trimmed().toLower();
+    const QString level = args.value(QStringLiteral("level")).toString(QStringLiteral("Default")).trimmed();
+    if (action == QStringLiteral("unbond") || action == QStringLiteral("unpair") || action == QStringLiteral("delete")) {
+        m_deps.bleVm->unpairDevice(addr);
+        return QJsonObject{ { QStringLiteral("ok"), true }, { QStringLiteral("action"), QStringLiteral("unbond") }, { QStringLiteral("address"), addr } };
+    }
+    m_deps.bleVm->pairDevice(addr, level, true);
+    return QJsonObject{ { QStringLiteral("ok"), true }, { QStringLiteral("action"), QStringLiteral("bond") }, { QStringLiteral("address"), addr }, { QStringLiteral("level"), level } };
+#else
+    Q_UNUSED(args)
+    if (isError) *isError = true;
+    return QJsonObject{ { QStringLiteral("error"), QStringLiteral("BLE subsystem unavailable") } };
+#endif
+}
+
+QJsonObject McpServer::toolBleRefreshGatt()
+{
+#ifndef EMBSTATION_MCP_CORE_ONLY
+    if (m_deps.bleVm) {
+        m_deps.bleVm->refreshGattCache();
+        return QJsonObject{ { QStringLiteral("ok"), true } };
+    }
+#endif
+    return QJsonObject{ { QStringLiteral("ok"), false } };
+}
+
+QJsonObject McpServer::toolSshStatus() const
+{
+#ifndef EMBSTATION_MCP_CORE_ONLY
+    if (!m_deps.sshVm)
+        return QJsonObject{ { QStringLiteral("available"), false } };
+    QJsonArray savedArr;
+    for (const QVariant &v : m_deps.sshVm->savedSessions()) {
+        QVariantMap m = v.toMap();
+        m.remove(QStringLiteral("protectedPassword"));
+        savedArr.append(QJsonObject::fromVariantMap(m));
+    }
+    return QJsonObject{
+        { QStringLiteral("available"), m_deps.sshVm->sshAvailable() },
+        { QStringLiteral("connected"), m_deps.sshVm->connected() },
+        { QStringLiteral("state"), m_deps.sshVm->connectionState() },
+        { QStringLiteral("host"), m_deps.sshVm->activeHostLabel() },
+        { QStringLiteral("sftpConnected"), m_deps.sshVm->sftpConnected() },
+        { QStringLiteral("sftpCurrentPath"), m_deps.sshVm->sftpCurrentPath() },
+        { QStringLiteral("rxBytes"), static_cast<qint64>(m_deps.sshVm->rxBytes()) },
+        { QStringLiteral("txBytes"), static_cast<qint64>(m_deps.sshVm->txBytes()) },
+        { QStringLiteral("savedHostsCount"), savedArr.size() }
+    };
+#else
+    return QJsonObject{ { QStringLiteral("available"), false }, { QStringLiteral("connected"), false } };
+#endif
+}
+
+QJsonObject McpServer::toolSshReadLogs(const QJsonObject &args) const
+{
+#ifndef EMBSTATION_MCP_CORE_ONLY
+    if (!m_deps.sshVm || !m_deps.sshVm->logModel())
+        return QJsonObject{ { QStringLiteral("entries"), QJsonArray{} } };
+    auto *model = m_deps.sshVm->logModel();
+    const int limit = qBound(1, args.value(QStringLiteral("limit")).toInt(50), 200);
+    const int total = model->rowCount();
+    QJsonArray rows;
+    for (int i = qMax(0, total - limit); i < total; ++i) {
+        const QModelIndex idx = model->index(i, 0);
+        rows.append(QJsonObject{
+            { QStringLiteral("timestamp"), model->data(idx, SerialLogModel::TimestampRole).toString() },
+            { QStringLiteral("tag"), model->data(idx, SerialLogModel::TagRole).toString() },
+            { QStringLiteral("text"), model->data(idx, SerialLogModel::AsciiTextRole).toString() }
+        });
+    }
+    return QJsonObject{
+        { QStringLiteral("totalRows"), total },
+        { QStringLiteral("returned"), rows.size() },
+        { QStringLiteral("entries"), rows }
+    };
+#else
+    Q_UNUSED(args)
+    return QJsonObject{ { QStringLiteral("entries"), QJsonArray{} } };
+#endif
+}
+
+QJsonObject McpServer::toolSshSendCommand(const QJsonObject &args, bool *isError)
+{
+#ifndef EMBSTATION_MCP_CORE_ONLY
+    if (!m_deps.sshVm || !m_deps.sshVm->connected()) {
+        if (isError) *isError = true;
+        return QJsonObject{ { QStringLiteral("error"), QStringLiteral("SSH session is not connected") } };
+    }
+    QString cmd = args.value(QStringLiteral("command")).toString();
+    const bool appendNl = args.value(QStringLiteral("append_newline")).toBool(true);
+    if (cmd.isEmpty()) {
+        if (isError) *isError = true;
+        return QJsonObject{ { QStringLiteral("error"), QStringLiteral("command is required") } };
+    }
+    if (appendNl && !cmd.endsWith(QLatin1Char('\n')) && !cmd.endsWith(QLatin1Char('\r')))
+        cmd += QLatin1Char('\n');
+    const bool ok = m_deps.sshVm->sendRawTerminalInput(cmd);
+    if (!ok && isError)
+        *isError = true;
+    return QJsonObject{ { QStringLiteral("ok"), ok } };
+#else
+    Q_UNUSED(args)
+    if (isError) *isError = true;
+    return QJsonObject{ { QStringLiteral("error"), QStringLiteral("SSH subsystem unavailable") } };
+#endif
+}
+
+QJsonObject McpServer::toolSftpListDir(const QJsonObject &args, bool *isError)
+{
+#ifndef EMBSTATION_MCP_CORE_ONLY
+    if (!m_deps.sshVm || !m_deps.sshVm->sftpConnected()) {
+        if (isError) *isError = true;
+        return QJsonObject{ { QStringLiteral("error"), QStringLiteral("SFTP browser is not connected") } };
+    }
+    const QString reqPath = args.value(QStringLiteral("path")).toString().trimmed();
+    if (!reqPath.isEmpty() && reqPath != m_deps.sshVm->sftpCurrentPath())
+        m_deps.sshVm->sftpNavigate(reqPath);
+    QJsonArray entries;
+    for (const QVariant &v : m_deps.sshVm->sftpEntries())
+        entries.append(QJsonObject::fromVariantMap(v.toMap()));
+    return QJsonObject{
+        { QStringLiteral("currentPath"), m_deps.sshVm->sftpCurrentPath() },
+        { QStringLiteral("busy"), m_deps.sshVm->sftpBusy() },
+        { QStringLiteral("entries"), entries }
+    };
+#else
+    Q_UNUSED(args)
+    if (isError) *isError = true;
+    return QJsonObject{ { QStringLiteral("error"), QStringLiteral("SFTP subsystem unavailable") } };
 #endif
 }
 
@@ -1380,6 +1833,121 @@ QJsonObject McpServer::toolScopeSendCommand(const QJsonObject &args, bool *isErr
     if (isError) *isError = true;
     return QJsonObject{ { QStringLiteral("error"), QStringLiteral("Scope command subsystem unavailable") } };
 #endif
+}
+
+QJsonObject McpServer::toolScopeControl(const QJsonObject &args, bool *isError)
+{
+#ifndef EMBSTATION_MCP_CORE_ONLY
+    if (!m_deps.scopeVm) {
+        if (isError) *isError = true;
+        return QJsonObject{ { QStringLiteral("error"), QStringLiteral("Wave Scope subsystem unavailable") } };
+    }
+    const QString srcType = args.value(QStringLiteral("source_type")).toString().trimmed();
+    if (!srcType.isEmpty())
+        m_deps.scopeVm->setSourceType(srcType);
+
+    const QString action = args.value(QStringLiteral("action")).toString().trimmed().toLower();
+    if (action == QStringLiteral("start") || action == QStringLiteral("connect")) {
+        m_deps.scopeVm->connectSource();
+    } else if (action == QStringLiteral("stop") || action == QStringLiteral("disconnect")) {
+        m_deps.scopeVm->disconnectSource();
+    } else if (action == QStringLiteral("pause")) {
+        m_deps.scopeVm->setPaused(true);
+    } else if (action == QStringLiteral("resume")) {
+        m_deps.scopeVm->setPaused(false);
+    } else if (action == QStringLiteral("clear")) {
+        m_deps.scopeVm->clearWaveforms();
+    } else {
+        if (isError) *isError = true;
+        return QJsonObject{ { QStringLiteral("error"), QStringLiteral("Unsupported action: %1 (use start/stop/pause/resume/clear)").arg(action) } };
+    }
+    return QJsonObject{
+        { QStringLiteral("ok"), true },
+        { QStringLiteral("action"), action },
+        { QStringLiteral("sourceType"), m_deps.scopeVm->sourceType() },
+        { QStringLiteral("connected"), m_deps.scopeVm->connected() },
+        { QStringLiteral("paused"), m_deps.scopeVm->paused() }
+    };
+#else
+    Q_UNUSED(args)
+    if (isError) *isError = true;
+    return QJsonObject{ { QStringLiteral("error"), QStringLiteral("Wave Scope subsystem unavailable") } };
+#endif
+}
+
+QJsonObject McpServer::toolScopeGetFft(const QJsonObject &args, bool *isError) const
+{
+    const ScopeDataStore *store = m_deps.scopeStore;
+#ifndef EMBSTATION_MCP_CORE_ONLY
+    if (!store && m_deps.scopeVm)
+        store = m_deps.scopeVm->dataStore();
+#endif
+    if (!store || store->channels().isEmpty()) {
+        if (isError) *isError = true;
+        return QJsonObject{ { QStringLiteral("error"), QStringLiteral("No Wave Scope channels available") } };
+    }
+
+    int chIdx = args.value(QStringLiteral("channel_index")).toInt(0);
+    const QString chName = args.value(QStringLiteral("channel_name")).toString().trimmed();
+    if (!chName.isEmpty()) {
+        const auto &chs = store->channels();
+        for (int i = 0; i < chs.size(); ++i) {
+            if (chs.at(i).name.compare(chName, Qt::CaseInsensitive) == 0) {
+                chIdx = i;
+                break;
+            }
+        }
+    }
+    const bool visibleOnly = args.value(QStringLiteral("visible_only")).toBool(false);
+    const bool hann = args.value(QStringLiteral("hann_window")).toBool(true);
+    const bool removeDc = args.value(QStringLiteral("remove_dc")).toBool(true);
+
+    QVariantMap res = ScopeFft::compute(*store, chIdx, visibleOnly, hann, removeDc);
+    if (!res.value(QStringLiteral("ok")).toBool()) {
+        if (isError) *isError = true;
+        return QJsonObject::fromVariantMap(res);
+    }
+    // Keep MCP payload compact: omit dense per-bin arrays and return concise summary + top peaks
+    res.remove(QStringLiteral("freqs"));
+    res.remove(QStringLiteral("magsDb"));
+    res.remove(QStringLiteral("magsLin"));
+    return QJsonObject::fromVariantMap(res);
+}
+
+QJsonObject McpServer::toolScopeSaveCapture(const QJsonObject &args, bool *isError) const
+{
+    const ScopeDataStore *store = m_deps.scopeStore;
+#ifndef EMBSTATION_MCP_CORE_ONLY
+    if (!store && m_deps.scopeVm)
+        store = m_deps.scopeVm->dataStore();
+#endif
+    const QString outPath = args.value(QStringLiteral("path")).toString().trimmed();
+    if (!store || store->totalSampleCount() == 0) {
+        if (isError) *isError = true;
+        return QJsonObject{ { QStringLiteral("error"), QStringLiteral("No captured waveform samples to save") } };
+    }
+    if (outPath.isEmpty()) {
+        if (isError) *isError = true;
+        return QJsonObject{ { QStringLiteral("error"), QStringLiteral("path is required") } };
+    }
+
+    const bool asCsv = outPath.endsWith(QStringLiteral(".csv"), Qt::CaseInsensitive);
+    const QByteArray payload = asCsv ? store->buildCsvExport() : store->buildCaptureArchive();
+    QDir().mkpath(QFileInfo(outPath).absolutePath());
+    QFile f(outPath);
+    if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+        if (isError) *isError = true;
+        return QJsonObject{ { QStringLiteral("error"), f.errorString() } };
+    }
+    f.write(payload);
+    f.close();
+    return QJsonObject{
+        { QStringLiteral("ok"), true },
+        { QStringLiteral("path"), QDir::toNativeSeparators(outPath) },
+        { QStringLiteral("format"), asCsv ? QStringLiteral("CSV") : QStringLiteral("EMBCAP") },
+        { QStringLiteral("bytes"), payload.size() },
+        { QStringLiteral("samples"), store->totalSampleCount() }
+    };
 }
 
 QJsonObject McpServer::toolDiffCompareFiles(const QJsonObject &args, bool *isError) const

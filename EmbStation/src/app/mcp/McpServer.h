@@ -17,12 +17,14 @@ class FirmwareDiffViewModel;
 class ScopeDataStore;
 class ScopeViewModel;
 class SerialViewModel;
+class SshViewModel;
 class ToolRegistry;
 
 class McpServer : public QObject
 {
     Q_OBJECT
     Q_PROPERTY(bool running READ isRunning NOTIFY stateChanged)
+    Q_PROPERTY(bool autoStart READ autoStart WRITE setAutoStart NOTIFY configChanged)
     Q_PROPERTY(int port READ port WRITE setPort NOTIFY configChanged)
     Q_PROPERTY(int listeningPort READ listeningPort NOTIFY stateChanged)
     Q_PROPERTY(bool allowHardwareWrite READ allowHardwareWrite WRITE setAllowHardwareWrite NOTIFY configChanged)
@@ -42,12 +44,15 @@ public:
         ScopeDataStore *scopeStore = nullptr;
         FirmwareDiffViewModel *fwDiffVm = nullptr;
         ClipboardHelper *clipboard = nullptr;
+        SshViewModel *sshVm = nullptr;
     };
 
     explicit McpServer(const Dependencies &deps, QObject *parent = nullptr);
     ~McpServer() override;
 
     bool isRunning() const { return m_server.isListening(); }
+    bool autoStart() const { return m_autoStart; }
+    void setAutoStart(bool enabled);
     int port() const { return m_desiredPort; }
     void setPort(int port);
     int listeningPort() const { return m_server.isListening() ? static_cast<int>(m_server.serverPort()) : 0; }
@@ -111,6 +116,9 @@ private:
     QJsonObject toolSerialClose();
     QJsonObject toolSerialSend(const QJsonObject &args, bool *isError);
     QJsonObject toolSerialReadLogs(const QJsonObject &args) const;
+    QJsonObject toolRttOpen(const QJsonObject &args, bool *isError);
+    QJsonObject toolRttSetChannels(const QJsonObject &args, bool *isError);
+    QJsonObject toolRttListChannels() const;
     QJsonObject toolBleScanStart();
     QJsonObject toolBleScanStop();
     QJsonObject toolBleGetDevices(const QJsonObject &args) const;
@@ -119,16 +127,29 @@ private:
     QJsonObject toolBleDisconnect();
     QJsonObject toolBleReadChar(const QJsonObject &args, bool *isError);
     QJsonObject toolBleWriteChar(const QJsonObject &args, bool *isError);
+    QJsonObject toolBleSubscribe(const QJsonObject &args, bool *isError);
+    QJsonObject toolBleGetLinkInfo() const;
+    QJsonObject toolBleBond(const QJsonObject &args, bool *isError);
+    QJsonObject toolBleRefreshGatt();
+    QJsonObject toolSshStatus() const;
+    QJsonObject toolSshReadLogs(const QJsonObject &args) const;
+    QJsonObject toolSshSendCommand(const QJsonObject &args, bool *isError);
+    QJsonObject toolSftpListDir(const QJsonObject &args, bool *isError);
     QJsonObject toolScopeGetChannels() const;
     QJsonObject toolScopeGetStats(const QJsonObject &args) const;
     QJsonObject toolScopePushMarker(const QJsonObject &args, bool *isError);
     QJsonObject toolScopeAutoGroup();
     QJsonObject toolScopeSendCommand(const QJsonObject &args, bool *isError);
+    QJsonObject toolScopeControl(const QJsonObject &args, bool *isError);
+    QJsonObject toolScopeGetFft(const QJsonObject &args, bool *isError) const;
+    QJsonObject toolScopeSaveCapture(const QJsonObject &args, bool *isError) const;
     QJsonObject toolDiffCompareFiles(const QJsonObject &args, bool *isError) const;
     QJsonObject toolProtocolCrc(const QJsonObject &args, bool *isError) const;
     QJsonObject toolCryptoHash(const QJsonObject &args, bool *isError) const;
 
     bool isWriteTool(const QString &name) const;
+    void loadConfig();
+    void saveConfig() const;
     void appendAudit(const QString &toolName, const QString &status, const QString &summary);
     void writeDiscoveryFile() const;
     void removeDiscoveryFile() const;
@@ -139,6 +160,7 @@ private:
     QHash<QTcpSocket *, HttpClientState> m_clients;
 
     int m_desiredPort = 27182;
+    bool m_autoStart = true;
     bool m_allowHardwareWrite = false;
     QString m_authToken;
     QString m_lastError;

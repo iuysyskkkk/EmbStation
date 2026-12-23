@@ -27,7 +27,8 @@ AppBootstrap::AppBootstrap(QObject *parent)
                       &m_scopeVm,
                       m_scopeVm.dataStore(),
                       &m_fwDiffVm,
-                      &m_clipboard
+                      &m_clipboard,
+                      &m_sshVm
                   },
                   this)
 {
@@ -257,4 +258,10 @@ void AppBootstrap::initialize(QQmlApplicationEngine &engine)
     ctx->setContextProperty("buildStamp", QString::fromLatin1(__DATE__ " " __TIME__));
     ctx->setContextProperty("qtVersion", QString::fromLatin1(qVersion()));
     ctx->setContextProperty("appVersion", QCoreApplication::applicationVersion());
+}
+
+void AppBootstrap::startBackgroundServices()
+{
+    if (m_mcpServer.autoStart())
+        m_mcpServer.start();
 }

@@ -25,6 +25,7 @@ public:
     explicit AppBootstrap(QObject *parent = nullptr);
 
     void initialize(QQmlApplicationEngine &engine);
+    void startBackgroundServices();
 
 private:
     void registerTools();

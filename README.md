@@ -4,6 +4,16 @@
 
 **EmbStation** is an all-in-one, Apple-styled Windows desktop engineering workbench for embedded, MCU, and IoT developers. It brings together a **Bluetooth LE Debugger**, **High-Throughput Serial & Native J-Link RTT Console**, **Standalone SSH Terminal & SFTP Browser**, **Real-Time Multi-Stream Wave Scope**, **MCU Firmware Diff (BIN / HEX / S19)**, **Protocol Lab**, and **Crypto Lab** inside one fast native app — with pluggable waveform protocol codecs and an extensible sidebar plugin framework.
 
+![EmbStation Wave Scope — GPU 60 FPS Multi-Stream Analog + Logic Plotting](docs/images/wave-scope.png)
+
+---
+
+## Screenshots
+
+| Light Mode & Split View | Protocol Lab | Crypto Lab |
+|---|---|---|
+| ![Light Mode Split View](docs/images/split-view-light.png) | ![Protocol Lab](docs/images/protocol-lab.png) | ![Crypto Lab](docs/images/crypto-lab.png) |
+
 ---
 
 ## Ready to Use (Zero-Install Single EXE)

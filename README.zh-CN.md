@@ -4,6 +4,16 @@
 
 **EmbStation** 是一款面向嵌入式 / MCU / 物联网工程师的一体化 Windows 桌面调试工具箱。采用简洁清爽的 Apple 风格界面（支持浅色 / 深色模式与任意双工具分屏），把日常高频用到的 **BLE 蓝牙调试、高速串口与原生 J-Link RTT 终端、独立 SSH 终端与 SFTP 文件浏览、实时波形示波器、固件差异比对、协议计算器、加解密实验室** 整合在一个轻量级软件中，并支持按需插拔自定义协议和侧边栏插件。
 
+![EmbStation Wave Scope — GPU 加速 60 FPS 模拟与逻辑多流波形](docs/images/wave-scope.png)
+
+---
+
+## 界面预览
+
+| 浅色模式 & 双工具分屏 | 协议计算器 | 加解密实验室 |
+|---|---|---|
+| ![浅色双屏分屏](docs/images/split-view-light.png) | ![协议计算器](docs/images/protocol-lab.png) | ![加解密实验室](docs/images/crypto-lab.png) |
+
 ---
 
 ## 快速上手（免安装直接运行）

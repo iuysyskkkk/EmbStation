@@ -2,7 +2,7 @@
 
 > [English](README.md) | [简体中文](README.zh-CN.md)
 
-**EmbStation** is an all-in-one, Apple-styled Windows desktop engineering workbench for embedded, MCU, and IoT developers. It brings together a **Bluetooth LE Debugger (nRF Connect style)**, **High-Throughput Serial & Native J-Link RTT Console**, **Standalone SSH Terminal & SFTP Browser**, **Real-Time Multi-Stream Wave Scope**, **MCU Firmware Diff (BIN / HEX / S19)**, **Protocol Lab**, and **Crypto Lab** inside one fast native app — with pluggable waveform protocol codecs and an extensible sidebar plugin framework.
+**EmbStation** is an all-in-one, Apple-styled Windows desktop engineering workbench for embedded, MCU, and IoT developers. It brings together a **Bluetooth LE Debugger**, **High-Throughput Serial & Native J-Link RTT Console**, **Standalone SSH Terminal & SFTP Browser**, **Real-Time Multi-Stream Wave Scope**, **MCU Firmware Diff (BIN / HEX / S19)**, **Protocol Lab**, and **Crypto Lab** inside one fast native app — with pluggable waveform protocol codecs and an extensible sidebar plugin framework.
 
 ---
 
@@ -17,7 +17,7 @@ No Qt installation or build setup required to try it:
 
 ## What It Does (User Features)
 
-### 1. Bluetooth LE Debugger (nRF Connect Style)
+### 1. Bluetooth LE Debugger
 - **Complete Advertising & Scan Response Capture**: Uses a native WinRT Active `BluetoothLEAdvertisementWatcher` with a periodic 2.5 s HCI refresh pulse on Windows to reliably capture and merge `ADV_IND` + `SCAN_RSP` packets even in dense 100+ device RF environments.
 - **Expandable AD Inspector**: Click any device card to inspect every Bluetooth SIG AD structure (`0x01` Flags, Local Name, 16/32/128-bit Service UUIDs, Tx Power, Service Data, and **`0xFF` Manufacturer Specific Data** with Apple iBeacon decoding), complete with `SCAN_RSP` badges, `RAW` byte table view, and one-click `Copy RAW` / `Copy MAC`.
 - **Smart Filtering & Pinning**: Filter by name/MAC/vendor, raw HEX payload, RSSI threshold, or connectable-only; star devices to pin them to the top.
@@ -30,10 +30,10 @@ No Qt installation or build setup required to try it:
 
 ### 3. Standalone SSH Terminal & SFTP File Browser
 - **Direct Interactive OpenSSH Terminal**: Type commands directly in the terminal canvas, manage saved/recent hosts with custom aliases & notes, and run side-by-side with Serial/RTT via Split View.
-- **MobaXterm-Style SFTP Browser**: Built-in remote directory tree with breadcrumb/button navigation, double-click folder browsing, drag-and-drop upload, and native OS drag-out download directly to Windows Explorer.
+- **Integrated SFTP File Browser**: Built-in remote directory tree with breadcrumb/button navigation, double-click folder browsing, drag-and-drop upload, and native OS drag-out download directly to Windows Explorer.
 
 ### 4. Wave Scope (GPU-Accelerated Real-Time Multi-Stream Plotter)
-- **GPU-Accelerated 60 FPS Pipeline**: Native Qt Quick `QSGGeometryNode` (Direct3D 11) renders analog waveforms (`DrawLineStrip`), digital logic tracks (`DrawTriangles`), grid, markers, and cursors directly on the GPU (zero CPU curve rasterization), paired with a lightweight 25/60 FPS HUD overlay, **per-pixel Min-Max envelope decimation** (`O(screen width)` vertices with 100% spike/glitch preservation), **16 ms / 64 KB RX batch coalescing**, **50,000-sample/stream** ring buffers, and jitter-free **hysteresis Auto-Y**.
+- **Smooth 60 FPS GPU Rendering at High Data Rates**: Full GPU-accelerated waveform & logic plotting handles tens of thousands of points smoothly at **60 FPS** with zero frame drops and low CPU usage — featuring **per-pixel Min-Max decimation** (100% spike/glitch preservation at any zoom level), **60 Hz / 64 KB batch ingestion** for high-rate RTT/UART streams, **50,000-sample/stream** ring buffers, and jitter-free **hysteresis Auto-Y**.
 - **8 Data Sources**: `Serial (COM / CDC)`, `J-Link RTT (Native DLL)` (shares the probe session with Serial/RTT Console), `TCP / RTT Bridge`, `UDP`, `USB HID`, `USB Bulk (WinUSB)`, `Local Feeder` (Named Pipe / UDP), and a built-in **Motor FOC Simulator** (settings persist automatically).
 - **Analog + Logic/State + Auto-Save Replay**: Pixel-aligned Analog & Logic cursors, subtle packet-drop tick markers, event markers, default auto-save `.embcap` captures on disconnect/exit, and drag-and-drop `.embcap` / `.csv` offline replay.
 - **Flexible Layout, FFT & Cursors**: 1/2-column plot grid, drag-reorderable groups, floating resizable `Groups` drawer with cross-group channel drag, one-click `Auto Group` (custom names/colors/groups survive MCU schema resyncs), right-click **Radix-2 FFT** spectrum analyzer, `Wheel` / `Ctrl+Wheel` / `Shift+Wheel` zoom, `Shift+Click` reference cursor **A** (`Δt` / `1/|Δt|`), parameter-slider TX commands, and `.json` workspace profiles.
@@ -73,7 +73,7 @@ No Qt installation or build setup required to try it:
 
 ### 1. Pluggable Waveform Codecs & Firmware SDKs
 Wave Scope decouples plotting from protocol decoding and supports three ways to feed custom data:
-1. **Built-in `EmbPlot` Binary Protocol** (multi-stream analog/logic/state + markers + CRC16), plus `CSV / Key:Val` and `JustFloat (VOFA+)`:
+1. **Built-in `EmbPlot` Binary Protocol** (multi-stream analog/logic/state + markers + CRC16), plus `CSV / Key:Val` and `JustFloat`:
    - Header-only C99 MCU SDK: [sdk/embplot_c/embplot.h](sdk/embplot_c/embplot.h)
    - Python local feeder SDK: [sdk/embplot_py/embplot.py](sdk/embplot_py/embplot.py)
 2. **Declarative JSON Codec (zero compile)**: Define custom binary frame headers/fields/scaling in JSON — see [sdk/examples/custom-codec-json/demo_frame_codec.json](sdk/examples/custom-codec-json/demo_frame_codec.json).

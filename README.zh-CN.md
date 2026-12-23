@@ -17,7 +17,7 @@
 
 ## 核心功能一览
 
-### 1. 蓝牙 BLE 调试（参考安卓 nRF Connect 风格）
+### 1. 蓝牙 BLE 调试
 - **完整广播与扫描响应捕获**：Windows 平台直接调用原生 WinRT 主动扫描 + 定时 HCI 脉冲刷新，稳定捕获 `ADV_IND` 与 `SCAN_RSP` 合并报文（解决高密度蓝牙环境下扫描响应丢失问题）。
 - **广播数据透视**：点击设备卡片即可展开完整 AD 结构表，自动解码 Flags、完整/缩短设备名、16/32/128-bit 服务 UUID、Tx Power、**厂商自定义数据（`0xFF`，含 Apple iBeacon 解析）**，支持绿色 `SCAN_RSP` 来源标记、`RAW` 原始字节视图与一键复制。
 - **灵活筛选与置顶**：支持按名称/MAC/厂商、广播 HEX 数据、RSSI 信号阈值、仅可连接设备过滤，支持星标收藏置顶。
@@ -30,10 +30,10 @@
 
 ### 3. 独立 SSH 终端与 SFTP 文件浏览
 - **交互式 OpenSSH 终端**：支持在终端区域直接键入命令、历史主机与别名备注管理、ANSI 彩色渲染与自动保存日志，可与串口/RTT 通过分屏同时使用。
-- **MobaXterm 风格 SFTP 浏览器**：支持路径栏与按钮目录切换、双击进入目录、文件拖拽上传以及直接拖出到 Windows 资源管理器任意位置下载。
+- **内置 SFTP 文件浏览器**：支持路径栏与按钮目录切换、双击进入目录、文件拖拽上传以及直接拖出到 Windows 资源管理器任意位置下载。
 
 ### 4. 实时波形示波器（Wave Scope — GPU 加速多流示波器）
-- **GPU 60 FPS 高性能绘图管线**：基于 Qt Quick `QSGGeometryNode`（Direct3D 11）全 GPU 渲染模拟曲线（`DrawLineStrip`）、数字逻辑轨（`DrawTriangles`）、网格与游标（零 CPU 曲线光栅化）；配合 25/60 FPS 双刷新率 HUD 覆盖层、**逐像素 Min-Max 包络抽稀**（`O(屏幕宽度)` 顶点且 100% 保留窄尖峰）、**16 ms / 64 KB 高频 RX 批合并**、每流 **50,000 点**环形缓冲与无抖动**滞回 Auto-Y**。
+- **GPU 加速 60 FPS 高帧率绘图**：模拟曲线与数字逻辑全走 GPU 硬件加速，数万点高频采样同屏缩放依然稳定 **60 FPS 丝滑不掉帧**且 CPU 占用极低；支持**逐像素极值抽稀**（任意缩放比例 100% 保留窄脉冲尖峰）、**高频 RTT/串口大吞吐防卡顿缓冲**、每流 **50,000 点**深度缓存及**无抖动自适应 Y 轴**。
 - **8 种数据源接入**：支持 **串口 (`Serial (COM / CDC)`)**、**原生 J-Link RTT（与串口/RTT 共享探针会话）**、**`TCP / RTT Bridge`**、**UDP**、**USB HID**、**USB Bulk (WinUSB)**、**本地管道/UDP 推流** 及内置 **电机 FOC 仿真源**（配置自动记忆）。
 - **模拟 + 逻辑混合与自动录波回放**：模拟/逻辑区游标像素级对齐、轻量丢包刻度与事件标记、断开/退出默认自动保存 `.embcap` 录波，支持 `.embcap` / `.csv` 拖拽离线回放。
 - **灵活布局、FFT 与游标**：支持 1/2 列网格、分组拖拽排序、浮动可缩放 `Groups` 面板与通道跨组拖拽、一键 `Auto Group`（MCU 重发 Schema 时保留自定义分组与配色）、右键 **Radix-2 FFT** 频谱分析、`滚轮 / Ctrl+滚轮 / Shift+滚轮` 缩放、`Shift+左键` 参考游标 **A**（测 `Δt` 与 `1/|Δt|`）、参数滑块下发及 `.json` 配置导入导出。
@@ -81,7 +81,7 @@
 1. **内置 `EmbPlot` 二进制协议**（推荐）：支持多采样流、模拟/逻辑位域/状态枚举、事件标记与 CRC 校验。
    - MCU 端 C99 单头文件 SDK：[sdk/embplot_c/embplot.h](sdk/embplot_c/embplot.h)
    - PC 端 Python 推流脚本 SDK：[sdk/embplot_py/embplot.py](sdk/embplot_py/embplot.py)
-   - 同时内置兼容 `CSV / Key:Val` 与 `JustFloat (VOFA+)`。
+   - 同时内置兼容 `CSV / Key:Val` 与 `JustFloat`。
 2. **声明式 JSON 解码器（免编译）**：用 JSON 描述帧头、字段类型与缩放系数即可解析自有私有帧，示例见 [sdk/examples/custom-codec-json/demo_frame_codec.json](sdk/examples/custom-codec-json/demo_frame_codec.json)。
 3. **纯 C-ABI 动态库解码器（DLL 热加载）**：只需实现 [sdk/plugin_c/embstation_codec_api.h](sdk/plugin_c/embstation_codec_api.h)，**不依赖 Qt**，静态单文件版也可直接加载，示例见 [sdk/examples/sample-native-codec/sample_codec.c](sdk/examples/sample-native-codec/sample_codec.c)。
 

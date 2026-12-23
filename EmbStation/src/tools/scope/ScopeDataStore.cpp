@@ -110,12 +110,13 @@ void ScopeDataStore::configureStream(const ScopeStreamSchema &schema)
         const ScopeGroupKind prefKind = (spec.kind == ScopeChannelKind::Analog)
                                             ? ScopeGroupKind::AnalogPlot
                                             : ScopeGroupKind::LogicTracks;
-        const int targetGroupId = resolveOrCreateGroup(spec.groupName, prefKind);
 
         int globalIdx = -1;
+        bool isNewChannel = false;
         if (localIdx < sb.channelIndices.size()) {
             globalIdx = sb.channelIndices.at(localIdx);
         } else {
+            isNewChannel = true;
             ScopeChannel ch;
             ch.index = m_channels.size();
             ch.streamId = schema.streamId;
@@ -129,15 +130,20 @@ void ScopeDataStore::configureStream(const ScopeStreamSchema &schema)
 
         ScopeChannel &ch = m_channels[globalIdx];
         ch.kind = spec.kind;
-        ch.name = spec.name.trimmed().isEmpty()
-                      ? QStringLiteral("S%1_CH%2").arg(schema.streamId).arg(localIdx)
-                      : spec.name.trimmed();
+        if (isNewChannel || !ch.userCustomizedName) {
+            ch.name = spec.name.trimmed().isEmpty()
+                          ? QStringLiteral("S%1_CH%2").arg(schema.streamId).arg(localIdx)
+                          : spec.name.trimmed();
+        }
         ch.unit = spec.unit.trimmed();
-        if (spec.color.isValid())
+        if ((isNewChannel || !ch.userCustomizedColor) && spec.color.isValid())
             ch.color = spec.color;
-        ch.groupId = targetGroupId;
-        ch.scale = (std::abs(spec.scale) > 1e-12 && std::isfinite(spec.scale)) ? spec.scale : 1.0;
-        ch.offset = std::isfinite(spec.offset) ? spec.offset : 0.0;
+        if (isNewChannel || !ch.userCustomizedGroup || groupIndexById(ch.groupId) < 0)
+            ch.groupId = resolveOrCreateGroup(spec.groupName, prefKind);
+        if (isNewChannel || !ch.userCustomizedScaleOffset) {
+            ch.scale = (std::abs(spec.scale) > 1e-12 && std::isfinite(spec.scale)) ? spec.scale : 1.0;
+            ch.offset = std::isfinite(spec.offset) ? spec.offset : 0.0;
+        }
         ch.stateMap = spec.stateMap;
     }
 
@@ -502,6 +508,10 @@ bool ScopeDataStore::renameGroup(int groupId, const QString &name)
     if (idx < 0 || cleaned.isEmpty() || m_groups[idx].name == cleaned)
         return false;
     m_groups[idx].name = cleaned;
+    for (ScopeChannel &ch : m_channels) {
+        if (ch.groupId == groupId)
+            ch.userCustomizedGroup = true;
+    }
     emit structureChanged();
     return true;
 }
@@ -517,8 +527,10 @@ bool ScopeDataStore::removeGroup(int groupId)
     m_groups.removeAt(idx);
     const int fallbackId = m_groups.first().id;
     for (ScopeChannel &ch : m_channels) {
-        if (ch.groupId == groupId)
+        if (ch.groupId == groupId) {
             ch.groupId = fallbackId;
+            ch.userCustomizedGroup = true;
+        }
     }
     emit structureChanged();
     return true;
@@ -587,6 +599,7 @@ void ScopeDataStore::moveChannelToGroup(int channelIndex, int targetGroupId)
     if (m_channels[channelIndex].groupId == targetGroupId)
         return;
     m_channels[channelIndex].groupId = targetGroupId;
+    m_channels[channelIndex].userCustomizedGroup = true;
     const int gIdx = groupIndexById(targetGroupId);
     if (gIdx >= 0 && m_groups[gIdx].autoY)
         emit axesChanged();
@@ -610,6 +623,7 @@ void ScopeDataStore::setChannelName(int channelIndex, const QString &name)
     if (cleaned.isEmpty() || m_channels[channelIndex].name == cleaned)
         return;
     m_channels[channelIndex].name = cleaned;
+    m_channels[channelIndex].userCustomizedName = true;
     emit structureChanged();
 }
 
@@ -621,6 +635,7 @@ void ScopeDataStore::setChannelColor(int channelIndex, const QString &hexColor)
     if (!c.isValid())
         return;
     m_channels[channelIndex].color = c;
+    m_channels[channelIndex].userCustomizedColor = true;
     emit structureChanged();
     emit dataUpdated();
 }
@@ -633,6 +648,7 @@ void ScopeDataStore::setChannelScaleOffset(int channelIndex, double scale, doubl
         return;
     m_channels[channelIndex].scale = scale;
     m_channels[channelIndex].offset = offset;
+    m_channels[channelIndex].userCustomizedScaleOffset = true;
     emit structureChanged();
     emit dataUpdated();
 }

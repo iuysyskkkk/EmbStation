@@ -2,6 +2,15 @@
 
 All notable changes to **EmbStation (Embedded Workstation)** are documented in this file.
 
+## [v4.7.2] - 2026-12-23
+
+### Improvements
+- **Preserve Manual Channel & Group Customizations Across MCU Schema Re-Sync (`ScopeDataStore`)**:
+  - Tracked per-channel user customization flags (`userCustomizedName`, `userCustomizedGroup`, `userCustomizedColor`, `userCustomizedScaleOffset`) whenever the user manually renames channels/groups, drags channels between groups, deletes groups, or tweaks color/scale/offset.
+  - Subsequent MCU `SCHEMA` frames (on MCU reset, reconnect, or periodic resend) now preserve user customizations instead of overwriting them or recreating deleted/renamed groups, while still registering new channels and updating units/state maps.
+- **Compact Logic Pane Hover HUD Anti-Clip (`WavePlotItem`)**:
+  - Used compact HUD typography/padding and clamped `boxY` within full item bounds so hover readouts on 1–2 track compact Logic panes never clip at the bottom edge.
+
 ## [v4.7.1] - 2026-12-23
 
 ### Bug Fixes & Polish

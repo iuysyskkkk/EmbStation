@@ -35,6 +35,10 @@ struct ScopeChannel {
     double scale = 1.0;
     double offset = 0.0;
     double latestValue = 0.0;
+    bool userCustomizedName = false;
+    bool userCustomizedGroup = false;
+    bool userCustomizedColor = false;
+    bool userCustomizedScaleOffset = false;
     QHash<int, QString> stateMap;
     QVector<double> buffer; // Circular buffer aligned to its owning ScopeStreamBuffer
 };

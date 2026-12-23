@@ -1082,7 +1082,7 @@ void WavePlotItem::paintLogicOverlay(QPainter *painter, const QRectF &pr, double
     painter->restore();
 
     painter->save();
-    painter->setClipRect(pr);
+    painter->setClipRect(QRectF(0.0, 0.0, width(), height()));
     paintCrosshairHud(painter, pr, xMin, xMax, true, 0.0, 1.0, bgColor, axisTextColor, borderColor);
     painter->restore();
 }
@@ -1213,8 +1213,9 @@ void WavePlotItem::paintCrosshairHud(QPainter *painter, const QRectF &pr, double
     if (hudLines.isEmpty())
         return;
 
+    const bool compactHud = (height() < 90.0);
     QFont hudFont(QStringLiteral("Consolas"));
-    hudFont.setPixelSize(11);
+    hudFont.setPixelSize(compactHud ? 10 : 11);
     painter->setFont(hudFont);
     QFontMetricsF fm(hudFont);
 
@@ -1236,14 +1237,16 @@ void WavePlotItem::paintCrosshairHud(QPainter *painter, const QRectF &pr, double
     for (const auto &hl : hudLines)
         maxW = qMax(maxW, fm.horizontalAdvance(hl.text) + 14.0);
 
-    const double lineH = 16.0;
+    const double lineH = compactHud ? 14.0 : 16.0;
+    const double padV = compactHud ? 4.0 : 6.0;
     const double boxW = maxW + 18.0;
-    const double boxH = (hudLines.size() + 1) * lineH + 12.0;
+    const double boxH = (hudLines.size() + 1) * lineH + padV * 2.0;
     double boxX = px + 12.0;
     if (boxX + boxW > pr.right() - 6.0)
         boxX = px - boxW - 12.0;
     boxX = qMax(pr.left() + 6.0, boxX);
-    const double boxY = pr.top() + 8.0;
+    const double desiredY = pr.top() + (compactHud ? 3.0 : 8.0);
+    const double boxY = qBound(2.0, desiredY, qMax(2.0, height() - boxH - 2.0));
 
     const QRectF hudRect(boxX, boxY, boxW, boxH);
     painter->setBrush(m_darkTheme ? QColor(28, 28, 32, 232) : QColor(255, 255, 255, 238));
@@ -1251,10 +1254,10 @@ void WavePlotItem::paintCrosshairHud(QPainter *painter, const QRectF &pr, double
     painter->drawRoundedRect(hudRect, 8.0, 8.0);
 
     painter->setPen(axisTextColor);
-    painter->drawText(QRectF(boxX + 9, boxY + 6, boxW - 18, lineH), Qt::AlignLeft | Qt::AlignVCenter, tHeader);
+    painter->drawText(QRectF(boxX + 9, boxY + padV, boxW - 18, lineH), Qt::AlignLeft | Qt::AlignVCenter, tHeader);
 
     for (int i = 0; i < hudLines.size(); ++i) {
-        const double rowY = boxY + 6 + (i + 1) * lineH;
+        const double rowY = boxY + padV + (i + 1) * lineH;
         painter->setBrush(hudLines[i].color);
         painter->setPen(Qt::NoPen);
         painter->drawEllipse(QPointF(boxX + 13, rowY + lineH * 0.5), 3.2, 3.2);

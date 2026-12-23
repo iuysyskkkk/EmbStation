@@ -726,11 +726,13 @@ QByteArray applyNewline(QByteArray payload, const QString &newlineMode)
     return payload;
 }
 
-quint16 crc16Modbus(const QByteArray &data)
+quint16 crc16Modbus(const char *data, int len)
 {
     quint16 crc = 0xFFFF;
-    for (int i = 0; i < data.size(); ++i) {
-        crc ^= static_cast<quint8>(data.at(i));
+    if (!data || len <= 0)
+        return crc;
+    for (int i = 0; i < len; ++i) {
+        crc ^= static_cast<quint8>(data[i]);
         for (int bit = 0; bit < 8; ++bit) {
             if (crc & 0x0001)
                 crc = static_cast<quint16>((crc >> 1) ^ 0xA001);
@@ -739,6 +741,11 @@ quint16 crc16Modbus(const QByteArray &data)
         }
     }
     return crc;
+}
+
+quint16 crc16Modbus(const QByteArray &data)
+{
+    return crc16Modbus(data.constData(), data.size());
 }
 
 quint16 crc16Ccitt(const QByteArray &data)

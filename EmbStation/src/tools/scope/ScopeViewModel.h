@@ -293,6 +293,9 @@ signals:
 
 private slots:
     void onRawBytesReceived(const QByteArray &data);
+    void loadSourceSettings();
+    void saveSourceSettings() const;
+    void flushPendingRx();
     void onSourceConnectedChanged(bool isConn);
     void onSourceError(const QString &err);
     void onMetricsTimer();
@@ -375,6 +378,8 @@ private:
     bool m_statusIsError = false;
 
     QElapsedTimer m_clock;
+    QByteArray m_rxPending;
+    QTimer m_rxFlushTimer;
     QTimer m_metricsTimer;
     quint64 m_lastMetricsFrames = 0;
     double m_sampleRateHz = 0.0;

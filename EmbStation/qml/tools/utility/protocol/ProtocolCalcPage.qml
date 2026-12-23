@@ -1,13 +1,20 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import QtCore
 import AppleTheme 1.0
 import "qrc:/components"
 
 Page {
     id: calcPage
 
-    property bool inputAsHex: true
+    property alias inputAsHex: protocolUiSettings.inputAsHex
+
+    Settings {
+        id: protocolUiSettings
+        category: "ProtocolCalc"
+        property bool inputAsHex: true
+    }
     property string sampleText: "01 03 00 00 00 02"
     property var result: protocolCalc ? protocolCalc.analyze(sampleText, inputAsHex) : ({})
     property string copiedNotice: ""

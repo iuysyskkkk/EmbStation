@@ -10,6 +10,7 @@ Button {
     property bool active: false
 
     implicitHeight: AppleTheme.controlHeight
+    padding: 0
     font.family: AppleTheme.fontSans
     font.pixelSize: 12
     hoverEnabled: true
@@ -18,6 +19,7 @@ Button {
     readonly property bool isDanger: variant === "danger"
     readonly property bool isTinted: variant === "tinted" || active
     readonly property bool isGhost: variant === "ghost" && !active
+    readonly property bool isCompactIcon: !control.pill && ((implicitWidth > 0 && implicitWidth <= 32) || (width > 0 && width <= 32))
 
     background: Rectangle {
         radius: control.pill ? height / 2 : AppleTheme.radiusSm
@@ -51,8 +53,8 @@ Button {
         }
         horizontalAlignment: Text.AlignHCenter
         verticalAlignment: Text.AlignVCenter
-        leftPadding: control.pill ? 14 : 10
-        rightPadding: control.pill ? 14 : 10
+        leftPadding: control.isCompactIcon ? 0 : (control.pill ? 14 : 10)
+        rightPadding: control.isCompactIcon ? 0 : (control.pill ? 14 : 10)
         opacity: control.enabled ? 1.0 : 0.5
     }
 }

@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import QtCore
 import AppleTheme 1.0
 import EmbScope 1.0
 import "qrc:/components"
@@ -8,8 +9,27 @@ import "qrc:/components"
 Page {
     id: scopePage
 
-    property bool showChannelsPanel: true
-    property bool showCommandsPanel: false
+    property alias showChannelsPanel: scopeUiSettings.showChannelsPanel
+    property alias showCommandsPanel: scopeUiSettings.showCommandsPanel
+    property alias gridColumns: scopeUiSettings.gridColumns
+
+    Settings {
+        id: scopeUiSettings
+        category: "ScopeUi"
+        property bool showChannelsPanel: true
+        property bool showCommandsPanel: false
+        property int gridColumns: 1
+    }
+
+    readonly property int lastExpandedGroupId: {
+        if (!scopeapp || !scopeapp.groupsList) return -1
+        var list = scopeapp.groupsList
+        for (var i = list.length - 1; i >= 0; --i) {
+            if (!list[i].collapsed)
+                return list[i].id
+        }
+        return -1
+    }
 
     // Centralized drag state in top overlay so ScrollView / Repeater never breaks drag-and-drop
     property int draggingChannelIndex: -1
@@ -108,8 +128,8 @@ Page {
 
     ColumnLayout {
         anchors.fill: parent
-        anchors.margins: AppleTheme.pageMargin
-        spacing: AppleTheme.sectionGap
+        anchors.margins: 6
+        spacing: 4
 
         // ── 1. Multi-Source Port & Protocol Toolbar ───────────
         ScopeSourceBar {
@@ -117,8 +137,10 @@ Page {
             scope: scopeapp
             showChannelsPanel: scopePage.showChannelsPanel
             showCommandsPanel: scopePage.showCommandsPanel
+            gridColumns: scopePage.gridColumns
             onToggleChannelsRequested: scopePage.showChannelsPanel = !scopePage.showChannelsPanel
             onToggleCommandsRequested: scopePage.showCommandsPanel = !scopePage.showCommandsPanel
+            onToggleGridColumnsRequested: scopePage.gridColumns = (scopePage.gridColumns === 1 ? 2 : 1)
             onProtocolHelpRequested: protocolSpecPopup.open()
         }
 
@@ -234,13 +256,15 @@ Page {
 
             RowLayout {
                 anchors.fill: parent
-                spacing: 6
+                spacing: 4
 
-                // Center Stacked Multi-Group Oscilloscope Canvas (100% full width!)
-                ColumnLayout {
+                // Center Multi-Group Oscilloscope Canvas (1-Col aligned stack or 2-Col widescreen grid!)
+                GridLayout {
                     Layout.fillWidth: true
                     Layout.fillHeight: true
-                    spacing: 6
+                    columns: scopePage.gridColumns
+                    rowSpacing: 4
+                    columnSpacing: 4
 
                 Repeater {
                     model: scopeapp ? scopeapp.groupsList : []
@@ -252,8 +276,10 @@ Page {
                         readonly property var chList: groupData.channels || []
 
                         Layout.fillWidth: true
+                        Layout.columnSpan: groupData.collapsed ? scopePage.gridColumns : 1
                         Layout.fillHeight: !groupData.collapsed
-                        Layout.minimumHeight: groupData.collapsed ? 36 : 140
+                        Layout.preferredHeight: groupData.collapsed ? 30 : -1
+                        Layout.minimumHeight: groupData.collapsed ? 30 : 115
                         border.color: plotDrop.containsDrag ? AppleTheme.accent : AppleTheme.hairline
                         border.width: plotDrop.containsDrag ? 2 : 1
 
@@ -272,92 +298,113 @@ Page {
 
                         ColumnLayout {
                             anchors.fill: parent
-                            anchors.margins: 6
-                            spacing: 4
+                            anchors.margins: 4
+                            spacing: 2
 
-                            // Group Plot Header + Channel Legend Chips
-                            RowLayout {
+                            // Group Plot Header + Channel Legend Chips (click anywhere on bar to expand/collapse)
+                            Rectangle {
                                 Layout.fillWidth: true
-                                spacing: 8
+                                Layout.preferredHeight: 22
+                                radius: AppleTheme.radiusSm
+                                color: headerMouse.containsMouse ? AppleTheme.surfaceHover : "transparent"
 
-                                Label {
-                                    text: groupData.name
-                                    font.family: AppleTheme.fontDisplay
-                                    font.pixelSize: 12
-                                    font.weight: Font.DemiBold
-                                    color: AppleTheme.textPrimary
+                                MouseArea {
+                                    id: headerMouse
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: if (scopeapp) scopeapp.setGroupCollapsed(plotCard.gid, !groupData.collapsed)
                                 }
 
-                                // Stacked Channel Legend Pills
-                                Flickable {
-                                    Layout.fillWidth: true
-                                    Layout.preferredHeight: 22
-                                    clip: true
-                                    contentWidth: legendRow.implicitWidth
-                                    contentHeight: height
-                                    flickableDirection: Flickable.HorizontalFlick
+                                RowLayout {
+                                    anchors.fill: parent
+                                    anchors.leftMargin: 2
+                                    anchors.rightMargin: 2
+                                    spacing: 8
 
-                                    Row {
-                                        id: legendRow
-                                        anchors.verticalCenter: parent.verticalCenter
-                                        spacing: 8
-                                        Repeater {
-                                            model: plotCard.chList
-                                            delegate: Row {
-                                                spacing: 4
-                                                opacity: modelData.visible ? 1.0 : 0.4
-                                                Rectangle {
-                                                    anchors.verticalCenter: parent.verticalCenter
-                                                    width: 8; height: 8; radius: 4
-                                                    color: modelData.color
-                                                }
-                                                Label {
-                                                    text: modelData.name + " "
-                                                          + ((scopeapp && scopeapp.channelLatestTexts[String(modelData.index)] !== undefined)
-                                                             ? scopeapp.channelLatestTexts[String(modelData.index)]
-                                                             : modelData.latestText)
-                                                    font.family: AppleTheme.fontMono
-                                                    font.pixelSize: 10
-                                                    color: AppleTheme.textSecondary
+                                    Label {
+                                        text: groupData.name
+                                        font.family: AppleTheme.fontDisplay
+                                        font.pixelSize: 12
+                                        font.weight: Font.DemiBold
+                                        color: AppleTheme.textPrimary
+                                    }
+
+                                    // Stacked Channel Legend Pills
+                                    Flickable {
+                                        Layout.fillWidth: true
+                                        Layout.preferredHeight: 22
+                                        clip: true
+                                        contentWidth: legendRow.implicitWidth
+                                        contentHeight: height
+                                        flickableDirection: Flickable.HorizontalFlick
+
+                                        TapHandler {
+                                            onTapped: if (scopeapp) scopeapp.setGroupCollapsed(plotCard.gid, !groupData.collapsed)
+                                        }
+
+                                        Row {
+                                            id: legendRow
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            spacing: 8
+                                            Repeater {
+                                                model: plotCard.chList
+                                                delegate: Row {
+                                                    spacing: 4
+                                                    opacity: modelData.visible ? 1.0 : 0.4
+                                                    Rectangle {
+                                                        anchors.verticalCenter: parent.verticalCenter
+                                                        width: 8; height: 8; radius: 4
+                                                        color: modelData.color
+                                                    }
+                                                    Label {
+                                                        text: modelData.name + " "
+                                                              + ((scopeapp && scopeapp.channelLatestTexts[String(modelData.index)] !== undefined)
+                                                                 ? scopeapp.channelLatestTexts[String(modelData.index)]
+                                                                 : modelData.latestText)
+                                                        font.family: AppleTheme.fontMono
+                                                        font.pixelSize: 10
+                                                        color: AppleTheme.textSecondary
+                                                    }
                                                 }
                                             }
                                         }
                                     }
-                                }
 
-                                AppleButton {
-                                    variant: "secondary"
-                                    implicitHeight: 22
-                                    font.pixelSize: 10
-                                    active: !!groupData.isLogic
-                                    text: groupData.isLogic ? "Logic" : "Analog"
-                                    ToolTip.visible: hovered
-                                    ToolTip.text: "Toggle Analog curve vs Logic/State multi-track rendering"
-                                    onClicked: if (scopeapp) scopeapp.setGroupLogicMode(plotCard.gid, !groupData.isLogic)
-                                }
+                                    AppleButton {
+                                        variant: "secondary"
+                                        implicitHeight: 22
+                                        font.pixelSize: 10
+                                        active: !!groupData.isLogic
+                                        text: groupData.isLogic ? "Logic" : "Analog"
+                                        ToolTip.visible: hovered
+                                        ToolTip.text: "Toggle Analog curve vs Logic/State multi-track rendering"
+                                        onClicked: if (scopeapp) scopeapp.setGroupLogicMode(plotCard.gid, !groupData.isLogic)
+                                    }
 
-                                AppleButton {
-                                    visible: !groupData.isLogic
-                                    variant: "secondary"
-                                    implicitHeight: 22
-                                    font.pixelSize: 10
-                                    active: !!groupData.autoY
-                                    text: "Auto Y"
-                                    onClicked: if (scopeapp) scopeapp.setGroupAutoY(plotCard.gid, !groupData.autoY)
-                                }
+                                    AppleButton {
+                                        visible: !groupData.isLogic
+                                        variant: "secondary"
+                                        implicitHeight: 22
+                                        font.pixelSize: 10
+                                        active: !!groupData.autoY
+                                        text: "Auto Y"
+                                        onClicked: if (scopeapp) scopeapp.setGroupAutoY(plotCard.gid, !groupData.autoY)
+                                    }
 
-                                AppleButton {
-                                    variant: "ghost"
-                                    pill: false
-                                    implicitWidth: 22
-                                    implicitHeight: 22
-                                    font.pixelSize: 10
-                                    text: groupData.collapsed ? "+" : "−"
-                                    onClicked: if (scopeapp) scopeapp.setGroupCollapsed(plotCard.gid, !groupData.collapsed)
+                                    AppleButton {
+                                        variant: "ghost"
+                                        pill: false
+                                        implicitWidth: 22
+                                        implicitHeight: 22
+                                        font.pixelSize: 12
+                                        text: groupData.collapsed ? "+" : "−"
+                                        onClicked: if (scopeapp) scopeapp.setGroupCollapsed(plotCard.gid, !groupData.collapsed)
+                                    }
                                 }
                             }
 
-                            // Native High-FPS C++ WavePlot Renderer
+                            // Native High-FPS GPU WavePlot Renderer
                             WavePlot {
                                 visible: !groupData.collapsed
                                 Layout.fillWidth: true
@@ -365,6 +412,7 @@ Page {
                                 store: scopeapp ? scopeapp.store : null
                                 groupId: plotCard.gid
                                 darkTheme: AppleTheme.dark
+                                showXAxis: scopePage.gridColumns > 1 || (plotCard.gid === scopePage.lastExpandedGroupId)
                             }
                         }
                     }
@@ -374,7 +422,8 @@ Page {
                 Rectangle {
                     visible: scopePage.draggingChannelIndex >= 0
                     Layout.fillWidth: true
-                    Layout.preferredHeight: 54
+                    Layout.columnSpan: scopePage.gridColumns
+                    Layout.preferredHeight: 48
                     radius: AppleTheme.radiusMd
                     color: newPlotDrop.containsDrag ? AppleTheme.accentTint : AppleTheme.surfaceSubtle
                     border.color: newPlotDrop.containsDrag ? AppleTheme.accent : AppleTheme.border
@@ -421,9 +470,9 @@ Page {
                 z: 20
                 boundsItem: stageContainer
                 title: "Groups"
-                minPanelWidth: 220
+                minPanelWidth: 268
                 minPanelHeight: 180
-                defaultWidth: 268
+                defaultWidth: 304
                 defaultHeight: 360
                 defaultRightMargin: scopePage.showCommandsPanel ? 250 : 14
                 defaultBottomMargin: 14
@@ -434,6 +483,7 @@ Page {
                 headerExtraData: [
                     AppleButton {
                         variant: "tinted"
+                        pill: false
                         implicitHeight: 22
                         font.pixelSize: 10
                         text: "+ Group"
@@ -441,6 +491,7 @@ Page {
                     },
                     AppleButton {
                         variant: "secondary"
+                        pill: false
                         implicitHeight: 22
                         font.pixelSize: 10
                         text: "+ Logic"

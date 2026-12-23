@@ -280,8 +280,8 @@ void EmbPlotCodec::feed(const QByteArray &chunk, double hostNowSec, IScopeDataSi
             break; // Wait for more bytes
 
         if (hasCrc) {
-            const QByteArray body = m_buffer.mid(pos, EmbPlotProto::kHeaderSize + static_cast<int>(payLen));
-            const uint16_t expectedCrc = ProtocolUtils::crc16Modbus(body);
+            const uint16_t expectedCrc = ProtocolUtils::crc16Modbus(
+                m_buffer.constData() + pos, EmbPlotProto::kHeaderSize + static_cast<int>(payLen));
             const uint16_t actualCrc = readU16LE(m_buffer.constData() + pos + EmbPlotProto::kHeaderSize + payLen);
             if (expectedCrc != actualCrc) {
                 ++m_crcErrors;
@@ -484,20 +484,19 @@ void EmbPlotCodec::handleUniformDataFrame(const char *payload, int len, uint8_t 
 
             const char *rowPtr = payload + offset + s * rowBytes;
             bool rowValid = true;
-            QVector<double> rowVals;
-            rowVals.reserve(chCount);
+            double rowVals[64];
             for (int c = 0; c < chCount; ++c) {
                 const double v = readTypedValue(rowPtr + c * elemSize, dtype);
                 if (!std::isfinite(v)) {
                     rowValid = false;
                     break;
                 }
-                rowVals.push_back(v);
+                rowVals[c] = v;
             }
             if (rowValid) {
                 batch.timestampsSec.push_back(tSec);
-                for (double v : rowVals)
-                    batch.values.push_back(v);
+                for (int c = 0; c < chCount; ++c)
+                    batch.values.push_back(rowVals[c]);
                 ++batch.frameCount;
                 ++m_decodedFrames;
             }

@@ -1,13 +1,20 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import QtCore
 import AppleTheme 1.0
 import "qrc:/components"
 
 Page {
     id: cryptoPage
 
-    property int activeTab: 0 // 0=Symmetric, 1=Hash/HMAC, 2=Encoding
+    property alias activeTab: cryptoUiSettings.activeTab // 0=Symmetric, 1=Hash/HMAC, 2=Encoding
+
+    Settings {
+        id: cryptoUiSettings
+        category: "CryptoTools"
+        property int activeTab: 0
+    }
     property var encodingResult: ({ ok: true, byteCount: 0, hex: "", hexCompact: "", base64: "", base64Url: "", utf8: "", ascii: "" })
 
     background: Rectangle { color: AppleTheme.windowBg }

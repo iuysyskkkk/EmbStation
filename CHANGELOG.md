@@ -2,6 +2,26 @@
 
 All notable changes to **EmbStation (Embedded Workstation)** are documented in this file.
 
+## [v4.7.0] - 2026-12-23
+
+### Performance
+- **GPU Scene Graph Wave Scope Renderer (`WavePlotItem`)**:
+  - Upgraded `WavePlotItem` from software `QQuickPaintedItem` (`QPainterPath`) to native GPU `QQuickItem` (`ItemHasContents` + `QSGGeometryNode`) rendering for background, grid/zero/border lines, min-max decimated analog curves (`DrawLineStrip`), digital step-hold logic tracks (`DrawLineStrip` + `DrawTriangles`), event markers, playback limit, and cursor lines.
+  - Decoupled sparse text/badges/state pills/hover HUD into a lightweight transparent `WavePlotOverlayItem` (`QQuickPaintedItem::Image`) throttled to ~25 FPS during live streaming (60 FPS on interaction), and skipped scheduling/rendering for collapsed plot groups.
+- **High-Frequency EmbPlot RX Coalescing & Zero-Copy Codec (`ScopeViewModel`, `TelemetryProtocol`, `ProtocolUtils`)**:
+  - Added 16 ms RX buffer coalescing (immediate flush at ≥64 KB) in `ScopeViewModel` so 500–2000 Hz J-Link RTT streams wake the GUI thread at most ≤60 Hz.
+  - Added zero-copy `crc16Modbus(const char *, int)` overload and stack-allocated uniform frame buffers in `EmbPlotCodec`, eliminating per-frame heap allocations.
+
+### UI Polish
+- **Wave Scope Group Header, Widescreen Grid & Compact Icon Buttons (`ScopeToolPage`, `ScopeSourceBar`, `AppleButton`, `AppleFloatingPanel`)**:
+  - Fixed horizontal centering for compact non-pill icon `AppleButton`s (`+`, `−`, `×`, `★`, `✎`) by removing horizontal padding when `width <= 32`.
+  - Fixed right-edge clipping of the `×` close button in the floating `Groups` panel (`AppleFloatingPanel` title bar & default width).
+  - Made the entire Wave Scope plot group header bar clickable (with subtle hover feedback) to expand/collapse groups directly.
+  - Added a `1 Col` / `2 Col` widescreen grid layout toggle, shared X-axis in 1-column stack mode (only bottom-most expanded plot renders X ticks), and tighter plot/card margins to maximize waveform viewport area.
+- **Persistent User Settings (`ScopeViewModel`, `ScopeToolPage`, `CryptoCalcPage`, `ProtocolCalcPage`, `FirmwareDiffPage`)**:
+  - Persisted Wave Scope data source, protocol codec, J-Link RTT/Serial/TCP/UDP/Feeder/HID/WinUSB settings, `Auto Group` mode, and `1 Col / 2 Col` + panel visibility across restarts instead of resetting to `Motor FOC Sim`.
+  - Persisted active tab/format preferences in Crypto Tools, Protocol Calc, and Firmware Diff.
+
 ## [v4.6.2] - 2026-12-22
 
 ### Bug Fixes

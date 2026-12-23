@@ -24,6 +24,7 @@ QString formatPlainHighlightedHtml(const QString &plainText,
                                    const QString &matchFgHex);
 QByteArray applyNewline(QByteArray payload, const QString &newlineMode);
 
+quint16 crc16Modbus(const char *data, int len);
 quint16 crc16Modbus(const QByteArray &data);
 quint16 crc16Ccitt(const QByteArray &data);
 quint32 crc32Ieee(const QByteArray &data);

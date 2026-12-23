@@ -65,6 +65,10 @@ ScopeViewModel::ScopeViewModel(ExportService *exportService,
         emit metricsChanged();
     });
 
+    m_rxFlushTimer.setSingleShot(true);
+    m_rxFlushTimer.setInterval(16); // Coalesce high-frequency RTT/UART RX into <=60 Hz main-thread batches
+    connect(&m_rxFlushTimer, &QTimer::timeout, this, &ScopeViewModel::flushPendingRx);
+
     m_metricsTimer.setInterval(250);
     connect(&m_metricsTimer, &QTimer::timeout, this, &ScopeViewModel::onMetricsTimer);
     m_metricsTimer.start();
@@ -74,11 +78,115 @@ ScopeViewModel::ScopeViewModel(ExportService *exportService,
 
     refreshSerialPorts();
     scanExternalCodecs();
+    loadSourceSettings();
+    connect(this, &ScopeViewModel::sourceConfigChanged, this, &ScopeViewModel::saveSourceSettings);
 }
 
 ScopeViewModel::~ScopeViewModel()
 {
+    saveSourceSettings();
     disconnectSource();
+}
+
+void ScopeViewModel::loadSourceSettings()
+{
+    QSettings s;
+    s.beginGroup(QStringLiteral("Scope"));
+
+    const QString savedSrc = s.value(QStringLiteral("sourceType")).toString().trimmed();
+    if (!savedSrc.isEmpty()) {
+        if (savedSrc == QStringLiteral("UART / USB-CDC"))
+            m_sourceType = QStringLiteral("Serial (COM / CDC)");
+        else if (savedSrc == QStringLiteral("J-Link RTT / TCP"))
+            m_sourceType = QStringLiteral("TCP / RTT Bridge");
+        else
+            m_sourceType = savedSrc;
+    }
+
+    const QString savedProtoId = s.value(QStringLiteral("protocolId")).toString().trimmed();
+    if (!savedProtoId.isEmpty()) {
+        if (auto codec = m_codecRegistry.findById(savedProtoId)) {
+            m_activeCodec = std::move(codec);
+            m_simSource.setProtocolId(m_activeCodec->id());
+        }
+    }
+
+    const QString savedPort = s.value(QStringLiteral("serialPortName")).toString().trimmed();
+    if (!savedPort.isEmpty())
+        m_serialPortName = savedPort;
+    const int savedBaud = s.value(QStringLiteral("serialBaudRate"), m_serialBaudRate).toInt();
+    if (savedBaud > 0)
+        m_serialBaudRate = savedBaud;
+
+    m_tcpHost = s.value(QStringLiteral("tcpHost"), m_tcpHost).toString();
+    m_tcpPort = qBound(1, s.value(QStringLiteral("tcpPort"), m_tcpPort).toInt(), 65535);
+    m_udpListenPort = qBound(1, s.value(QStringLiteral("udpListenPort"), m_udpListenPort).toInt(), 65535);
+    m_udpRemoteHost = s.value(QStringLiteral("udpRemoteHost"), m_udpRemoteHost).toString();
+    m_udpRemotePort = qBound(1, s.value(QStringLiteral("udpRemotePort"), m_udpRemotePort).toInt(), 65535);
+    m_feederPipeName = s.value(QStringLiteral("feederPipeName"), m_feederPipeName).toString();
+    m_feederUdpPort = qBound(1, s.value(QStringLiteral("feederUdpPort"), m_feederUdpPort).toInt(), 65535);
+
+    m_rttDevice = s.value(QStringLiteral("rttDevice"), m_rttDevice).toString().trimmed();
+    const QString savedIface = s.value(QStringLiteral("rttInterface"), m_rttInterface).toString().trimmed().toUpper();
+    m_rttInterface = (savedIface == QStringLiteral("JTAG")) ? QStringLiteral("JTAG") : QStringLiteral("SWD");
+    m_rttSpeedKhz = qBound(10, s.value(QStringLiteral("rttSpeedKhz"), m_rttSpeedKhz).toInt(), 50000);
+    m_rttUpChannel = qBound(0, s.value(QStringLiteral("rttUpChannel"), m_rttUpChannel).toInt(), 15);
+    m_rttDownChannel = qBound(0, s.value(QStringLiteral("rttDownChannel"), m_rttDownChannel).toInt(), 15);
+    m_rttAddress = s.value(QStringLiteral("rttAddress"), m_rttAddress).toString().trimmed();
+    const QString savedDll = s.value(QStringLiteral("rttDllPath")).toString().trimmed();
+    if (!savedDll.isEmpty() && QFileInfo::exists(savedDll))
+        m_rttDllPath = savedDll;
+
+    m_hidStripReportId = s.value(QStringLiteral("hidStripReportId"), m_hidStripReportId).toBool();
+    m_hidTxReportId = qBound(0, s.value(QStringLiteral("hidTxReportId"), m_hidTxReportId).toInt(), 255);
+    m_winUsbCustomGuid = s.value(QStringLiteral("winUsbCustomGuid"), m_winUsbCustomGuid).toString().trimmed();
+    m_winUsbInterfaceIndex = qBound(0, s.value(QStringLiteral("winUsbInterfaceIndex"), m_winUsbInterfaceIndex).toInt(), 31);
+    m_winUsbInEpHex = s.value(QStringLiteral("winUsbInEpHex"), m_winUsbInEpHex).toString().trimmed();
+    m_winUsbOutEpHex = s.value(QStringLiteral("winUsbOutEpHex"), m_winUsbOutEpHex).toString().trimmed();
+
+    m_autoGroupMode = s.value(QStringLiteral("autoGroupMode"), m_autoGroupMode).toBool();
+    if (m_autoGroupMode)
+        m_autoGroupPending = true;
+
+    s.endGroup();
+
+    if (m_sourceType == QStringLiteral("USB HID"))
+        refreshUsbHidDevices();
+    else if (m_sourceType == QStringLiteral("USB Bulk (WinUSB)"))
+        refreshWinUsbDevices();
+}
+
+void ScopeViewModel::saveSourceSettings() const
+{
+    QSettings s;
+    s.beginGroup(QStringLiteral("Scope"));
+    s.setValue(QStringLiteral("sourceType"), m_sourceType);
+    if (m_activeCodec)
+        s.setValue(QStringLiteral("protocolId"), m_activeCodec->id());
+    s.setValue(QStringLiteral("serialPortName"), m_serialPortName);
+    s.setValue(QStringLiteral("serialBaudRate"), m_serialBaudRate);
+    s.setValue(QStringLiteral("tcpHost"), m_tcpHost);
+    s.setValue(QStringLiteral("tcpPort"), m_tcpPort);
+    s.setValue(QStringLiteral("udpListenPort"), m_udpListenPort);
+    s.setValue(QStringLiteral("udpRemoteHost"), m_udpRemoteHost);
+    s.setValue(QStringLiteral("udpRemotePort"), m_udpRemotePort);
+    s.setValue(QStringLiteral("feederPipeName"), m_feederPipeName);
+    s.setValue(QStringLiteral("feederUdpPort"), m_feederUdpPort);
+    s.setValue(QStringLiteral("rttDevice"), m_rttDevice);
+    s.setValue(QStringLiteral("rttInterface"), m_rttInterface);
+    s.setValue(QStringLiteral("rttSpeedKhz"), m_rttSpeedKhz);
+    s.setValue(QStringLiteral("rttUpChannel"), m_rttUpChannel);
+    s.setValue(QStringLiteral("rttDownChannel"), m_rttDownChannel);
+    s.setValue(QStringLiteral("rttAddress"), m_rttAddress);
+    s.setValue(QStringLiteral("rttDllPath"), m_rttDllPath);
+    s.setValue(QStringLiteral("hidStripReportId"), m_hidStripReportId);
+    s.setValue(QStringLiteral("hidTxReportId"), m_hidTxReportId);
+    s.setValue(QStringLiteral("winUsbCustomGuid"), m_winUsbCustomGuid);
+    s.setValue(QStringLiteral("winUsbInterfaceIndex"), m_winUsbInterfaceIndex);
+    s.setValue(QStringLiteral("winUsbInEpHex"), m_winUsbInEpHex);
+    s.setValue(QStringLiteral("winUsbOutEpHex"), m_winUsbOutEpHex);
+    s.setValue(QStringLiteral("autoGroupMode"), m_autoGroupMode);
+    s.endGroup();
 }
 
 ITelemetrySource *ScopeViewModel::activeSource() const
@@ -379,6 +487,7 @@ void ScopeViewModel::setAutoGroupMode(bool enabled)
     if (m_autoGroupMode == enabled)
         return;
     m_autoGroupMode = enabled;
+    saveSourceSettings();
     emit runtimeStateChanged();
     if (m_autoGroupMode && m_store.totalSampleCount() > 0) {
         autoGroupByValueRange();
@@ -784,12 +893,29 @@ bool ScopeViewModel::removeExternalCodec(const QString &codecId)
 
 void ScopeViewModel::onRawBytesReceived(const QByteArray &data)
 {
-    if (m_paused || !m_activeCodec)
+    if (m_paused || !m_activeCodec || data.isEmpty())
         return;
+    m_rxPending.append(data);
+    if (m_rxPending.size() >= 65536) {
+        m_rxFlushTimer.stop();
+        flushPendingRx();
+    } else if (!m_rxFlushTimer.isActive()) {
+        m_rxFlushTimer.start();
+    }
+}
+
+void ScopeViewModel::flushPendingRx()
+{
+    if (m_rxPending.isEmpty() || m_paused || !m_activeCodec) {
+        m_rxPending.clear();
+        return;
+    }
     if (!m_clock.isValid())
         m_clock.start();
     const double nowSec = static_cast<double>(m_clock.elapsed()) / 1000.0;
-    m_activeCodec->feed(data, nowSec, m_store);
+    QByteArray batch;
+    batch.swap(m_rxPending);
+    m_activeCodec->feed(batch, nowSec, m_store);
 }
 
 void ScopeViewModel::onSourceConnectedChanged(bool isConn)
@@ -812,6 +938,8 @@ void ScopeViewModel::onSourceConnectedChanged(bool isConn)
             activeSource()->sendBytes(syncFrame, nullptr);
         }
     } else {
+        m_rxFlushTimer.stop();
+        m_rxPending.clear();
         m_sampleRateHz = 0.0;
         if (!m_statusIsError)
             setStatus(QStringLiteral("Disconnected"), false);

@@ -10,9 +10,11 @@ AppleCard {
     property var scope
     property bool showChannelsPanel: true
     property bool showCommandsPanel: false
+    property int gridColumns: 1
 
     signal toggleChannelsRequested()
     signal toggleCommandsRequested()
+    signal toggleGridColumnsRequested()
     signal protocolHelpRequested()
 
     readonly property bool rttSharedActive: scope && scope.sourceType === "J-Link RTT (Native)"
@@ -843,10 +845,22 @@ AppleCard {
             }
         }
 
-        // Right-aligned Drawer Toggles
+        // Right-aligned Layout & Drawer Toggles
         Row {
             Layout.alignment: Qt.AlignTop
             spacing: 5
+            AppleButton {
+                variant: "secondary"
+                active: sourceBar.gridColumns > 1
+                implicitHeight: AppleTheme.controlHeight
+                font.pixelSize: 11
+                text: sourceBar.gridColumns > 1 ? "2 Col" : "1 Col"
+                ToolTip.visible: hovered
+                ToolTip.text: sourceBar.gridColumns > 1
+                              ? "Switch to 1-column aligned stack (shared X-axis)"
+                              : "Switch to 2-column widescreen grid (2× plot height)"
+                onClicked: sourceBar.toggleGridColumnsRequested()
+            }
             AppleButton {
                 variant: "secondary"
                 active: sourceBar.showChannelsPanel

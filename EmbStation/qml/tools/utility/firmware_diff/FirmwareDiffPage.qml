@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import QtCore
 import AppleTheme 1.0
 import "qrc:/components"
 
@@ -39,9 +40,33 @@ Page {
         }
     }
 
+    Settings {
+        id: fwDiffUiSettings
+        category: "FirmwareDiff"
+        property bool diffOnly: false
+        property int groupSize: 1
+        property bool littleEndian: true
+    }
+
+    Component.onCompleted: {
+        if (fwDiff && fwDiff.diffModel) {
+            fwDiff.diffModel.diffOnly = fwDiffUiSettings.diffOnly
+            fwDiff.diffModel.groupSize = fwDiffUiSettings.groupSize
+            fwDiff.diffModel.littleEndian = fwDiffUiSettings.littleEndian
+        }
+    }
+
     Connections {
         target: fwDiff ? fwDiff.diffModel : null
+        function onDiffOnlyChanged() {
+            if (fwDiff && fwDiff.diffModel)
+                fwDiffUiSettings.diffOnly = fwDiff.diffModel.diffOnly
+        }
         function onDisplayFormatChanged() {
+            if (fwDiff && fwDiff.diffModel) {
+                fwDiffUiSettings.groupSize = fwDiff.diffModel.groupSize
+                fwDiffUiSettings.littleEndian = fwDiff.diffModel.littleEndian
+            }
             if (selectedRow >= 0 && fwDiff && fwDiff.diffModel && selectedRow < fwDiff.diffModel.count)
                 selectedDetail = fwDiff.inspectRow(selectedRow)
         }

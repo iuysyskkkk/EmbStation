@@ -152,9 +152,9 @@ Item {
 
                 RowLayout {
                     anchors.fill: parent
-                    anchors.leftMargin: 10
+                    anchors.leftMargin: 8
                     anchors.rightMargin: 6
-                    spacing: 6
+                    spacing: 4
 
                     Label {
                         text: "⋮⋮"
@@ -167,6 +167,8 @@ Item {
                         font.pixelSize: 12
                         font.weight: Font.DemiBold
                         color: AppleTheme.textPrimary
+                        elide: Text.ElideRight
+                        Layout.minimumWidth: 32
                     }
                     Label {
                         visible: panel.subtitle !== ""
@@ -193,6 +195,8 @@ Item {
                         pill: false
                         implicitWidth: 22
                         implicitHeight: 22
+                        Layout.preferredWidth: 22
+                        Layout.preferredHeight: 22
                         font.pixelSize: 12
                         text: panel.collapsed ? "+" : "−"
                         ToolTip.visible: hovered
@@ -205,6 +209,8 @@ Item {
                         pill: false
                         implicitWidth: 22
                         implicitHeight: 22
+                        Layout.preferredWidth: 22
+                        Layout.preferredHeight: 22
                         font.pixelSize: 12
                         text: "×"
                         ToolTip.visible: hovered

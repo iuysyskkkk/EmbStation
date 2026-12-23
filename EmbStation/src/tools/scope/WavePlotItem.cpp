@@ -4,34 +4,214 @@
 #include <QHoverEvent>
 #include <QMouseEvent>
 #include <QPainter>
-#include <QPainterPath>
+#include <QQuickPaintedItem>
+#include <QSGClipNode>
+#include <QSGFlatColorMaterial>
+#include <QSGGeometry>
+#include <QSGGeometryNode>
+#include <QSGNode>
+#include <QSGSimpleRectNode>
 #include <QWheelEvent>
 #include <algorithm>
 #include <cmath>
+#include <vector>
+
+namespace {
+
+void clearChildNodes(QSGNode *parent)
+{
+    if (!parent)
+        return;
+    while (QSGNode *child = parent->firstChild()) {
+        parent->removeChildNode(child);
+        delete child;
+    }
+}
+
+QSGGeometryNode *createLineNode(unsigned int drawingMode, const QColor &color, float lineWidth = 1.0f)
+{
+    auto *node = new QSGGeometryNode();
+    auto *geom = new QSGGeometry(QSGGeometry::defaultAttributes_Point2D(), 0);
+    geom->setDrawingMode(drawingMode);
+    geom->setLineWidth(lineWidth);
+    node->setGeometry(geom);
+    node->setFlag(QSGNode::OwnsGeometry);
+
+    auto *mat = new QSGFlatColorMaterial();
+    mat->setColor(color);
+    node->setMaterial(mat);
+    node->setFlag(QSGNode::OwnsMaterial);
+    return node;
+}
+
+void setLineNodePoints(QSGGeometryNode *node, const std::vector<QPointF> &pts, const QColor &color)
+{
+    QSGGeometry *geom = node->geometry();
+    const int count = static_cast<int>(pts.size());
+    if (geom->vertexCount() != count)
+        geom->allocate(count);
+    auto *v = geom->vertexDataAsPoint2D();
+    for (int i = 0; i < count; ++i)
+        v[i].set(static_cast<float>(pts[i].x()), static_cast<float>(pts[i].y()));
+    node->markDirty(QSGNode::DirtyGeometry);
+
+    auto *mat = static_cast<QSGFlatColorMaterial *>(node->material());
+    if (mat->color() != color) {
+        mat->setColor(color);
+        node->markDirty(QSGNode::DirtyMaterial);
+    }
+}
+
+void appendDashedVLine(std::vector<QPointF> &out, double x, double yTop, double yBot,
+                       double dashLen = 5.0, double gapLen = 4.0)
+{
+    const double step = dashLen + gapLen;
+    for (double y = yTop; y < yBot; y += step) {
+        out.emplace_back(x, y);
+        out.emplace_back(x, qMin(yBot, y + dashLen));
+    }
+}
+
+struct PlotRootNode : public QSGNode
+{
+    QSGSimpleRectNode *bgNode = nullptr;
+    QSGGeometryNode *gridNode = nullptr;
+    QSGGeometryNode *zeroNode = nullptr;
+    QSGGeometryNode *borderNode = nullptr;
+    QSGClipNode *waveClipNode = nullptr;
+    QSGNode *curvesContainer = nullptr;
+    QSGClipNode *plotClipNode = nullptr;
+    QSGNode *markersContainer = nullptr;
+
+    PlotRootNode()
+    {
+        bgNode = new QSGSimpleRectNode();
+        appendChildNode(bgNode);
+
+        gridNode = createLineNode(QSGGeometry::DrawLines, Qt::transparent, 1.0f);
+        appendChildNode(gridNode);
+
+        zeroNode = createLineNode(QSGGeometry::DrawLines, Qt::transparent, 1.2f);
+        appendChildNode(zeroNode);
+
+        borderNode = createLineNode(QSGGeometry::DrawLines, Qt::transparent, 1.0f);
+        appendChildNode(borderNode);
+
+        waveClipNode = new QSGClipNode();
+        waveClipNode->setIsRectangular(true);
+        curvesContainer = new QSGNode();
+        waveClipNode->appendChildNode(curvesContainer);
+        appendChildNode(waveClipNode);
+
+        plotClipNode = new QSGClipNode();
+        plotClipNode->setIsRectangular(true);
+        markersContainer = new QSGNode();
+        plotClipNode->appendChildNode(markersContainer);
+        appendChildNode(plotClipNode);
+    }
+};
+
+} // namespace
+
+// Ultra-lightweight transparent overlay that renders ONLY sparse text/badges/HUD
+// (zero analog/logic curve rasterization — all waveforms run on the GPU scene graph)
+class WavePlotOverlayItem : public QQuickPaintedItem
+{
+public:
+    explicit WavePlotOverlayItem(WavePlotItem *owner)
+        : QQuickPaintedItem(owner)
+        , m_owner(owner)
+    {
+        setAcceptedMouseButtons(Qt::NoButton);
+        setAcceptHoverEvents(false);
+        setAntialiasing(true);
+        setFillColor(Qt::transparent);
+        setRenderTarget(QQuickPaintedItem::Image);
+        setZ(1.0);
+    }
+
+    void paint(QPainter *painter) override
+    {
+        if (m_owner)
+            m_owner->paintOverlay(painter);
+    }
+
+private:
+    WavePlotItem *m_owner = nullptr;
+};
 
 WavePlotItem::WavePlotItem(QQuickItem *parent)
-    : QQuickPaintedItem(parent)
+    : QQuickItem(parent)
 {
+    setFlag(ItemHasContents, true);
     setAcceptedMouseButtons(Qt::LeftButton | Qt::RightButton);
     setAcceptHoverEvents(true);
-    setAntialiasing(true);
-    setRenderTarget(QQuickPaintedItem::FramebufferObject);
 
-    // 60 FPS repaint coalescing timer decouples UI redraw rate from high-frequency sampling
+    m_overlay = new WavePlotOverlayItem(this);
+
+    // 60 FPS GPU curve update coalescing
     m_repaintTimer.setSingleShot(true);
     m_repaintTimer.setInterval(16);
     connect(&m_repaintTimer, &QTimer::timeout, this, [this]() {
         m_repaintPending = false;
-        update();
+        if (isVisible())
+            update();
+    });
+
+    // Sparse text/HUD overlay coalescing (25 FPS during live data, 60 FPS on interaction)
+    m_overlayTimer.setSingleShot(true);
+    m_overlayTimer.setInterval(40);
+    connect(&m_overlayTimer, &QTimer::timeout, this, [this]() {
+        m_overlayPending = false;
+        if (isVisible() && m_overlay)
+            m_overlay->update();
     });
 }
 
-void WavePlotItem::scheduleRepaint()
+void WavePlotItem::scheduleRepaint(bool immediateOverlay)
 {
+    if (!isVisible())
+        return;
+
     if (!m_repaintPending) {
         m_repaintPending = true;
         m_repaintTimer.start();
     }
+
+    const int targetInterval = immediateOverlay ? 16 : 40;
+    if (!m_overlayPending) {
+        m_overlayPending = true;
+        m_overlayTimer.setInterval(targetInterval);
+        m_overlayTimer.start();
+    } else if (immediateOverlay && m_overlayTimer.interval() > 16) {
+        m_overlayTimer.setInterval(16);
+        m_overlayTimer.start();
+    }
+}
+
+void WavePlotItem::scheduleDataRepaint()
+{
+    scheduleRepaint(false);
+}
+
+void WavePlotItem::scheduleInteractiveRepaint()
+{
+    scheduleRepaint(true);
+}
+
+void WavePlotItem::geometryChange(const QRectF &newGeometry, const QRectF &oldGeometry)
+{
+    QQuickItem::geometryChange(newGeometry, oldGeometry);
+    if (m_overlay)
+        m_overlay->setSize(newGeometry.size());
+    scheduleRepaint(true);
+}
+
+void WavePlotItem::itemChange(ItemChange change, const ItemChangeData &value)
+{
+    QQuickItem::itemChange(change, value);
+    if (change == ItemVisibleHasChanged && value.boolValue)
+        scheduleRepaint(true);
 }
 
 void WavePlotItem::setStore(QObject *storeObj)
@@ -45,14 +225,14 @@ void WavePlotItem::setStore(QObject *storeObj)
 
     m_store = next;
     if (m_store) {
-        connect(m_store, &ScopeDataStore::dataUpdated, this, &WavePlotItem::scheduleRepaint);
-        connect(m_store, &ScopeDataStore::structureChanged, this, &WavePlotItem::scheduleRepaint);
-        connect(m_store, &ScopeDataStore::axesChanged, this, &WavePlotItem::scheduleRepaint);
-        connect(m_store, &ScopeDataStore::crosshairChanged, this, &WavePlotItem::scheduleRepaint);
-        connect(m_store, &ScopeDataStore::markersChanged, this, &WavePlotItem::scheduleRepaint);
+        connect(m_store, &ScopeDataStore::dataUpdated, this, &WavePlotItem::scheduleDataRepaint);
+        connect(m_store, &ScopeDataStore::structureChanged, this, &WavePlotItem::scheduleInteractiveRepaint);
+        connect(m_store, &ScopeDataStore::axesChanged, this, &WavePlotItem::scheduleInteractiveRepaint);
+        connect(m_store, &ScopeDataStore::crosshairChanged, this, &WavePlotItem::scheduleInteractiveRepaint);
+        connect(m_store, &ScopeDataStore::markersChanged, this, &WavePlotItem::scheduleInteractiveRepaint);
     }
     emit storeChanged();
-    scheduleRepaint();
+    scheduleRepaint(true);
 }
 
 void WavePlotItem::setGroupId(int id)
@@ -61,7 +241,7 @@ void WavePlotItem::setGroupId(int id)
         return;
     m_groupId = id;
     emit groupIdChanged();
-    scheduleRepaint();
+    scheduleRepaint(true);
 }
 
 void WavePlotItem::setDarkTheme(bool dark)
@@ -70,7 +250,16 @@ void WavePlotItem::setDarkTheme(bool dark)
         return;
     m_darkTheme = dark;
     emit darkThemeChanged();
-    scheduleRepaint();
+    scheduleRepaint(true);
+}
+
+void WavePlotItem::setShowXAxis(bool show)
+{
+    if (m_showXAxis == show)
+        return;
+    m_showXAxis = show;
+    emit showXAxisChanged();
+    scheduleRepaint(true);
 }
 
 bool WavePlotItem::isLogicGroup() const
@@ -94,10 +283,10 @@ bool WavePlotItem::isLogicGroup() const
 
 QRectF WavePlotItem::plotRect() const
 {
-    const double leftMargin = isLogicGroup() ? 86.0 : 62.0;
-    constexpr double rightMargin = 14.0;
-    constexpr double topMargin = 10.0;
-    constexpr double bottomMargin = 24.0;
+    const double leftMargin = isLogicGroup() ? 82.0 : 58.0;
+    constexpr double rightMargin = 8.0;
+    constexpr double topMargin = 5.0;
+    const double bottomMargin = m_showXAxis ? 18.0 : 5.0;
     return QRectF(leftMargin, topMargin,
                   qMax(20.0, width() - leftMargin - rightMargin),
                   qMax(20.0, height() - topMargin - bottomMargin));
@@ -207,35 +396,400 @@ double WavePlotItem::pixelToY(double py, const QRectF &pr, double yMin, double y
     return yMin + ratio * (yMax - yMin);
 }
 
-void WavePlotItem::paint(QPainter *painter)
+// ══════════════════════════════════════════════════════════════════════════════
+// GPU Scene Graph Renderer (Curves, Grid, Borders, Logic Tracks, Cursor Lines)
+// ══════════════════════════════════════════════════════════════════════════════
+QSGNode *WavePlotItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *)
 {
-    const QRectF bounds(0, 0, width(), height());
-    const QRectF pr = plotRect();
+    auto *root = static_cast<PlotRootNode *>(oldNode);
+    if (!root)
+        root = new PlotRootNode();
 
+    const QRectF bounds(0.0, 0.0, width(), height());
     const QColor bgColor = m_darkTheme ? QColor("#0F0F12") : QColor("#FAFAFC");
     const QColor gridColor = m_darkTheme ? QColor(255, 255, 255, 18) : QColor(0, 0, 0, 16);
     const QColor zeroLineColor = m_darkTheme ? QColor(255, 255, 255, 42) : QColor(0, 0, 0, 38);
-    const QColor axisTextColor = m_darkTheme ? QColor("#8E8E93") : QColor("#6E6E73");
     const QColor borderColor = m_darkTheme ? QColor("#2C2C2E") : QColor("#E5E5EA");
 
-    painter->fillRect(bounds, bgColor);
+    root->bgNode->setRect(bounds);
+    root->bgNode->setColor(bgColor);
 
-    if (!m_store)
+    clearChildNodes(root->curvesContainer);
+    clearChildNodes(root->markersContainer);
+
+    if (!m_store || width() <= 1.0 || height() <= 1.0) {
+        std::vector<QPointF> empty;
+        setLineNodePoints(root->gridNode, empty, gridColor);
+        setLineNodePoints(root->zeroNode, empty, zeroLineColor);
+        setLineNodePoints(root->borderNode, empty, borderColor);
+        root->waveClipNode->setClipRect(QRectF());
+        root->plotClipNode->setClipRect(QRectF());
+        return root;
+    }
+
+    const QRectF pr = plotRect();
+    const double xMin = m_store->xMin();
+    const double xMax = m_store->xMax();
+    const double xSpan = qMax(1e-6, xMax - xMin);
+    const bool logicMode = isLogicGroup();
+
+    auto mapX = [&](double x) -> double {
+        return pr.left() + ((x - xMin) / xSpan) * pr.width();
+    };
+
+    // 1. Border (4 line segments)
+    std::vector<QPointF> borderPts;
+    borderPts.reserve(8);
+    borderPts.emplace_back(pr.left(), pr.top());
+    borderPts.emplace_back(pr.right(), pr.top());
+    borderPts.emplace_back(pr.right(), pr.top());
+    borderPts.emplace_back(pr.right(), pr.bottom());
+    borderPts.emplace_back(pr.right(), pr.bottom());
+    borderPts.emplace_back(pr.left(), pr.bottom());
+    borderPts.emplace_back(pr.left(), pr.bottom());
+    borderPts.emplace_back(pr.left(), pr.top());
+    setLineNodePoints(root->borderNode, borderPts, borderColor);
+
+    // 2. Grid lines (Vertical + Horizontal or Logic Track Dividers)
+    std::vector<QPointF> gridPts;
+    std::vector<QPointF> zeroPts;
+    gridPts.reserve(48);
+
+    const int targetXTicks = qBound(4, static_cast<int>(pr.width() / 95.0), 12);
+    const double xStep = niceStep(xSpan, targetXTicks);
+    const double xFirst = std::ceil(xMin / xStep) * xStep;
+    for (double xv = xFirst; xv <= xMax + xStep * 0.001; xv += xStep) {
+        const double px = mapX(xv);
+        if (px < pr.left() - 1.0 || px > pr.right() + 1.0)
+            continue;
+        gridPts.emplace_back(px, pr.top());
+        gridPts.emplace_back(px, pr.bottom());
+    }
+
+    // 3. Waveforms clip rect
+    const bool hasLimit = m_store->hasPlaybackLimit();
+    const double limitX = hasLimit ? m_store->playbackLimitSec() : xMax;
+    QRectF waveClip = pr;
+    if (hasLimit)
+        waveClip.setRight(qBound(pr.left(), mapX(limitX), pr.right()));
+    root->waveClipNode->setClipRect(waveClip);
+    root->plotClipNode->setClipRect(pr);
+
+    const auto &channels = m_store->channels();
+
+    if (!logicMode) {
+        double yMin = -10.0;
+        double yMax = 10.0;
+        resolveYRange(xMin, xMax, &yMin, &yMax);
+        const double ySpan = qMax(1e-9, yMax - yMin);
+        m_lastResolvedYMin = yMin;
+        m_lastResolvedYMax = yMax;
+
+        auto mapY = [&](double y) -> double {
+            return pr.bottom() - ((y - yMin) / ySpan) * pr.height();
+        };
+
+        const int targetYTicks = qBound(3, static_cast<int>(pr.height() / 36.0), 8);
+        const double yStep = niceStep(ySpan, targetYTicks);
+        const double yFirst = std::ceil(yMin / yStep) * yStep;
+        for (double yv = yFirst; yv <= yMax + yStep * 0.001; yv += yStep) {
+            const double py = mapY(yv);
+            if (py < pr.top() - 1.0 || py > pr.bottom() + 1.0)
+                continue;
+            const bool isZero = (std::abs(yv) < yStep * 1e-4);
+            if (isZero) {
+                zeroPts.emplace_back(pr.left(), py);
+                zeroPts.emplace_back(pr.right(), py);
+            } else {
+                gridPts.emplace_back(pr.left(), py);
+                gridPts.emplace_back(pr.right(), py);
+            }
+        }
+
+        // GPU Analog Waveforms (Min-Max Per-Pixel Decimated DrawLineStrip)
+        const int pixelCols = qMax(1, static_cast<int>(pr.width()));
+        std::vector<QPointF> pts;
+
+        for (int c = 0; c < channels.size(); ++c) {
+            const ScopeChannel &ch = channels.at(c);
+            if (!ch.visible || ch.groupId != m_groupId)
+                continue;
+
+            const int sCount = m_store->streamSampleCount(ch.streamId);
+            if (sCount <= 0)
+                continue;
+
+            const int iStart = qMax(0, m_store->streamFindIndexForTimestamp(ch.streamId, xMin) - 1);
+            const int iEnd = qMin(sCount - 1, m_store->streamFindIndexForTimestamp(ch.streamId, xMax) + 1);
+            const int visiblePoints = iEnd - iStart + 1;
+            const bool decimate = (visiblePoints > pixelCols * 2);
+
+            pts.clear();
+            if (!decimate) {
+                pts.reserve(static_cast<size_t>(visiblePoints) * (ch.kind != ScopeChannelKind::Analog ? 2 : 1));
+                for (int i = iStart; i <= iEnd; ++i) {
+                    const double px = mapX(m_store->streamTimestampAt(ch.streamId, i));
+                    const double py = mapY(m_store->channelValueAt(c, i));
+                    if (!pts.empty() && ch.kind != ScopeChannelKind::Analog)
+                        pts.emplace_back(px, pts.back().y());
+                    pts.emplace_back(px, py);
+                }
+            } else {
+                pts.reserve(static_cast<size_t>(pixelCols) * 4);
+                int curCol = -1;
+                double colMinY = 0.0;
+                double colMaxY = 0.0;
+                double colFirstY = 0.0;
+                double colLastY = 0.0;
+
+                auto flushCol = [&](int col) {
+                    if (col < 0)
+                        return;
+                    const double xPx = pr.left() + static_cast<double>(col) + 0.5;
+                    pts.emplace_back(xPx, colFirstY);
+                    if (std::abs(colMaxY - colMinY) > 0.5) {
+                        pts.emplace_back(xPx, colMinY);
+                        pts.emplace_back(xPx, colMaxY);
+                    }
+                    pts.emplace_back(xPx, colLastY);
+                };
+
+                for (int i = iStart; i <= iEnd; ++i) {
+                    const double px = mapX(m_store->streamTimestampAt(ch.streamId, i));
+                    const double py = mapY(m_store->channelValueAt(c, i));
+                    const int col = static_cast<int>(std::floor(px - pr.left()));
+                    if (col != curCol) {
+                        flushCol(curCol);
+                        curCol = col;
+                        colFirstY = colLastY = colMinY = colMaxY = py;
+                    } else {
+                        if (py < colMinY) colMinY = py;
+                        if (py > colMaxY) colMaxY = py;
+                        colLastY = py;
+                    }
+                }
+                flushCol(curCol);
+            }
+
+            if (pts.size() >= 2) {
+                auto *curveNode = createLineNode(QSGGeometry::DrawLineStrip, ch.color, 1.75f);
+                setLineNodePoints(curveNode, pts, ch.color);
+                root->curvesContainer->appendChildNode(curveNode);
+            }
+        }
+    } else {
+        // Logic / State Track Dividers + GPU Digital Step-Hold Waveforms
+        QVector<int> trackChIndices;
+        for (int c = 0; c < channels.size(); ++c) {
+            if (channels.at(c).visible && channels.at(c).groupId == m_groupId)
+                trackChIndices.push_back(c);
+        }
+
+        const int nTracks = trackChIndices.size();
+        if (nTracks > 0) {
+            const double rowH = pr.height() / static_cast<double>(nTracks);
+            const double liveEndX = m_store->hasAnySamples()
+                                        ? qMin(qMin(xMax, limitX), m_store->latestTimeSec())
+                                        : qMin(xMax, limitX);
+
+            for (int r = 1; r < nTracks; ++r) {
+                const double yTop = pr.top() + r * rowH;
+                gridPts.emplace_back(pr.left(), yTop);
+                gridPts.emplace_back(pr.right(), yTop);
+            }
+
+            std::vector<QPointF> stepPts;
+            std::vector<QPointF> fillTris;
+
+            for (int r = 0; r < nTracks; ++r) {
+                const int c = trackChIndices.at(r);
+                const ScopeChannel &ch = channels.at(c);
+                if (ch.kind == ScopeChannelKind::State)
+                    continue; // State rounded pills with text are rendered in overlay
+
+                const int sCount = m_store->streamSampleCount(ch.streamId);
+                if (sCount <= 0)
+                    continue;
+
+                const double yTop = pr.top() + r * rowH;
+                const double pad = qBound(3.0, rowH * 0.16, 8.0);
+                const double yHigh = yTop + pad;
+                const double yLow = yTop + rowH - pad;
+
+                int iStart = m_store->streamFindHoldIndexForTimestamp(ch.streamId, xMin);
+                if (iStart < 0)
+                    iStart = 0;
+                const int iEnd = qMin(sCount - 1, m_store->streamFindIndexForTimestamp(ch.streamId, xMax));
+
+                stepPts.clear();
+                fillTris.clear();
+
+                bool curHigh = (m_store->channelValueAt(c, iStart) >= 0.5);
+                double prevT = qMax(xMin, m_store->streamTimestampAt(ch.streamId, iStart));
+                double prevX = qMax(pr.left(), mapX(prevT));
+                double prevY = curHigh ? yHigh : yLow;
+                stepPts.emplace_back(prevX, prevY);
+
+                auto addHighRect = [&](double x0, double x1) {
+                    if (x1 <= x0)
+                        return;
+                    fillTris.emplace_back(x0, yHigh);
+                    fillTris.emplace_back(x1, yHigh);
+                    fillTris.emplace_back(x1, yLow);
+                    fillTris.emplace_back(x0, yHigh);
+                    fillTris.emplace_back(x1, yLow);
+                    fillTris.emplace_back(x0, yLow);
+                };
+
+                int lastToggleCol = -999;
+                int togglesInCol = 0;
+
+                for (int i = iStart + 1; i <= iEnd; ++i) {
+                    const double ti = m_store->streamTimestampAt(ch.streamId, i);
+                    if (ti > xMax)
+                        break;
+                    const bool nextHigh = (m_store->channelValueAt(c, i) >= 0.5);
+                    const double nextX = mapX(ti);
+                    const int col = static_cast<int>(std::floor(nextX));
+
+                    if (nextHigh != curHigh) {
+                        if (curHigh)
+                            addHighRect(prevX, nextX);
+
+                        if (col == lastToggleCol) {
+                            ++togglesInCol;
+                            if (togglesInCol <= 2) {
+                                stepPts.emplace_back(nextX, prevY);
+                                stepPts.emplace_back(nextX, nextHigh ? yHigh : yLow);
+                            }
+                        } else {
+                            lastToggleCol = col;
+                            togglesInCol = 1;
+                            stepPts.emplace_back(nextX, prevY);
+                            stepPts.emplace_back(nextX, nextHigh ? yHigh : yLow);
+                        }
+
+                        curHigh = nextHigh;
+                        prevX = nextX;
+                        prevY = curHigh ? yHigh : yLow;
+                    }
+                }
+
+                const double endX = qMin(pr.right(), mapX(qMax(prevT, liveEndX)));
+                if (endX > prevX) {
+                    if (curHigh)
+                        addHighRect(prevX, endX);
+                    stepPts.emplace_back(endX, prevY);
+                }
+
+                if (!fillTris.empty()) {
+                    QColor highFill = ch.color;
+                    highFill.setAlpha(m_darkTheme ? 48 : 34);
+                    auto *fillNode = createLineNode(QSGGeometry::DrawTriangles, highFill, 1.0f);
+                    setLineNodePoints(fillNode, fillTris, highFill);
+                    root->curvesContainer->appendChildNode(fillNode);
+                }
+                if (stepPts.size() >= 2) {
+                    auto *lineNode = createLineNode(QSGGeometry::DrawLineStrip, ch.color, 1.6f);
+                    setLineNodePoints(lineNode, stepPts, ch.color);
+                    root->curvesContainer->appendChildNode(lineNode);
+                }
+            }
+        }
+    }
+
+    setLineNodePoints(root->gridNode, gridPts, gridColor);
+    setLineNodePoints(root->zeroNode, zeroPts, zeroLineColor);
+
+    // 4. Event Marker Dashed Vertical Lines (Clipped to waveClip)
+    const double markerMaxX = hasLimit ? qMin(xMax, limitX) : xMax;
+    const auto &markers = m_store->markers();
+    if (!markers.isEmpty()) {
+        std::vector<QPointF> mInfoPts, mWarnPts, mErrPts;
+        for (const ScopeEventMarker &m : markers) {
+            if (m.timestampSec < xMin || m.timestampSec > markerMaxX)
+                continue;
+            const double px = mapX(m.timestampSec);
+            if (m.level == 2)
+                appendDashedVLine(mErrPts, px, pr.top(), pr.bottom());
+            else if (m.level == 1)
+                appendDashedVLine(mWarnPts, px, pr.top(), pr.bottom());
+            else
+                appendDashedVLine(mInfoPts, px, pr.top(), pr.bottom());
+        }
+        auto addMarkerLines = [&](const std::vector<QPointF> &lpts, const QColor &col) {
+            if (lpts.empty())
+                return;
+            auto *n = createLineNode(QSGGeometry::DrawLines, col, 1.1f);
+            setLineNodePoints(n, lpts, col);
+            root->curvesContainer->appendChildNode(n);
+        };
+        addMarkerLines(mInfoPts, QColor("#0071E3"));
+        addMarkerLines(mWarnPts, QColor("#FF9F0A"));
+        addMarkerLines(mErrPts, QColor("#FF453A"));
+    }
+
+    // 5. Playback Limit Line, Reference Cursor A Line, Hover Crosshair Line (Clipped to pr)
+    if (hasLimit && limitX >= xMin && limitX <= xMax) {
+        const double px = mapX(limitX);
+        std::vector<QPointF> limPts = { QPointF(px, pr.top()), QPointF(px, pr.bottom()) };
+        auto *n = createLineNode(QSGGeometry::DrawLines, QColor("#0071E3"), 1.6f);
+        setLineNodePoints(n, limPts, QColor("#0071E3"));
+        root->markersContainer->appendChildNode(n);
+    }
+
+    if (m_store->hasAnySamples()) {
+        if (m_store->anchorActive()) {
+            const double apx = mapX(m_store->anchorX());
+            if (apx >= pr.left() && apx <= pr.right()) {
+                std::vector<QPointF> aPts = { QPointF(apx, pr.top()), QPointF(apx, pr.bottom()) };
+                auto *n = createLineNode(QSGGeometry::DrawLines, QColor("#FF9F0A"), 1.6f);
+                setLineNodePoints(n, aPts, QColor("#FF9F0A"));
+                root->markersContainer->appendChildNode(n);
+            }
+        }
+
+        if (m_store->crosshairActive()) {
+            const double px = mapX(m_store->crosshairX());
+            if (px >= pr.left() && px <= pr.right()) {
+                const QColor crossColor = m_darkTheme ? QColor(255, 255, 255, 110) : QColor(0, 113, 227, 130);
+                std::vector<QPointF> cPts;
+                appendDashedVLine(cPts, px, pr.top(), pr.bottom(), 5.0, 4.0);
+                auto *n = createLineNode(QSGGeometry::DrawLines, crossColor, 1.0f);
+                setLineNodePoints(n, cPts, crossColor);
+                root->markersContainer->appendChildNode(n);
+            }
+        }
+    }
+
+    return root;
+}
+
+// ══════════════════════════════════════════════════════════════════════════════
+// Lightweight Overlay Painter (Axis Numbers, Labels, State Pills, Tags, HUD)
+// ══════════════════════════════════════════════════════════════════════════════
+void WavePlotItem::paintOverlay(QPainter *painter)
+{
+    if (!m_store || width() <= 1.0 || height() <= 1.0)
         return;
+
+    const QRectF pr = plotRect();
+    const QColor bgColor = m_darkTheme ? QColor("#0F0F12") : QColor("#FAFAFC");
+    const QColor axisTextColor = m_darkTheme ? QColor("#8E8E93") : QColor("#6E6E73");
+    const QColor borderColor = m_darkTheme ? QColor("#2C2C2E") : QColor("#E5E5EA");
 
     const double xMin = m_store->xMin();
     const double xMax = m_store->xMax();
 
     if (isLogicGroup()) {
-        paintLogicTracks(painter, pr, xMin, xMax, bgColor, gridColor, axisTextColor, borderColor);
+        paintLogicOverlay(painter, pr, xMin, xMax, bgColor, axisTextColor, borderColor);
     } else {
-        paintAnalogPlot(painter, pr, xMin, xMax, bgColor, gridColor, zeroLineColor, axisTextColor, borderColor);
+        paintAnalogOverlay(painter, pr, xMin, xMax, bgColor, axisTextColor, borderColor);
     }
 }
 
-void WavePlotItem::paintAnalogPlot(QPainter *painter, const QRectF &pr, double xMin, double xMax,
-                                   const QColor &bgColor, const QColor &gridColor, const QColor &zeroLineColor,
-                                   const QColor &axisTextColor, const QColor &borderColor)
+void WavePlotItem::paintAnalogOverlay(QPainter *painter, const QRectF &pr, double xMin, double xMax,
+                                      const QColor &bgColor, const QColor &axisTextColor, const QColor &borderColor)
 {
     const double xSpan = qMax(1e-6, xMax - xMin);
 
@@ -256,48 +810,42 @@ void WavePlotItem::paintAnalogPlot(QPainter *painter, const QRectF &pr, double x
     QFont axisFont(QStringLiteral("Consolas"));
     axisFont.setPixelSize(10);
     painter->setFont(axisFont);
+    painter->setPen(axisTextColor);
 
-    // ── Horizontal Grid + Y Axis Labels ──────────────────────────
+    // Y Axis Labels
     const int targetYTicks = qBound(3, static_cast<int>(pr.height() / 36.0), 8);
     const double yStep = niceStep(ySpan, targetYTicks);
     const double yFirst = std::ceil(yMin / yStep) * yStep;
-
     for (double yv = yFirst; yv <= yMax + yStep * 0.001; yv += yStep) {
         const double py = mapY(yv);
         if (py < pr.top() - 1.0 || py > pr.bottom() + 1.0)
             continue;
-        const bool isZero = (std::abs(yv) < yStep * 1e-4);
-        painter->setPen(QPen(isZero ? zeroLineColor : gridColor, isZero ? 1.2 : 1.0));
-        painter->drawLine(QPointF(pr.left(), py), QPointF(pr.right(), py));
-
-        painter->setPen(axisTextColor);
         painter->drawText(QRectF(4, py - 8, pr.left() - 10, 16),
                           Qt::AlignRight | Qt::AlignVCenter,
                           formatAxisValue(yv));
     }
 
-    // ── Vertical Grid + X Axis Labels ────────────────────────────
-    const int targetXTicks = qBound(4, static_cast<int>(pr.width() / 95.0), 12);
-    const double xStep = niceStep(xSpan, targetXTicks);
-    const double xFirst = std::ceil(xMin / xStep) * xStep;
-
-    for (double xv = xFirst; xv <= xMax + xStep * 0.001; xv += xStep) {
-        const double px = mapX(xv);
-        if (px < pr.left() - 1.0 || px > pr.right() + 1.0)
-            continue;
-        painter->setPen(QPen(gridColor, 1.0));
-        painter->drawLine(QPointF(px, pr.top()), QPointF(px, pr.bottom()));
-
-        painter->setPen(axisTextColor);
-        painter->drawText(QRectF(px - 34, pr.bottom() + 4, 68, 16),
-                          Qt::AlignHCenter | Qt::AlignTop,
-                          QStringLiteral("%1s").arg(formatAxisValue(xv)));
+    // X Axis Labels (skipped when sharing X axis in compact 1-column stack)
+    if (m_showXAxis) {
+        const int targetXTicks = qBound(4, static_cast<int>(pr.width() / 95.0), 12);
+        const double xStep = niceStep(xSpan, targetXTicks);
+        const double xFirst = std::ceil(xMin / xStep) * xStep;
+        for (double xv = xFirst; xv <= xMax + xStep * 0.001; xv += xStep) {
+            const double px = mapX(xv);
+            if (px < pr.left() - 1.0 || px > pr.right() + 1.0)
+                continue;
+            painter->drawText(QRectF(px - 34, pr.bottom() + 2, 68, 15),
+                              Qt::AlignHCenter | Qt::AlignTop,
+                              QStringLiteral("%1s").arg(formatAxisValue(xv)));
+        }
     }
 
-    painter->setPen(QPen(borderColor, 1.0));
-    painter->drawRect(pr);
+    int visibleInGroup = 0;
+    for (const ScopeChannel &ch : m_store->channels()) {
+        if (ch.visible && ch.groupId == m_groupId)
+            ++visibleInGroup;
+    }
 
-    // ── Waveforms (Per-Stream Multi-Rate, Clipped, Min-Max Decimated) ──
     const bool hasLimit = m_store->hasPlaybackLimit();
     const double limitX = hasLimit ? m_store->playbackLimitSec() : xMax;
     QRectF waveClip = pr;
@@ -306,104 +854,12 @@ void WavePlotItem::paintAnalogPlot(QPainter *painter, const QRectF &pr, double x
 
     painter->save();
     painter->setClipRect(waveClip);
-    painter->setRenderHint(QPainter::Antialiasing, true);
-
-    const auto &channels = m_store->channels();
-    int visibleInGroup = 0;
-    const int pixelCols = qMax(1, static_cast<int>(pr.width()));
-
-    for (int c = 0; c < channels.size(); ++c) {
-        const ScopeChannel &ch = channels.at(c);
-        if (!ch.visible || ch.groupId != m_groupId)
-            continue;
-        ++visibleInGroup;
-
-        const int sCount = m_store->streamSampleCount(ch.streamId);
-        if (sCount <= 0)
-            continue;
-
-        const int iStart = qMax(0, m_store->streamFindIndexForTimestamp(ch.streamId, xMin) - 1);
-        const int iEnd = qMin(sCount - 1, m_store->streamFindIndexForTimestamp(ch.streamId, xMax) + 1);
-        const int visiblePoints = iEnd - iStart + 1;
-        const bool decimate = (visiblePoints > pixelCols * 2);
-
-        QPen pen(ch.color, 1.75);
-        pen.setJoinStyle(Qt::RoundJoin);
-        pen.setCapStyle(Qt::RoundCap);
-        painter->setPen(pen);
-
-        QPainterPath path;
-        bool started = false;
-
-        if (!decimate) {
-            for (int i = iStart; i <= iEnd; ++i) {
-                const double px = mapX(m_store->streamTimestampAt(ch.streamId, i));
-                const double py = mapY(m_store->channelValueAt(c, i));
-                if (!started) {
-                    path.moveTo(px, py);
-                    started = true;
-                } else {
-                    if (ch.kind != ScopeChannelKind::Analog)
-                        path.lineTo(px, path.currentPosition().y()); // Step-hold for mixed logic/state in analog pane
-                    path.lineTo(px, py);
-                }
-            }
-        } else {
-            int curCol = -1;
-            double colMinY = 0.0;
-            double colMaxY = 0.0;
-            double colFirstY = 0.0;
-            double colLastY = 0.0;
-
-            auto flushCol = [&](int col) {
-                if (col < 0)
-                    return;
-                const double xPx = pr.left() + static_cast<double>(col) + 0.5;
-                if (!started) {
-                    path.moveTo(xPx, colFirstY);
-                    started = true;
-                } else {
-                    path.lineTo(xPx, colFirstY);
-                }
-                if (std::abs(colMaxY - colMinY) > 0.5) {
-                    path.lineTo(xPx, colMinY);
-                    path.lineTo(xPx, colMaxY);
-                }
-                path.lineTo(xPx, colLastY);
-            };
-
-            for (int i = iStart; i <= iEnd; ++i) {
-                const double px = mapX(m_store->streamTimestampAt(ch.streamId, i));
-                const double py = mapY(m_store->channelValueAt(c, i));
-                const int col = static_cast<int>(std::floor(px - pr.left()));
-                if (col != curCol) {
-                    flushCol(curCol);
-                    curCol = col;
-                    colFirstY = colLastY = colMinY = colMaxY = py;
-                } else {
-                    if (py < colMinY) colMinY = py;
-                    if (py > colMaxY) colMaxY = py;
-                    colLastY = py;
-                }
-            }
-            flushCol(curCol);
-        }
-
-        if (started)
-            painter->drawPath(path);
-    }
-
-    paintMarkers(painter, pr, xMin, hasLimit ? qMin(xMax, limitX) : xMax);
+    paintMarkerTags(painter, pr, xMin, hasLimit ? qMin(xMax, limitX) : xMax);
     painter->restore();
 
     painter->save();
     painter->setClipRect(pr);
-    if (hasLimit && limitX >= xMin && limitX <= xMax) {
-        const double px = mapX(limitX);
-        painter->setPen(QPen(QColor(QStringLiteral("#0071E3")), 1.6));
-        painter->drawLine(QPointF(px, pr.top()), QPointF(px, pr.bottom()));
-    }
-    paintCrosshair(painter, pr, xMin, xMax, false, yMin, yMax, bgColor, axisTextColor, borderColor);
+    paintCrosshairHud(painter, pr, xMin, xMax, false, yMin, yMax, bgColor, axisTextColor, borderColor);
     painter->restore();
 
     if (visibleInGroup == 0) {
@@ -416,9 +872,8 @@ void WavePlotItem::paintAnalogPlot(QPainter *painter, const QRectF &pr, double x
     }
 }
 
-void WavePlotItem::paintLogicTracks(QPainter *painter, const QRectF &pr, double xMin, double xMax,
-                                    const QColor &bgColor, const QColor &gridColor,
-                                    const QColor &axisTextColor, const QColor &borderColor)
+void WavePlotItem::paintLogicOverlay(QPainter *painter, const QRectF &pr, double xMin, double xMax,
+                                     const QColor &bgColor, const QColor &axisTextColor, const QColor &borderColor)
 {
     const double xSpan = qMax(1e-6, xMax - xMin);
     auto mapX = [&](double x) -> double {
@@ -428,29 +883,22 @@ void WavePlotItem::paintLogicTracks(QPainter *painter, const QRectF &pr, double 
     QFont axisFont(QStringLiteral("Consolas"));
     axisFont.setPixelSize(10);
     painter->setFont(axisFont);
+    painter->setPen(axisTextColor);
 
-    // ── Vertical Grid + X Axis Labels ────────────────────────────
-    const int targetXTicks = qBound(4, static_cast<int>(pr.width() / 95.0), 12);
-    const double xStep = niceStep(xSpan, targetXTicks);
-    const double xFirst = std::ceil(xMin / xStep) * xStep;
-
-    for (double xv = xFirst; xv <= xMax + xStep * 0.001; xv += xStep) {
-        const double px = mapX(xv);
-        if (px < pr.left() - 1.0 || px > pr.right() + 1.0)
-            continue;
-        painter->setPen(QPen(gridColor, 1.0));
-        painter->drawLine(QPointF(px, pr.top()), QPointF(px, pr.bottom()));
-
-        painter->setPen(axisTextColor);
-        painter->drawText(QRectF(px - 34, pr.bottom() + 4, 68, 16),
-                          Qt::AlignHCenter | Qt::AlignTop,
-                          QStringLiteral("%1s").arg(formatAxisValue(xv)));
+    if (m_showXAxis) {
+        const int targetXTicks = qBound(4, static_cast<int>(pr.width() / 95.0), 12);
+        const double xStep = niceStep(xSpan, targetXTicks);
+        const double xFirst = std::ceil(xMin / xStep) * xStep;
+        for (double xv = xFirst; xv <= xMax + xStep * 0.001; xv += xStep) {
+            const double px = mapX(xv);
+            if (px < pr.left() - 1.0 || px > pr.right() + 1.0)
+                continue;
+            painter->drawText(QRectF(px - 34, pr.bottom() + 2, 68, 15),
+                              Qt::AlignHCenter | Qt::AlignTop,
+                              QStringLiteral("%1s").arg(formatAxisValue(xv)));
+        }
     }
 
-    painter->setPen(QPen(borderColor, 1.0));
-    painter->drawRect(pr);
-
-    // Collect visible tracks in this group
     QVector<int> trackChIndices;
     const auto &channels = m_store->channels();
     for (int c = 0; c < channels.size(); ++c) {
@@ -473,7 +921,6 @@ void WavePlotItem::paintLogicTracks(QPainter *painter, const QRectF &pr, double 
     const double limitX = hasLimit ? m_store->playbackLimitSec() : xMax;
     const double liveEndX = m_store->hasAnySamples() ? qMin(qMin(xMax, limitX), m_store->latestTimeSec()) : qMin(xMax, limitX);
 
-    // Draw track labels in left margin and horizontal separators
     QFont labelFont(QStringLiteral("Segoe UI"));
     labelFont.setPixelSize(11);
     labelFont.setWeight(QFont::Medium);
@@ -481,18 +928,12 @@ void WavePlotItem::paintLogicTracks(QPainter *painter, const QRectF &pr, double 
     stateFont.setPixelSize(10);
     stateFont.setWeight(QFont::DemiBold);
 
+    // Left track swatches & names
     for (int r = 0; r < nTracks; ++r) {
         const int c = trackChIndices.at(r);
         const ScopeChannel &ch = channels.at(c);
         const double yTop = pr.top() + r * rowH;
-        const double yBot = yTop + rowH;
 
-        if (r > 0) {
-            painter->setPen(QPen(gridColor, 1.0));
-            painter->drawLine(QPointF(pr.left(), yTop), QPointF(pr.right(), yTop));
-        }
-
-        // Left track swatch + name
         painter->setBrush(ch.color);
         painter->setPen(Qt::NoPen);
         painter->drawEllipse(QPointF(10.0, yTop + rowH * 0.5), 3.5, 3.5);
@@ -504,17 +945,19 @@ void WavePlotItem::paintLogicTracks(QPainter *painter, const QRectF &pr, double 
                           QFontMetricsF(labelFont).elidedText(ch.name, Qt::ElideRight, pr.left() - 24.0));
     }
 
-    // ── Draw Logic / State Waveforms (Clipped) ───────────────────
+    // State-mode rounded pills & marker tags (Clipped to waveClip)
     QRectF logicClip = pr;
     if (hasLimit)
         logicClip.setRight(qBound(pr.left(), mapX(limitX), pr.right()));
     painter->save();
     painter->setClipRect(logicClip);
-    painter->setRenderHint(QPainter::Antialiasing, true);
 
     for (int r = 0; r < nTracks; ++r) {
         const int c = trackChIndices.at(r);
         const ScopeChannel &ch = channels.at(c);
+        if (ch.kind != ScopeChannelKind::State)
+            continue;
+
         const int sCount = m_store->streamSampleCount(ch.streamId);
         if (sCount <= 0)
             continue;
@@ -524,129 +967,62 @@ void WavePlotItem::paintLogicTracks(QPainter *painter, const QRectF &pr, double 
         const double yHigh = yTop + pad;
         const double yLow = yTop + rowH - pad;
 
-        // Start from hold index <= xMin so transitions before the left edge still render across the viewport
         int iStart = m_store->streamFindHoldIndexForTimestamp(ch.streamId, xMin);
         if (iStart < 0)
             iStart = 0;
         const int iEnd = qMin(sCount - 1, m_store->streamFindIndexForTimestamp(ch.streamId, xMax));
 
-        if (ch.kind == ScopeChannelKind::State) {
-            // Render rounded state pills between state transitions
-            painter->setFont(stateFont);
-            int curState = static_cast<int>(std::llround(m_store->channelValueAt(c, iStart)));
-            double segStartT = qMax(xMin, m_store->streamTimestampAt(ch.streamId, iStart));
+        painter->setFont(stateFont);
+        int curState = static_cast<int>(std::llround(m_store->channelValueAt(c, iStart)));
+        double segStartT = qMax(xMin, m_store->streamTimestampAt(ch.streamId, iStart));
 
-            auto drawStateSeg = [&](double t0, double t1, int stVal) {
-                const double x0 = qMax(pr.left(), mapX(t0));
-                const double x1 = qMin(pr.right(), mapX(t1));
-                if (x1 - x0 < 1.0)
-                    return;
-                QColor base = ScopeDataStore::defaultColorForChannel(qAbs(stVal) + c);
-                QColor fill = base;
-                fill.setAlpha(m_darkTheme ? 72 : 46);
-                const QRectF pill(x0 + 0.5, yHigh, qMax(1.0, x1 - x0 - 1.0), yLow - yHigh);
-                painter->setBrush(fill);
-                painter->setPen(QPen(base, 1.2));
-                painter->drawRoundedRect(pill, 4.0, 4.0);
+        auto drawStateSeg = [&](double t0, double t1, int stVal) {
+            const double x0 = qMax(pr.left(), mapX(t0));
+            const double x1 = qMin(pr.right(), mapX(t1));
+            if (x1 - x0 < 1.0)
+                return;
+            QColor base = ScopeDataStore::defaultColorForChannel(qAbs(stVal) + c);
+            QColor fill = base;
+            fill.setAlpha(m_darkTheme ? 72 : 46);
+            const QRectF pill(x0 + 0.5, yHigh, qMax(1.0, x1 - x0 - 1.0), yLow - yHigh);
+            painter->setBrush(fill);
+            painter->setPen(QPen(base, 1.2));
+            painter->drawRoundedRect(pill, 4.0, 4.0);
 
-                if (pill.width() >= 28.0) {
-                    const QString lbl = m_store->formatChannelValue(c, static_cast<double>(stVal));
-                    painter->setPen(m_darkTheme ? QColor("#F5F5F7") : QColor("#1D1D1F"));
-                    painter->drawText(pill.adjusted(4, 0, -4, 0), Qt::AlignCenter,
-                                      QFontMetricsF(stateFont).elidedText(lbl, Qt::ElideRight, pill.width() - 8.0));
-                }
-            };
-
-            for (int i = iStart + 1; i <= iEnd; ++i) {
-                const double ti = m_store->streamTimestampAt(ch.streamId, i);
-                if (ti > xMax)
-                    break;
-                const int nextState = static_cast<int>(std::llround(m_store->channelValueAt(c, i)));
-                if (nextState != curState) {
-                    drawStateSeg(segStartT, ti, curState);
-                    curState = nextState;
-                    segStartT = ti;
-                }
+            if (pill.width() >= 28.0) {
+                const QString lbl = m_store->formatChannelValue(c, static_cast<double>(stVal));
+                painter->setPen(m_darkTheme ? QColor("#F5F5F7") : QColor("#1D1D1F"));
+                painter->drawText(pill.adjusted(4, 0, -4, 0), Qt::AlignCenter,
+                                  QFontMetricsF(stateFont).elidedText(lbl, Qt::ElideRight, pill.width() - 8.0));
             }
-            const double endT = qMax(segStartT, liveEndX);
-            if (endT > segStartT)
-                drawStateSeg(segStartT, endT, curState);
-        } else {
-            // Logic (1-bit digital step-hold waveform + translucent HIGH fill)
-            QColor highFill = ch.color;
-            highFill.setAlpha(m_darkTheme ? 48 : 34);
-            QPen stepPen(ch.color, 1.6);
-            stepPen.setJoinStyle(Qt::MiterJoin);
+        };
 
-            QPainterPath path;
-            bool curHigh = (m_store->channelValueAt(c, iStart) >= 0.5);
-            double prevT = qMax(xMin, m_store->streamTimestampAt(ch.streamId, iStart));
-            double prevX = qMax(pr.left(), mapX(prevT));
-            double prevY = curHigh ? yHigh : yLow;
-            path.moveTo(prevX, prevY);
-
-            int lastToggleCol = -999;
-            int togglesInCol = 0;
-
-            for (int i = iStart + 1; i <= iEnd; ++i) {
-                const double ti = m_store->streamTimestampAt(ch.streamId, i);
-                if (ti > xMax)
-                    break;
-                const bool nextHigh = (m_store->channelValueAt(c, i) >= 0.5);
-                const double nextX = mapX(ti);
-                const int col = static_cast<int>(std::floor(nextX));
-
-                if (nextHigh != curHigh) {
-                    if (curHigh && nextX > prevX)
-                        painter->fillRect(QRectF(prevX, yHigh, nextX - prevX, yLow - yHigh), highFill);
-
-                    if (col == lastToggleCol) {
-                        ++togglesInCol;
-                        if (togglesInCol <= 2) {
-                            path.lineTo(nextX, prevY);
-                            path.lineTo(nextX, nextHigh ? yHigh : yLow);
-                        }
-                    } else {
-                        lastToggleCol = col;
-                        togglesInCol = 1;
-                        path.lineTo(nextX, prevY);
-                        path.lineTo(nextX, nextHigh ? yHigh : yLow);
-                    }
-
-                    curHigh = nextHigh;
-                    prevX = nextX;
-                    prevY = curHigh ? yHigh : yLow;
-                }
+        for (int i = iStart + 1; i <= iEnd; ++i) {
+            const double ti = m_store->streamTimestampAt(ch.streamId, i);
+            if (ti > xMax)
+                break;
+            const int nextState = static_cast<int>(std::llround(m_store->channelValueAt(c, i)));
+            if (nextState != curState) {
+                drawStateSeg(segStartT, ti, curState);
+                curState = nextState;
+                segStartT = ti;
             }
-
-            const double endX = qMin(pr.right(), mapX(qMax(prevT, liveEndX)));
-            if (endX > prevX) {
-                if (curHigh)
-                    painter->fillRect(QRectF(prevX, yHigh, endX - prevX, yLow - yHigh), highFill);
-                path.lineTo(endX, prevY);
-            }
-
-            painter->setPen(stepPen);
-            painter->setBrush(Qt::NoBrush);
-            painter->drawPath(path);
         }
+        const double endT = qMax(segStartT, liveEndX);
+        if (endT > segStartT)
+            drawStateSeg(segStartT, endT, curState);
     }
 
-    paintMarkers(painter, pr, xMin, hasLimit ? qMin(xMax, limitX) : xMax);
+    paintMarkerTags(painter, pr, xMin, hasLimit ? qMin(xMax, limitX) : xMax);
     painter->restore();
 
     painter->save();
     painter->setClipRect(pr);
-    if (hasLimit && limitX >= xMin && limitX <= xMax) {
-        const double px = mapX(limitX);
-        painter->setPen(QPen(QColor(QStringLiteral("#0071E3")), 1.6));
-        painter->drawLine(QPointF(px, pr.top()), QPointF(px, pr.bottom()));
-    }
-    paintCrosshair(painter, pr, xMin, xMax, true, 0.0, 1.0, bgColor, axisTextColor, borderColor);
+    paintCrosshairHud(painter, pr, xMin, xMax, true, 0.0, 1.0, bgColor, axisTextColor, borderColor);
     painter->restore();
 }
 
-void WavePlotItem::paintMarkers(QPainter *painter, const QRectF &pr, double xMin, double xMax)
+void WavePlotItem::paintMarkerTags(QPainter *painter, const QRectF &pr, double xMin, double xMax)
 {
     const auto &markers = m_store->markers();
     if (markers.isEmpty())
@@ -667,47 +1043,41 @@ void WavePlotItem::paintMarkers(QPainter *painter, const QRectF &pr, double xMin
     int staggerRow = 0;
 
     for (const ScopeEventMarker &m : markers) {
-        if (m.timestampSec < xMin || m.timestampSec > xMax)
+        if (m.timestampSec < xMin || m.timestampSec > xMax || m.label.isEmpty())
             continue;
         const double px = mapX(m.timestampSec);
         QColor mc = (m.level == 2) ? QColor("#FF453A")
                   : (m.level == 1 ? QColor("#FF9F0A") : QColor("#0071E3"));
 
-        QPen linePen(mc, 1.1, Qt::DashLine);
-        painter->setPen(linePen);
-        painter->drawLine(QPointF(px, pr.top()), QPointF(px, pr.bottom()));
+        const double tagW = qMin(160.0, fm.horizontalAdvance(m.label) + 12.0);
+        const double tagH = 16.0;
+        if (px < lastTagRight + 4.0)
+            staggerRow = (staggerRow + 1) % 3;
+        else
+            staggerRow = 0;
 
-        if (!m.label.isEmpty()) {
-            const double tagW = qMin(160.0, fm.horizontalAdvance(m.label) + 12.0);
-            const double tagH = 16.0;
-            if (px < lastTagRight + 4.0)
-                staggerRow = (staggerRow + 1) % 3;
-            else
-                staggerRow = 0;
+        double tagX = px + 3.0;
+        if (tagX + tagW > pr.right() - 2.0)
+            tagX = qMax(pr.left() + 2.0, px - tagW - 3.0);
+        const double tagY = pr.top() + 3.0 + staggerRow * (tagH + 2.0);
+        lastTagRight = tagX + tagW;
 
-            double tagX = px + 3.0;
-            if (tagX + tagW > pr.right() - 2.0)
-                tagX = qMax(pr.left() + 2.0, px - tagW - 3.0);
-            const double tagY = pr.top() + 3.0 + staggerRow * (tagH + 2.0);
-            lastTagRight = tagX + tagW;
+        QColor bg = mc;
+        bg.setAlpha(m_darkTheme ? 215 : 225);
+        painter->setBrush(bg);
+        painter->setPen(Qt::NoPen);
+        painter->drawRoundedRect(QRectF(tagX, tagY, tagW, tagH), 4.0, 4.0);
 
-            QColor bg = mc;
-            bg.setAlpha(m_darkTheme ? 215 : 225);
-            painter->setBrush(bg);
-            painter->setPen(Qt::NoPen);
-            painter->drawRoundedRect(QRectF(tagX, tagY, tagW, tagH), 4.0, 4.0);
-
-            painter->setPen(QColor("#FFFFFF"));
-            painter->drawText(QRectF(tagX + 5.0, tagY, tagW - 10.0, tagH),
-                              Qt::AlignLeft | Qt::AlignVCenter,
-                              fm.elidedText(m.label, Qt::ElideRight, tagW - 10.0));
-        }
+        painter->setPen(QColor("#FFFFFF"));
+        painter->drawText(QRectF(tagX + 5.0, tagY, tagW - 10.0, tagH),
+                          Qt::AlignLeft | Qt::AlignVCenter,
+                          fm.elidedText(m.label, Qt::ElideRight, tagW - 10.0));
     }
 }
 
-void WavePlotItem::paintCrosshair(QPainter *painter, const QRectF &pr, double xMin, double xMax,
-                                  bool logicMode, double yMin, double yMax,
-                                  const QColor &bgColor, const QColor &axisTextColor, const QColor &borderColor)
+void WavePlotItem::paintCrosshairHud(QPainter *painter, const QRectF &pr, double xMin, double xMax,
+                                     bool logicMode, double yMin, double yMax,
+                                     const QColor &bgColor, const QColor &axisTextColor, const QColor &borderColor)
 {
     if (!m_store->hasAnySamples())
         return;
@@ -715,15 +1085,12 @@ void WavePlotItem::paintCrosshair(QPainter *painter, const QRectF &pr, double xM
     const double xSpan = qMax(1e-6, xMax - xMin);
     const double ySpan = qMax(1e-9, yMax - yMin);
 
-    // 1. Orange A reference cursor (Shift+Click to place/toggle, Shift+Right-Click to clear)
+    // 1. Orange A reference cursor badge (vertical line is drawn on GPU)
     if (m_store->anchorActive()) {
         const double ax = m_store->anchorX();
         const double apx = pr.left() + ((ax - xMin) / xSpan) * pr.width();
         if (apx >= pr.left() && apx <= pr.right()) {
             const QColor aColor(QStringLiteral("#FF9F0A"));
-            painter->setPen(QPen(aColor, 1.6, Qt::SolidLine));
-            painter->drawLine(QPointF(apx, pr.top()), QPointF(apx, pr.bottom()));
-
             QFont aFont(QStringLiteral("Consolas"));
             aFont.setPixelSize(10);
             aFont.setBold(true);
@@ -744,10 +1111,6 @@ void WavePlotItem::paintCrosshair(QPainter *painter, const QRectF &pr, double xM
     const double px = pr.left() + ((cx - xMin) / xSpan) * pr.width();
     if (px < pr.left() || px > pr.right())
         return;
-
-    const QColor crossColor = m_darkTheme ? QColor(255, 255, 255, 110) : QColor(0, 113, 227, 130);
-    painter->setPen(QPen(crossColor, 1.0, Qt::DashLine));
-    painter->drawLine(QPointF(px, pr.top()), QPointF(px, pr.bottom()));
 
     struct HudLine { QColor color; QString text; };
     QVector<HudLine> hudLines;

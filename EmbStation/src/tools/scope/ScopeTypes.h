@@ -65,7 +65,7 @@ struct ScopeSampleBatch {
 
 struct ScopeEventMarker {
     double timestampSec = 0.0;
-    uint8_t level = 0; // 0 = Info, 1 = Warn, 2 = Fault
+    uint8_t level = 0; // 0 = Info, 1 = Warn, 2 = Fault, 3 = Drop (subtle)
     QString label;
 };
 

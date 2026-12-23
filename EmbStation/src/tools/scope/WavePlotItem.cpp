@@ -290,7 +290,8 @@ bool WavePlotItem::isLogicGroup() const
 
 QRectF WavePlotItem::plotRect() const
 {
-    const double leftMargin = isLogicGroup() ? 82.0 : 58.0;
+    // Keep Analog & Logic left margins identical so cursors, grid lines & drop ticks align pixel-for-pixel vertically
+    constexpr double leftMargin = 68.0;
     constexpr double rightMargin = 8.0;
     constexpr double topMargin = 5.0;
     const double bottomMargin = m_showXAxis ? 18.0 : 5.0;
@@ -768,25 +769,28 @@ QSGNode *WavePlotItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *)
     const double markerMaxX = hasLimit ? qMin(xMax, limitX) : xMax;
     const auto &markers = m_store->markers();
     if (!markers.isEmpty()) {
-        std::vector<QPointF> mInfoPts, mWarnPts, mErrPts;
+        std::vector<QPointF> mInfoPts, mWarnPts, mErrPts, mDropPts;
         for (const ScopeEventMarker &m : markers) {
             if (m.timestampSec < xMin || m.timestampSec > markerMaxX)
                 continue;
             const double px = mapX(m.timestampSec);
-            if (m.level == 2)
+            if (m.level == 3)
+                appendDashedVLine(mDropPts, px, pr.top(), pr.bottom(), 3.0, 4.0);
+            else if (m.level == 2)
                 appendDashedVLine(mErrPts, px, pr.top(), pr.bottom());
             else if (m.level == 1)
                 appendDashedVLine(mWarnPts, px, pr.top(), pr.bottom());
             else
                 appendDashedVLine(mInfoPts, px, pr.top(), pr.bottom());
         }
-        auto addMarkerLines = [&](const std::vector<QPointF> &lpts, const QColor &col) {
+        auto addMarkerLines = [&](const std::vector<QPointF> &lpts, const QColor &col, float w = 1.1f) {
             if (lpts.empty())
                 return;
-            auto *n = createLineNode(QSGGeometry::DrawLines, col, 1.1f);
+            auto *n = createLineNode(QSGGeometry::DrawLines, col, w);
             setLineNodePoints(n, lpts, col);
             root->curvesContainer->appendChildNode(n);
         };
+        addMarkerLines(mDropPts, QColor(255, 105, 97, 85), 1.0f);
         addMarkerLines(mInfoPts, QColor("#0071E3"));
         addMarkerLines(mWarnPts, QColor("#FF9F0A"));
         addMarkerLines(mErrPts, QColor("#FF453A"));
@@ -1108,9 +1112,24 @@ void WavePlotItem::paintMarkerTags(QPainter *painter, const QRectF &pr, double x
     int staggerRow = 0;
 
     for (const ScopeEventMarker &m : markers) {
-        if (m.timestampSec < xMin || m.timestampSec > xMax || m.label.isEmpty())
+        if (m.timestampSec < xMin || m.timestampSec > xMax)
             continue;
         const double px = mapX(m.timestampSec);
+
+        // Level 3 (Drop): tiny non-intrusive top-edge triangle tick (never blocks waveform)
+        if (m.level == 3) {
+            QPolygonF tri;
+            tri << QPointF(px - 3.5, pr.top())
+                << QPointF(px + 3.5, pr.top())
+                << QPointF(px, pr.top() + 5.0);
+            painter->setBrush(QColor(255, 105, 97, 195));
+            painter->setPen(Qt::NoPen);
+            painter->drawPolygon(tri);
+            continue;
+        }
+
+        if (m.label.isEmpty())
+            continue;
         QColor mc = (m.level == 2) ? QColor("#FF453A")
                   : (m.level == 1 ? QColor("#FF9F0A") : QColor("#0071E3"));
 

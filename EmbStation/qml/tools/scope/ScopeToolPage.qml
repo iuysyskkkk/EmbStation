@@ -37,6 +37,7 @@ Page {
     property string draggingChannelColor: "#0071E3"
     property int draggingGroupId: -1
     property string draggingGroupName: ""
+    property int dropTargetGroupId: -1
     property real dragX: 0
     property real dragY: 0
 
@@ -65,28 +66,53 @@ Page {
         draggingChannelIndex = -1
     }
 
+    function hitTestPlotGroup(overlayPt) {
+        if (!plotGrid) return -1
+        var gp = dragOverlay.mapToItem(plotGrid, overlayPt.x, overlayPt.y)
+        for (var i = 0; i < plotGrid.children.length; ++i) {
+            var item = plotGrid.children[i]
+            if (item && item.visible && item.gid !== undefined) {
+                if (gp.x >= item.x && gp.x <= item.x + item.width
+                    && gp.y >= item.y && gp.y <= item.y + item.height) {
+                    return item.gid
+                }
+            }
+        }
+        return -1
+    }
+
     function beginGroupDrag(gid, gName, overlayPt) {
         draggingChannelIndex = -1
         draggingGroupId = gid
         draggingGroupName = gName
         dragX = overlayPt.x
         dragY = overlayPt.y
+        dropTargetGroupId = hitTestPlotGroup(overlayPt)
     }
 
     function updateGroupDrag(overlayPt) {
         if (draggingGroupId < 0) return
         dragX = overlayPt.x
         dragY = overlayPt.y
+        dropTargetGroupId = hitTestPlotGroup(overlayPt)
     }
 
     function finishGroupDrag() {
         if (draggingGroupId < 0) return
-        groupDragGhost.Drag.drop()
+        var srcGid = draggingGroupId
+        var dstGid = dropTargetGroupId
+        if (dstGid >= 0 && dstGid !== srcGid && scopeapp) {
+            scopeapp.moveGroup(srcGid, dstGid)
+        } else {
+            groupDragGhost.Drag.drop()
+        }
         draggingGroupId = -1
+        dropTargetGroupId = -1
     }
 
     function cancelGroupDrag() {
         draggingGroupId = -1
+        dropTargetGroupId = -1
     }
 
     background: Rectangle { color: AppleTheme.windowBg }
@@ -118,17 +144,16 @@ Page {
             visible: scopePage.draggingChannelIndex >= 0
             width: 176
             height: 32
-            x: scopePage.dragX - width / 2
-            y: scopePage.dragY - height / 2
+            x: Math.max(8, Math.min(dragOverlay.width - width - 8, scopePage.dragX - width / 2))
+            y: Math.max(8, Math.min(dragOverlay.height - height - 8, scopePage.dragY - height / 2))
             radius: AppleTheme.radiusSm
-            color: AppleTheme.cardBg
+            color: AppleTheme.dark ? "#22242A" : "#FFFFFF"
             border.color: AppleTheme.accent
             border.width: 2
-            opacity: 0.95
 
             Drag.active: scopePage.draggingChannelIndex >= 0
-            Drag.hotSpot.x: width / 2
-            Drag.hotSpot.y: height / 2
+            Drag.hotSpot.x: Math.max(4, Math.min(width - 4, scopePage.dragX - x))
+            Drag.hotSpot.y: Math.max(4, Math.min(height - 4, scopePage.dragY - y))
             Drag.keys: ["scope-channel"]
 
             RowLayout {
@@ -155,25 +180,23 @@ Page {
         Rectangle {
             id: groupDragGhost
             visible: scopePage.draggingGroupId >= 0
-            width: 176
-            height: 32
-            x: scopePage.dragX - width / 2
-            y: scopePage.dragY - height / 2
+            width: Math.min(200, Math.max(96, groupGhostRow.implicitWidth + 24))
+            height: 30
+            x: Math.max(8, Math.min(dragOverlay.width - width - 8, scopePage.dragX - 24))
+            y: Math.max(8, Math.min(dragOverlay.height - height - 8, scopePage.dragY - height / 2))
             radius: AppleTheme.radiusSm
-            color: AppleTheme.cardBg
+            color: AppleTheme.dark ? "#22242A" : "#FFFFFF"
             border.color: AppleTheme.accent
             border.width: 2
-            opacity: 0.95
 
             Drag.active: scopePage.draggingGroupId >= 0
-            Drag.hotSpot.x: width / 2
-            Drag.hotSpot.y: height / 2
+            Drag.hotSpot.x: Math.max(4, Math.min(width - 4, scopePage.dragX - x))
+            Drag.hotSpot.y: Math.max(4, Math.min(height - 4, scopePage.dragY - y))
             Drag.keys: ["scope-group"]
 
-            RowLayout {
-                anchors.fill: parent
-                anchors.leftMargin: 10
-                anchors.rightMargin: 10
+            Row {
+                id: groupGhostRow
+                anchors.centerIn: parent
                 spacing: 6
                 Label {
                     text: "⋮⋮"
@@ -181,13 +204,11 @@ Page {
                     color: AppleTheme.accent
                 }
                 Label {
-                    Layout.fillWidth: true
                     text: scopePage.draggingGroupName
                     font.family: AppleTheme.fontDisplay
                     font.pixelSize: 12
                     font.weight: Font.DemiBold
                     color: AppleTheme.textPrimary
-                    elide: Text.ElideRight
                 }
             }
         }
@@ -327,6 +348,7 @@ Page {
 
                 // Center Multi-Group Oscilloscope Canvas (1-Col aligned stack or 2-Col widescreen grid!)
                 GridLayout {
+                    id: plotGrid
                     Layout.fillWidth: true
                     Layout.fillHeight: true
                     columns: scopePage.gridColumns
@@ -357,9 +379,12 @@ Page {
                         Layout.preferredHeight: groupData.collapsed ? 30 : (compactLogicCard ? compactLogicHeight : -1)
                         Layout.minimumHeight: groupData.collapsed ? 30 : (compactLogicCard ? compactLogicHeight : 115)
                         opacity: scopePage.draggingGroupId === plotCard.gid ? 0.42 : 1.0
-                        border.color: (plotDrop.containsDrag && scopePage.draggingGroupId !== plotCard.gid)
-                                      ? AppleTheme.accent : AppleTheme.hairline
-                        border.width: (plotDrop.containsDrag && scopePage.draggingGroupId !== plotCard.gid) ? 2 : 1
+                        readonly property bool isDropHover: (plotDrop.containsDrag && scopePage.draggingChannelIndex >= 0)
+                                                            || (scopePage.dropTargetGroupId === plotCard.gid
+                                                                && scopePage.draggingGroupId >= 0
+                                                                && scopePage.draggingGroupId !== plotCard.gid)
+                        border.color: isDropHover ? AppleTheme.accent : AppleTheme.hairline
+                        border.width: isDropHover ? 2 : 1
 
                         // Allow dragging channels onto a plot pane OR dragging plot groups to reorder them!
                         DropArea {
@@ -429,6 +454,10 @@ Page {
                                             dragStarted = false
                                         }
                                     }
+                                    Component.onDestruction: {
+                                        if (dragStarted)
+                                            scopePage.cancelGroupDrag()
+                                    }
                                 }
 
                                 RowLayout {
@@ -458,9 +487,11 @@ Page {
                                         clip: true
                                         contentWidth: legendRow.implicitWidth
                                         contentHeight: height
+                                        interactive: contentWidth > width
                                         flickableDirection: Flickable.HorizontalFlick
 
                                         TapHandler {
+                                            enabled: parent.interactive
                                             onTapped: if (scopeapp) scopeapp.setGroupCollapsed(plotCard.gid, !groupData.collapsed)
                                         }
 
@@ -708,7 +739,15 @@ Page {
                           + "  ·  Samples: " + (scopeapp ? scopeapp.sampleCount : 0)
                           + "  ·  X Win: " + (scopeapp ? scopeapp.xWindowText : "10.00 s")
                           + (scopeapp && scopeapp.markerCount > 0 ? ("  ·  Markers: " + scopeapp.markerCount) : "")
-                          + (scopeapp && scopeapp.droppedFrames > 0 ? ("  ·  Drop: " + scopeapp.droppedFrames) : "")
+                }
+
+                Label {
+                    font.family: AppleTheme.fontMono
+                    font.pixelSize: 11
+                    font.bold: scopeapp && (scopeapp.droppedFrames > 0 || scopeapp.crcErrors > 0)
+                    color: (scopeapp && (scopeapp.droppedFrames > 0 || scopeapp.crcErrors > 0))
+                           ? AppleTheme.danger : AppleTheme.textTertiary
+                    text: "·  Drop: " + (scopeapp ? scopeapp.droppedFrames : 0)
                           + (scopeapp && scopeapp.crcErrors > 0 ? ("  ·  CRC Err: " + scopeapp.crcErrors) : "")
                 }
 

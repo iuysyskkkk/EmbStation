@@ -2,6 +2,18 @@
 
 All notable changes to **EmbStation (Embedded Workstation)** are documented in this file.
 
+## [v4.7.3] - 2026-12-23
+
+### Improvements
+- **Subtle Waveform Drop Indicators (`ScopeDataStore`, `WavePlotItem`, `ScopeToolPage`)**:
+  - Automatically records coalesced drop markers (250 ms merge window) at the exact MCU waveform timestamp whenever `EmbPlot` sequence gaps occur.
+  - Renders drops non-intrusively on the waveform as a faint translucent dashed vertical hairline plus a tiny 7×5 px top-border downward triangle (zero text clutter), and highlights `Drop: N` in red on the bottom status bar when `N > 0`.
+- **Pixel-Perfect Analog & Logic X-Axis Alignment (`WavePlotItem`)**:
+  - Unified `leftMargin` (68 px) across Analog and Logic groups so vertical grid lines, hover crosshair, Reference Cursor A, and drop markers align strictly vertically across stacked panes.
+- **Group Drag Ghost & Split View Ratio Persistence (`ScopeToolPage`, `main.qml`)**:
+  - Clamped group/channel drag ghost inside viewport bounds, sized `groupDragGhost` snugly with opaque background, and enabled dragging across the entire group header bar when legend doesn't overflow.
+  - Persisted Split View left/right pane ratio (`splitSecondaryRatio`) across restarts.
+
 ## [v4.7.2] - 2026-12-23
 
 ### Improvements

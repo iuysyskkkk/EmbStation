@@ -43,6 +43,7 @@ ApplicationWindow {
         property string lastToolId: "serial"
         property string lastSecondaryToolId: "ble"
         property bool lastSplitEnabled: false
+        property real splitSecondaryRatio: 0.5
         property bool lastSidebarCollapsed: false
         property bool darkMode: false
         property int logFontSize: 12
@@ -589,6 +590,11 @@ ApplicationWindow {
                     id: workspaceSplit
                     anchors.fill: parent
                     orientation: Qt.Horizontal
+                    onResizingChanged: {
+                        if (!resizing && window.splitEnabled && width > 0 && secondarySlot.width > 0) {
+                            appUiSettings.splitSecondaryRatio = Math.max(0.2, Math.min(0.8, secondarySlot.width / width))
+                        }
+                    }
 
                     handle: Rectangle {
                         implicitWidth: 5
@@ -630,7 +636,7 @@ ApplicationWindow {
                         id: secondarySlot
                         visible: window.splitEnabled
                         SplitView.fillHeight: true
-                        SplitView.preferredWidth: Math.max(360, workspaceSplit.width * 0.5)
+                        SplitView.preferredWidth: Math.max(360, workspaceSplit.width * Math.max(0.2, Math.min(0.8, appUiSettings.splitSecondaryRatio)))
                         SplitView.minimumWidth: 360
                         clip: true
 

@@ -85,11 +85,20 @@ int ScopeDataStore::resolveOrCreateGroup(const QString &groupName, ScopeGroupKin
         return existingId;
 
     // Reuse untouched empty default "Group 1" so schema-driven setup stays clean
-    if (m_groups.size() == 1 && m_channels.isEmpty() && m_groups.first().name == QStringLiteral("Group 1")) {
-        m_groups[0].name = trimmed;
-        m_groups[0].kind = preferredKind;
-        emit structureChanged();
-        return m_groups[0].id;
+    if (m_groups.size() == 1 && m_groups.first().name == QStringLiteral("Group 1")) {
+        bool hasAssigned = false;
+        for (const ScopeChannel &c : m_channels) {
+            if (c.groupId == m_groups.first().id) {
+                hasAssigned = true;
+                break;
+            }
+        }
+        if (!hasAssigned) {
+            m_groups[0].name = trimmed;
+            m_groups[0].kind = preferredKind;
+            emit structureChanged();
+            return m_groups[0].id;
+        }
     }
 
     return addGroup(trimmed, preferredKind);
@@ -97,11 +106,19 @@ int ScopeDataStore::resolveOrCreateGroup(const QString &groupName, ScopeGroupKin
 
 void ScopeDataStore::configureStream(const ScopeStreamSchema &schema)
 {
+    bool structDirty = !m_streams.contains(schema.streamId);
     ScopeStreamBuffer &sb = ensureStream(schema.streamId);
-    sb.name = schema.streamName.trimmed().isEmpty()
-                  ? QStringLiteral("Stream %1").arg(schema.streamId)
-                  : schema.streamName.trimmed();
-    sb.isEventMode = schema.isEventMode;
+    const QString nextStreamName = schema.streamName.trimmed().isEmpty()
+                                       ? QStringLiteral("Stream %1").arg(schema.streamId)
+                                       : schema.streamName.trimmed();
+    if (sb.name != nextStreamName) {
+        sb.name = nextStreamName;
+        structDirty = true;
+    }
+    if (sb.isEventMode != schema.isEventMode) {
+        sb.isEventMode = schema.isEventMode;
+        structDirty = true;
+    }
     sb.sampleRateHz = schema.sampleRateHz;
 
     const int targetChCount = qBound(0, schema.channels.size(), 64);
@@ -117,10 +134,12 @@ void ScopeDataStore::configureStream(const ScopeStreamSchema &schema)
             globalIdx = sb.channelIndices.at(localIdx);
         } else {
             isNewChannel = true;
+            structDirty = true;
             ScopeChannel ch;
             ch.index = m_channels.size();
             ch.streamId = schema.streamId;
             ch.localIndex = localIdx;
+            ch.groupId = -1;
             ch.color = spec.color.isValid() ? spec.color : defaultColorForChannel(ch.index);
             ch.buffer.fill(0.0, sb.capacity);
             globalIdx = ch.index;
@@ -129,26 +148,71 @@ void ScopeDataStore::configureStream(const ScopeStreamSchema &schema)
         }
 
         ScopeChannel &ch = m_channels[globalIdx];
-        ch.kind = spec.kind;
+        if (ch.kind != spec.kind) {
+            ch.kind = spec.kind;
+            structDirty = true;
+        }
         if (isNewChannel || !ch.userCustomizedName) {
-            ch.name = spec.name.trimmed().isEmpty()
-                          ? QStringLiteral("S%1_CH%2").arg(schema.streamId).arg(localIdx)
-                          : spec.name.trimmed();
+            const QString nextName = spec.name.trimmed().isEmpty()
+                                         ? QStringLiteral("S%1_CH%2").arg(schema.streamId).arg(localIdx)
+                                         : spec.name.trimmed();
+            if (ch.name != nextName) {
+                ch.name = nextName;
+                structDirty = true;
+            }
         }
-        ch.unit = spec.unit.trimmed();
-        if ((isNewChannel || !ch.userCustomizedColor) && spec.color.isValid())
+        const QString nextUnit = spec.unit.trimmed();
+        if (ch.unit != nextUnit) {
+            ch.unit = nextUnit;
+            structDirty = true;
+        }
+        if ((isNewChannel || !ch.userCustomizedColor) && spec.color.isValid() && ch.color != spec.color) {
             ch.color = spec.color;
-        if (isNewChannel || !ch.userCustomizedGroup || groupIndexById(ch.groupId) < 0)
-            ch.groupId = resolveOrCreateGroup(spec.groupName, prefKind);
-        if (isNewChannel || !ch.userCustomizedScaleOffset) {
-            ch.scale = (std::abs(spec.scale) > 1e-12 && std::isfinite(spec.scale)) ? spec.scale : 1.0;
-            ch.offset = std::isfinite(spec.offset) ? spec.offset : 0.0;
+            structDirty = true;
         }
-        ch.stateMap = spec.stateMap;
+        if (isNewChannel || !ch.userCustomizedGroup || groupIndexById(ch.groupId) < 0) {
+            const int nextGid = resolveOrCreateGroup(spec.groupName, prefKind);
+            if (ch.groupId != nextGid) {
+                ch.groupId = nextGid;
+                structDirty = true;
+            }
+        }
+        if (isNewChannel || !ch.userCustomizedScaleOffset) {
+            const double nextScale = (std::abs(spec.scale) > 1e-12 && std::isfinite(spec.scale)) ? spec.scale : 1.0;
+            const double nextOffset = std::isfinite(spec.offset) ? spec.offset : 0.0;
+            if (!qFuzzyCompare(ch.scale, nextScale) || !qFuzzyCompare(ch.offset, nextOffset)) {
+                ch.scale = nextScale;
+                ch.offset = nextOffset;
+                structDirty = true;
+            }
+        }
+        if (ch.stateMap != spec.stateMap) {
+            ch.stateMap = spec.stateMap;
+            structDirty = true;
+        }
     }
 
-    emit structureChanged();
-    emit axesChanged();
+    // If DATA arrived before SCHEMA, channels initially landed in default "Group 1" and then moved out.
+    // Prune the now-empty untouched default "Group 1" so no orphan empty card remains.
+    if (m_groups.size() > 1 && m_groups.first().name == QStringLiteral("Group 1")) {
+        const int g0Id = m_groups.first().id;
+        bool hasAny = false;
+        for (const ScopeChannel &c : m_channels) {
+            if (c.groupId == g0Id) {
+                hasAny = true;
+                break;
+            }
+        }
+        if (!hasAny) {
+            m_groups.removeFirst();
+            structDirty = true;
+        }
+    }
+
+    if (structDirty) {
+        emit structureChanged();
+        emit axesChanged();
+    }
 }
 
 void ScopeDataStore::ensureStreamChannels(uint8_t streamId, int count, const QStringList &names)
@@ -258,7 +322,23 @@ void ScopeDataStore::pushMarker(const ScopeEventMarker &marker)
 void ScopeDataStore::reportDrop(uint8_t streamId, uint32_t droppedFrames)
 {
     Q_UNUSED(streamId)
+    if (droppedFrames == 0)
+        return;
     m_droppedFrames += droppedFrames;
+
+    if (!hasAnySamples())
+        return;
+
+    const double ts = latestTimeSec();
+    // Coalesce burst drops within 250 ms into a single subtle marker to avoid visual clutter
+    if (!m_markers.isEmpty() && m_markers.last().level == 3 && std::abs(ts - m_markers.last().timestampSec) < 0.25) {
+        return;
+    }
+    ScopeEventMarker dm;
+    dm.timestampSec = ts;
+    dm.level = 3;
+    dm.label = QStringLiteral("Drop");
+    pushMarker(dm);
 }
 
 void ScopeDataStore::reportCrcError(uint32_t count)

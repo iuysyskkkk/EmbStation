@@ -50,25 +50,25 @@ $Description = "All-in-one Windows embedded workbench: BLE GATT debugger, Serial
 
 $Topics = @(
     "embedded",
+    "mcu",
     "ble",
-    "bluetooth-low-energy",
-    "serial-port",
+    "gatt",
+    "serial",
     "uart",
     "jlink",
     "rtt",
+    "wave",
+    "plot",
+    "scope",
     "oscilloscope",
-    "serial-plotter",
     "firmware",
-    "stm32",
-    "esp32",
-    "qt6",
-    "cpp",
-    "windows",
+    "hex",
+    "diff",
     "ssh",
     "sftp",
-    "mcp",
-    "model-context-protocol",
-    "developer-tools"
+    "crc",
+    "crypto",
+    "mcp"
 )
 
 Write-Host "==> Configuring GitHub About metadata for $Repo" -ForegroundColor Cyan
@@ -76,14 +76,14 @@ Write-Host "    Description: $Description"
 Write-Host "    Topics ($($Topics.Count)): $($Topics -join ', ')"
 
 if (-not $DryRun) {
-    $editArgs = @("repo", "edit", $Repo, "--description", $Description)
-    foreach ($t in $Topics) {
-        $editArgs += "--add-topic"
-        $editArgs += $t
-    }
-    & gh @editArgs
+    & gh repo edit $Repo --description $Description
     if ($LASTEXITCODE -ne 0) {
-        throw "Failed to update repository description/topics."
+        throw "Failed to update repository description."
+    }
+    $topicPayload = (@{ names = $Topics } | ConvertTo-Json -Compress)
+    $topicPayload | & gh api --method PUT "repos/$Repo/topics" --input - | Out-Null
+    if ($LASTEXITCODE -ne 0) {
+        throw "Failed to replace repository topics."
     }
     Write-Host "    Repository metadata updated." -ForegroundColor Green
 }

@@ -19,6 +19,7 @@ Page {
     property real lastLogContentY: 0
     property string actionMessage: ""
     property bool actionIsError: false
+    property string selectedTerminalText: ""
     property bool showSshPassword: false
     property bool sftpDrawerOpen: false
     property real sftpDrawerWidth: 292
@@ -105,6 +106,14 @@ Page {
         if (((mods & Qt.ControlModifier) && key === Qt.Key_V)
             || ((mods & Qt.ShiftModifier) && key === Qt.Key_Insert)) {
             pasteClipboardToTerminal()
+            return true
+        }
+        // Ctrl+C with active text selection copies selection instead of sending SIGINT
+        if ((mods & Qt.ControlModifier) && !(mods & Qt.ShiftModifier) && !(mods & Qt.AltModifier)
+            && key === Qt.Key_C && sshPage.selectedTerminalText !== "") {
+            sshapp.copyToClipboard(sshPage.selectedTerminalText)
+            sshPage.selectedTerminalText = ""
+            setToast("Copied selection", false)
             return true
         }
         // Standard Ctrl+A..Z control characters (Ctrl+C, Ctrl+D, Ctrl+L, Ctrl+Z, Ctrl+R, etc.)
@@ -256,7 +265,7 @@ Page {
     }
 
     readonly property string compactHostSummary: {
-        var aliasTxt = (sshAliasField.text || sshUiSettings.lastSshAlias || "").trim()
+        var aliasTxt = (sshAliasField.text || "").trim()
         if (connected && sshapp && sshapp.activeHostLabel !== "")
             return aliasTxt !== "" ? (aliasTxt + " · " + sshapp.activeHostLabel) : sshapp.activeHostLabel
         var h = (sshHostField.text || sshUiSettings.lastSshHost || "").trim()
@@ -276,7 +285,7 @@ Page {
         sshPortField.text = sshUiSettings.lastSshPort || "22"
         sshUserField.text = sshUiSettings.lastSshUser || "root"
         sshKeyField.text = sshUiSettings.lastSshKeyPath || ""
-        sshAliasField.text = sshUiSettings.lastSshAlias || ""
+        sshAliasField.text = ""
         sshRememberPwdCheck.checked = sshUiSettings.lastSshRememberPwd
     }
 
@@ -452,6 +461,7 @@ Page {
                                                     Layout.fillWidth: true
                                                     enabled: !connected
                                                     placeholderText: "e.g. 192.168.92.199"
+                                                    onTextEdited: sshAliasField.text = ""
                                                     onAccepted: { toggleSshConnect(); connConfigPopup.close() }
                                                 }
                                             }
@@ -1318,9 +1328,19 @@ Page {
                                     acceptedButtons: Qt.LeftButton | Qt.RightButton
                                     cursorShape: connected ? Qt.IBeamCursor : Qt.ArrowCursor
                                     onPressed: function(mouse) {
+                                        if (mouse.button === Qt.RightButton) {
+                                            if (sshPage.selectedTerminalText !== "" && sshapp) {
+                                                sshapp.copyToClipboard(sshPage.selectedTerminalText)
+                                                sshPage.selectedTerminalText = ""
+                                                setToast("Copied selection", false)
+                                            } else if (connected) {
+                                                pasteClipboardToTerminal()
+                                            }
+                                            terminalKeySink.forceActiveFocus()
+                                            return
+                                        }
+                                        sshPage.selectedTerminalText = ""
                                         terminalKeySink.forceActiveFocus()
-                                        if (mouse.button === Qt.RightButton && connected)
-                                            pasteClipboardToTerminal()
                                     }
                                     onDoubleClicked: {
                                         if (sshapp) {
@@ -1366,22 +1386,88 @@ Page {
                                         }
                                     }
 
-                                    Text {
+                                    TextEdit {
+                                        id: rowText
                                         Layout.fillWidth: true
+                                        readOnly: true
+                                        selectByMouse: true
+                                        persistentSelection: true
+                                        padding: 0
+                                        selectedTextColor: "#FFFFFF"
+                                        selectionColor: AppleTheme.accent
                                         readonly property bool useRich: model.isSearchHit && model.styledText !== ""
                                         readonly property bool useStyled: !useRich && model.styledText !== ""
                                         readonly property string cursorGlyph: (isActiveTerminalRow && cursorBlinkOn)
                                                                               ? (useRich || useStyled ? "<font color=\"#BF5AF2\">&#9608;</font>" : "\u2588")
                                                                               : ""
                                         text: ((useRich || useStyled) ? model.styledText : model.displayText) + cursorGlyph
-                                        textFormat: useRich ? Text.RichText : (useStyled ? Text.StyledText : Text.PlainText)
+                                        textFormat: (useRich || useStyled) ? TextEdit.RichText : TextEdit.PlainText
                                         font.family: AppleTheme.fontMono
                                         font.pixelSize: AppleTheme.logFontSize
-                                        lineHeight: 1.0
                                         color: model.tag === "ERR"
                                                ? AppleTheme.danger
                                                : (model.tag === "INFO" ? AppleTheme.textSecondary : AppleTheme.textPrimary)
-                                        wrapMode: Text.WrapAnywhere
+                                        wrapMode: TextEdit.WrapAnywhere
+
+                                        onSelectedTextChanged: {
+                                            if (selectedText && selectedText.length > 0)
+                                                sshPage.selectedTerminalText = selectedText
+                                        }
+
+                                        Keys.onPressed: function(event) {
+                                            if ((event.modifiers & Qt.ControlModifier) && event.key === Qt.Key_C) {
+                                                var sel = rowText.selectedText || sshPage.selectedTerminalText
+                                                if (sel && sel.length > 0 && sshapp) {
+                                                    sshapp.copyToClipboard(sel)
+                                                    rowText.deselect()
+                                                    sshPage.selectedTerminalText = ""
+                                                    setToast("Copied selection", false)
+                                                    terminalKeySink.forceActiveFocus()
+                                                    event.accepted = true
+                                                    return
+                                                }
+                                            }
+                                            if (connected) {
+                                                terminalKeySink.forceActiveFocus()
+                                                if (forwardDirectTerminalKey(event))
+                                                    event.accepted = true
+                                            }
+                                        }
+
+                                        TapHandler {
+                                            acceptedButtons: Qt.LeftButton
+                                            onTapped: {
+                                                if (rowText.selectedText.length === 0) {
+                                                    sshPage.selectedTerminalText = ""
+                                                    terminalKeySink.forceActiveFocus()
+                                                }
+                                            }
+                                            onDoubleTapped: {
+                                                if (sshapp) {
+                                                    sshapp.copyToClipboard(model.displayText || model.formattedLine)
+                                                    rowText.deselect()
+                                                    sshPage.selectedTerminalText = ""
+                                                    setToast("Copied line", false)
+                                                    terminalKeySink.forceActiveFocus()
+                                                }
+                                            }
+                                        }
+
+                                        TapHandler {
+                                            acceptedButtons: Qt.RightButton
+                                            onTapped: {
+                                                var sel = rowText.selectedText || sshPage.selectedTerminalText
+                                                if (sel && sel.length > 0 && sshapp) {
+                                                    sshapp.copyToClipboard(sel)
+                                                    rowText.deselect()
+                                                    sshPage.selectedTerminalText = ""
+                                                    setToast("Copied selection", false)
+                                                } else if (connected) {
+                                                    pasteClipboardToTerminal()
+                                                }
+                                                terminalKeySink.forceActiveFocus()
+                                            }
+                                        }
                                     }
                                 }
                             }

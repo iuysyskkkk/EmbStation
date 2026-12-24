@@ -2,6 +2,13 @@
 
 All notable changes to **EmbStation (Embedded Workstation)** are documented in this file.
 
+## [v4.7.4] - 2026-12-24
+
+### Bug Fixes & Improvements
+- **SSH Terminal Text Selection & Copy (`SshToolPage`)**:
+  - Upgraded SSH terminal output lines from plain `Text` to read-only `TextEdit` (`selectByMouse: true`) so users can drag-select any substring and copy via `Ctrl+C` or right-click (sending `0x03` SIGINT / pasting only when no text is selected), while keeping double-click full-line copy and seamless keyboard focus return.
+  - Stopped pre-filling `Alias (Optional)` with the previous host's alias on startup or when typing a new Host/IP.
+
 ## [v4.7.3] - 2026-12-23
 
 ### Improvements

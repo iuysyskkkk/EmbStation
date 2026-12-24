@@ -1,8 +1,17 @@
 # EmbStation — 嵌入式工程师桌面工作台
 
+<p align="center">
+  <a href="https://github.com/iuysyskkkk/EmbStation/releases"><img src="https://img.shields.io/github/v/release/iuysyskkkk/EmbStation?include_prereleases&label=Release&color=0A84FF" alt="GitHub Release"></a>
+  <img src="https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0078D6" alt="Windows 10/11 x64">
+  <img src="https://img.shields.io/badge/C%2B%2B17-Qt%206-41CD52" alt="C++17 Qt 6">
+  <img src="https://img.shields.io/badge/AI%20MCP-%E5%86%85%E7%BD%AE%2037%20%E4%B8%AA%E5%B7%A5%E5%85%B7-7C3AED" alt="内置 AI MCP Server">
+  <img src="https://img.shields.io/badge/%E8%AF%AD%E8%A8%80-English%20%7C%20%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87-orange" alt="中英文实时切换">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue" alt="MIT License"></a>
+</p>
+
 > [简体中文](README.zh-CN.md) | [English](README.md)
 
-**EmbStation** 是一款面向嵌入式 / MCU / 物联网工程师的一体化 Windows 桌面调试工具箱。采用简洁清爽的 Apple 风格界面（支持浅色 / 深色模式与任意双工具分屏），把日常高频用到的 **BLE 蓝牙调试、高速串口与原生 J-Link RTT 终端、独立 SSH 终端与 SFTP 文件浏览、实时波形示波器、固件差异比对、协议计算器、加解密实验室** 整合在一个轻量级软件中，并支持按需插拔自定义协议和侧边栏插件。
+**EmbStation** 是一款面向嵌入式 / MCU / 物联网工程师的一体化 Windows 桌面调试工具箱（单文件免安装约 37 MB，支持中英文免重启实时切换、浅色/深色主题与任意双工具分屏）。把日常高频用到的 **BLE 蓝牙调试工具、高速串口调试助手与原生 J-Link RTT 终端、独立 SSH 终端与 SFTP 文件浏览、GPU 60 FPS 实时串口示波器（波形绘图）、MCU 固件差异比对与十六进制修补（BIN / HEX / S19）、协议计算器、加解密实验室** 以及 **内置本地 AI MCP 服务（37 个硬件调试工具）** 整合在一个轻量级原生应用中，并支持按需插拔自定义协议与侧边栏插件。
 
 ![EmbStation Wave Scope — GPU 加速 60 FPS 模拟与逻辑多流波形](docs/images/wave-scope.png)
 
@@ -18,10 +27,10 @@
 
 ## 快速上手（免安装直接运行）
 
-不需要配置 Qt 或编译环境，仓库内已提供**单文件静态版**：
+不需要配置 Qt 或编译环境，已提供**单文件静态版**：
 
-- 直接下载运行：[releases/static/EmbStation.exe](releases/static/EmbStation.exe)（约 37 MB，零 DLL 依赖，拷到任意 Windows 10/11 电脑双击即用）
-- 校验文件：[releases/static/SHA256SUMS.txt](releases/static/SHA256SUMS.txt)
+- 前往 [GitHub Releases](https://github.com/iuysyskkkk/EmbStation/releases/latest) 下载，或直接获取仓库内 [releases/static/EmbStation.exe](releases/static/EmbStation.exe)（约 37 MB，零 DLL 依赖，拷到任意 Windows 10/11 电脑双击即用）
+- SHA-256 校验文件：[releases/static/SHA256SUMS.txt](releases/static/SHA256SUMS.txt)
 
 ---
 
@@ -48,9 +57,10 @@
 - **模拟 + 逻辑混合与自动录波回放**：模拟/逻辑区游标像素级对齐、轻量丢包刻度与事件标记、断开/退出默认自动保存 `.embcap` 录波，支持 `.embcap` / `.csv` 拖拽离线回放。
 - **灵活布局、FFT 与游标**：支持 1/2 列网格、分组拖拽排序、浮动可缩放 `Groups` 面板与通道跨组拖拽、一键 `Auto Group`（MCU 重发 Schema 时保留自定义分组与配色）、右键 **Radix-2 FFT** 频谱分析、`滚轮 / Ctrl+滚轮 / Shift+滚轮` 缩放、`Shift+左键` 参考游标 **A**（测 `Δt` 与 `1/|Δt|`）、参数滑块下发及 `.json` 配置导入导出。
 
-### 5. MCU 固件差异比对（BIN / HEX / S19）
+### 5. MCU 固件差异比对与修补（BIN / HEX / S19）
 - **跨格式按地址精准比对**：直接拖入两个文件即可对比，支持 **BIN（可自定义基地址）**、**Intel HEX**、**Motorola S19 / S28 / S37** 任意两两跨格式按真实 Flash 地址对齐比对。
 - **1B / 2B / 4B 与大小端切换**：工具栏一键切换 **1 字节 / 2 字节 / 4 字节** 显示宽度及 **LE（小端）/ BE（大端）** 模式，拼字查看 16/32 位指令或寄存器值的同时，仍保留**字内逐字节精准差异高亮**。
+- **字节修补、差异同步与无损保存**：支持直接编辑单个十六进制字节，支持按 **单行 / 差异块 / 全部** 一键双向同步（`A → B` / `B → A`）与撤销（Undo），并可将修改后的镜像无损保存回 BIN、Intel HEX 或 Motorola S19/S28/S37。
 - **高效定位与导出**：支持仅看差异行、上下跳转差异块、跳转到指定十六进制地址、点击行查看底部解析明细，并支持导出 TXT / CSV 差异报告。
 
 ### 6. 协议计算器（Protocol Lab）
@@ -64,11 +74,11 @@
   - 摘要与签名：**MD5 / SHA-1 / SHA-256 / SHA-512 / SHA3 / BLAKE2b** 及 **HMAC**，支持直接拖入固件文件并按指定字节区间计算校验值；
   - 编码转换：Base64 / Base64URL / HEX / UTF-8。
 
-### 8. 工作台通用体验与 AI 自动化（内置 MCP）
+### 8. 工作台通用体验、多语言与 AI 自动化（内置 MCP）
 - **任意双工具分屏**：按 `Ctrl+Tab` / `Ctrl+\` 或在左侧栏任意工具上右键即可并排双开，顶栏左右标题分别对齐对应分屏，点击左侧栏工具时自动切换焦点而不来回互换左右面板；窗口宽高重启自动记忆。
-- **明暗主题切换**：按 `Ctrl+D` 一键切换浅色 / 深色模式（当焦点位于已连接的 SSH 终端画布时自动让位给远端 `EOF`）。
+- **明暗主题（`Ctrl+D`）与中英文热切换（`EN` / `中`）**：内置浅色 / 深色主题（SSH 终端聚焦时自动让位给远端 `EOF`），顶栏一键切换 **English / 简体中文** 或在偏好设置中选择跟随系统，支持外置 JSON 语言包（`<exe目录>/i18n/*.json` 或 `%LOCALAPPDATA%\EmbStation\i18n\*.json`）免重启重载扩展。
 - **按需插拔侧边栏工具**：点击左侧栏底部的 **`+ Tools & Plugins`**，可隐藏不常用的内置工具、调整顺序、休眠释放内存，或挂载外部插件（支持 `--verify-plugin <dir>` 命令行校验）。
-- **AI 助手直连（内置本地 MCP Server）**：点击顶部栏 **`AI · OFF`** 按钮即可开启仅本机回环（`127.0.0.1` + 随机 Bearer Token）的 MCP 服务，支持 **只读安全模式 / 读写模式** 分级与实时审计日志，一键复制配置即可让 Claude Code / Cursor / Antigravity 直接读串口/RTT、扫 BLE、分析波形统计、打波形异常标记或比对固件（详细规范见 [docs/ai-mcp-interface.md](docs/ai-mcp-interface.md)）。
+- **AI 助手直连（内置本地 MCP Server，37 个工具）**：启动时默认以安全 **只读模式（`AI · RO`）** 自动监听本机回环（`127.0.0.1` + 随机 Bearer Token + 端口占用自动回退），内置 `EmbStation.exe --mcp-stdio` 桥接与 Agent Skill，支持 **只读 / 硬件读写** 权限分级与实时审计日志，一键复制配置即可让 Claude Code / Cursor / Antigravity / Codex 直接操作 BLE、串口/RTT、SSH/SFTP、波形示波器（统计/FFT/异常标记/录波）、固件比对、协议 CRC 与加解密（详细规范见 [docs/ai-mcp-interface.md](docs/ai-mcp-interface.md)）。
 
 | 范围 | 快捷键 / 鼠标手势 | 功能 |
 |---|---|---|
@@ -113,7 +123,7 @@ EmbStation/
 │   ├── EmbStation.pro
 │   ├── src/
 │   │   ├── app/                # 启动引导、AppVersion.h、ToolRegistry、plugin/、mcp/
-│   │   ├── core/               # 协议工具、异步导出、剪贴板、窗口外观
+│   │   ├── core/               # I18nManager 多语言、协议工具、异步导出、剪贴板、窗口外观
 │   │   ├── transport/          # 公共传输层：UART/TCP/UDP/Pipe、JLinkSessionHub、USB、SSH/SFTP、拖拽下载、会话存储
 │   │   └── tools/
 │   │       ├── ble/            # BleService、WinRtBleAdvWatcher、WinRtBlePairingManager、WinRtBleLinkManager、BleAdvParser、GattUuidRegistry
@@ -122,12 +132,12 @@ EmbStation/
 │   │       ├── scope/          # ScopeDataStore、WavePlotItem、PluggableCodecs、ScopeFft、TelemetrySource
 │   │       └── utility/        # protocol/、firmware_diff/、crypto/
 │   ├── qml/                    # Apple 风格界面、EmbUI 组件库与各工具页面
-│   └── resources/              # qml.qrc 与应用图标
+│   └── resources/              # qml.qrc、应用图标与内置 JSON 语言包（en_US.json / zh_CN.json）
 ├── sdk/                        # 固件 C99 SDK、Python SDK、C-ABI 头文件与插件示例
-├── scripts/                    # 通用自动检测编译、测试、便携打包与静态编译脚本
+├── scripts/                    # 通用自动检测编译、测试、便携打包、静态编译与发布脚本
 ├── releases/static/            # 预编译单文件静态版 EmbStation.exe + SHA256SUMS.txt
 ├── docs/                       # 架构、协议、插件与 MCP 设计文档
-└── tests/unit/                 # Qt Test 自动化单元测试（25 项用例）
+└── tests/unit/                 # Qt Test 自动化单元测试（29 项用例）
 ```
 
 ### 4. 从源码编译、测试与静态打包
@@ -140,7 +150,7 @@ EmbStation/
 # 1. 编译 Release（自动优先选择 MSVC，否则回退 MinGW）
 .\scripts\build.ps1
 
-# 2. 编译并运行全部 25 项单元测试
+# 2. 编译并运行全部 29 项单元测试
 .\scripts\build.ps1 -Test
 
 # 3. 仅运行测试 / 指定 MinGW / 编译并直接启动
@@ -154,7 +164,7 @@ EmbStation/
 # 5. 构建单文件静态 EXE（零 Qt/MSVC DLL 依赖，输出至 releases/static/）
 .\scripts\build-qt-static.ps1             # 每台机器首次运行一次：自动拉取并编译静态 Qt 6
 .\scripts\build-app-static.ps1            # 编译、校验零外部 DLL 依赖并生成 SHA256SUMS.txt
-.\scripts\build.ps1 -Kit static -Test     # 使用静态 Qt 套件运行 25 项单元测试
+.\scripts\build.ps1 -Kit static -Test     # 使用静态 Qt 套件运行 29 项单元测试
 ```
 
 如果本机存在多个 Qt 版本或自定义安装路径，可通过脚本参数（`-QtVersion`、`-QtBin`、`-VsVarsBat`、`-MirrorUrl`）或环境变量（`EMBSTATION_QT_ROOT`、`EMBSTATION_QT_MSVC_BIN`、`EMBSTATION_QT_STATIC_BIN`、`EMBSTATION_VSVARS_BAT`）覆盖。

@@ -1,8 +1,17 @@
 # EmbStation — Embedded Workstation
 
+<p align="center">
+  <a href="https://github.com/iuysyskkkk/EmbStation/releases"><img src="https://img.shields.io/github/v/release/iuysyskkkk/EmbStation?include_prereleases&label=Release&color=0A84FF" alt="GitHub Release"></a>
+  <img src="https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0078D6" alt="Windows 10/11 x64">
+  <img src="https://img.shields.io/badge/C%2B%2B17-Qt%206-41CD52" alt="C++17 Qt 6">
+  <img src="https://img.shields.io/badge/AI%20MCP-37%20Tools%20Built--in-7C3AED" alt="Built-in AI MCP Server">
+  <img src="https://img.shields.io/badge/i18n-English%20%7C%20%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87-orange" alt="English / Chinese">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue" alt="MIT License"></a>
+</p>
+
 > [English](README.md) | [简体中文](README.zh-CN.md)
 
-**EmbStation** is an all-in-one, Apple-styled Windows desktop engineering workbench for embedded, MCU, and IoT developers. It brings together a **Bluetooth LE Debugger**, **High-Throughput Serial & Native J-Link RTT Console**, **Standalone SSH Terminal & SFTP Browser**, **Real-Time Multi-Stream Wave Scope**, **MCU Firmware Diff (BIN / HEX / S19)**, **Protocol Lab**, and **Crypto Lab** inside one fast native app — with pluggable waveform protocol codecs and an extensible sidebar plugin framework.
+**EmbStation** is an all-in-one, Apple-styled **Windows embedded workbench** for MCU, IoT, and firmware engineers. Inside one zero-install standalone native EXE (~37 MB), it integrates a **Bluetooth LE Scanner & GATT Debugger**, **High-Throughput Serial Port (UART) & Native J-Link RTT Console**, **Standalone SSH Terminal & SFTP Browser**, **Real-Time 60 FPS GPU Wave Scope (Serial Plotter / Oscilloscope)**, **MCU Firmware Diff & Hex Patcher (BIN / HEX / S19)**, **Protocol Lab**, **Crypto Lab**, **live English / Chinese i18n**, and a **built-in localhost AI MCP Server (37 hardware debugging tools)** — with pluggable waveform codecs and a C-ABI sidebar plugin framework.
 
 ![EmbStation Wave Scope — GPU 60 FPS Multi-Stream Analog + Logic Plotting](docs/images/wave-scope.png)
 
@@ -20,8 +29,8 @@
 
 No Qt installation or build setup required to try it:
 
-- Download and run: [releases/static/EmbStation.exe](releases/static/EmbStation.exe) (~37 MB standalone static executable, zero Qt/MSVC DLL dependencies on Windows 10/11)
-- Checksum: [releases/static/SHA256SUMS.txt](releases/static/SHA256SUMS.txt)
+- Download from [GitHub Releases](https://github.com/iuysyskkkk/EmbStation/releases/latest) or directly grab [releases/static/EmbStation.exe](releases/static/EmbStation.exe) (~37 MB standalone static executable, zero Qt/MSVC DLL dependencies on Windows 10/11)
+- SHA-256 Checksum: [releases/static/SHA256SUMS.txt](releases/static/SHA256SUMS.txt)
 
 ---
 
@@ -48,9 +57,10 @@ No Qt installation or build setup required to try it:
 - **Analog + Logic/State + Auto-Save Replay**: Pixel-aligned Analog & Logic cursors, subtle packet-drop tick markers, event markers, default auto-save `.embcap` captures on disconnect/exit, and drag-and-drop `.embcap` / `.csv` offline replay.
 - **Flexible Layout, FFT & Cursors**: 1/2-column plot grid, drag-reorderable groups, floating resizable `Groups` drawer with cross-group channel drag, one-click `Auto Group` (custom names/colors/groups survive MCU schema resyncs), right-click **Radix-2 FFT** spectrum analyzer, `Wheel` / `Ctrl+Wheel` / `Shift+Wheel` zoom, `Shift+Click` reference cursor **A** (`Δt` / `1/|Δt|`), parameter-slider TX commands, and `.json` workspace profiles.
 
-### 5. MCU Firmware Diff (BIN / HEX / S19)
+### 5. MCU Firmware Diff & Hex Patcher (BIN / HEX / S19)
 - **Cross-Format Address-Level Diff**: Drag and drop any two files to compare **BIN (custom base address)**, **Intel HEX**, and **Motorola S19/S28/S37** aligned at real flash addresses.
 - **1B / 2B / 4B Width & LE / BE Endianness**: Switch word width (**1B / 2B / 4B**) and byte order (**Little-Endian / Big-Endian**) live in the toolbar while preserving pinpoint per-byte diff highlighting inside each 16/32-bit word.
+- **Inline Hex Editing, Sync & Lossless Save**: Patch individual bytes in place, copy/sync differences by **Row**, **Diff Block**, or **All** (`A → B` / `B → A`) with full **Undo**, and save modified images back to BIN, Intel HEX, or Motorola S19/S28/S37 losslessly (preserving original base/entry records).
 - Diffs-only filter, prev/next diff block navigation, jump-to-address, bottom row inspector, and TXT/CSV report export.
 
 ### 6. Protocol Lab
@@ -59,11 +69,11 @@ No Qt installation or build setup required to try it:
 ### 7. Crypto Lab
 - Pure C++17 zero-dependency offline engine: **AES-128/192/256** (ECB/CBC/CTR), **AES-CMAC**, **SM4 (GB/T 32907)**, **XXTEA**, **MD5 / SHA / SHA3 / BLAKE2b + HMAC** (text, HEX, or drag-and-drop file byte-range hashing), and Base64/Base64URL/HEX/UTF-8 codecs.
 
-### 8. Workbench Ergonomics & AI Automation (Built-in MCP)
+### 8. Workbench Ergonomics, i18n & AI Automation (Built-in MCP)
 - **Generic Split View (`Ctrl+Tab` / `Ctrl+\` or right-click any sidebar item)**: Run any two tools side-by-side with aligned dual headers and steady active-pane focus switching (no pane flipping). Window dimensions persist automatically across restarts.
-- **Light & Dark Mode (`Ctrl+D`)**: Layered macOS / Apple.com palette (automatically yields to remote EOF when the live SSH terminal canvas is focused).
+- **Light & Dark Mode (`Ctrl+D`) & Live Bilingual Language Packs (`EN` / `中`)**: Layered macOS / Apple.com palette (yields to remote EOF in focused SSH terminals) plus instant zero-restart **English / 简体中文** switching from the top bar or Settings (`System / English / 简体中文`), backed by extensible JSON packs (`<appDir>/i18n/*.json` & `%LOCALAPPDATA%\EmbStation\i18n\*.json`).
 - **Modular Sidebar (`+ Tools & Plugins`)**: Enable/disable built-in tools, reorder, hibernate inactive pages to free memory, or mount external plugins (verified via `--verify-plugin <dir>`).
-- **Built-in Local MCP Server (`AI · OFF` in top bar)**: Opt-in localhost-only (`127.0.0.1` + Bearer Token) Model Context Protocol server + `EmbStation.exe --mcp-stdio` bridge with **Read-Only / Read+Hardware-Write** safety policy and live audit log for Claude Code, Cursor, Antigravity, and custom agents (see [docs/ai-mcp-interface.md](docs/ai-mcp-interface.md)).
+- **Built-in Local AI MCP Server (`AI · RO` in top bar — 37 Tools)**: Auto-starts on launch in safe **Read-Only** mode (`127.0.0.1` + Bearer Token + automatic port fallback if `27182` is busy) alongside `EmbStation.exe --mcp-stdio` and a bundled Agent Skill. Supports **Read-Only / Read+Hardware-Write** policies and a live audit log so Claude Code, Cursor, Antigravity, Codex, and custom agents can inspect/operate BLE, Serial/RTT, SSH/SFTP, Wave Scope (stats, FFT, anomaly markers, captures), Firmware Diff, Protocol CRC, and Crypto Lab directly (see [docs/ai-mcp-interface.md](docs/ai-mcp-interface.md)).
 
 | Scope | Shortcut / Gesture | Action |
 |---|---|---|
@@ -107,7 +117,7 @@ EmbStation/
 │   ├── EmbStation.pro
 │   ├── src/
 │   │   ├── app/                # main.cpp, AppVersion.h, AppBootstrap, ToolRegistry, plugin/, mcp/
-│   │   ├── core/               # ProtocolUtils, ExportService, ClipboardHelper, WindowAppearanceHelper
+│   │   ├── core/               # I18nManager, ProtocolUtils, ExportService, ClipboardHelper, WindowAppearanceHelper
 │   │   ├── transport/          # ITransportSource, StreamTransports, JLinkSessionHub, UsbTransports, SshTransport, SftpClient, NativeFileDrag, TerminalSessionStore
 │   │   └── tools/
 │   │       ├── ble/            # BleService, WinRtBleAdvWatcher, WinRtBlePairingManager, WinRtBleLinkManager, BleAdvParser, GattUuidRegistry
@@ -116,12 +126,12 @@ EmbStation/
 │   │       ├── scope/          # ScopeTypes, ScopeDataStore, WavePlotItem, PluggableCodecs, ScopeFft, TelemetrySource
 │   │       └── utility/        # protocol/, firmware_diff/, crypto/
 │   ├── qml/                    # Apple-styled Workbench Shell, EmbUI components, and tool pages
-│   └── resources/              # qml.qrc & app icons
+│   └── resources/              # qml.qrc, app icons & built-in JSON i18n packs (en_US.json, zh_CN.json)
 ├── sdk/                        # C99 firmware SDK, Python SDK, C-ABI headers & examples
-├── scripts/                    # Auto-detecting build, test, portable package & static Qt build scripts
+├── scripts/                    # Auto-detecting build, test, portable package, static Qt & release scripts
 ├── releases/static/            # Prebuilt single-file static EmbStation.exe + SHA256SUMS.txt
 ├── docs/                       # Architecture, protocol, plugin & MCP specifications
-└── tests/unit/                 # Qt Test automated suite (25 unit tests)
+└── tests/unit/                 # Qt Test automated suite (29 unit tests)
 ```
 
 ### 4. Build, Test & Static Packaging
@@ -134,7 +144,7 @@ All PowerShell scripts under `scripts/` auto-detect Qt 6, Visual Studio (2019 / 
 # Build Release (auto-selects MSVC if available, otherwise MinGW)
 .\scripts\build.ps1
 
-# Build + run all 25 unit tests
+# Build + run all 29 unit tests
 .\scripts\build.ps1 -Test
 
 # Run unit tests only / MinGW Debug / Launch app
@@ -148,7 +158,7 @@ All PowerShell scripts under `scripts/` auto-detect Qt 6, Visual Studio (2019 / 
 # Static single-file EXE (zero Qt/MSVC DLL dependencies -> releases/static/)
 .\scripts\build-qt-static.ps1             # One-time per machine: downloads & builds static Qt 6
 .\scripts\build-app-static.ps1            # Builds & verifies releases/static/EmbStation.exe + SHA256SUMS.txt
-.\scripts\build.ps1 -Kit static -Test     # Build & run all 25 unit tests with static Qt
+.\scripts\build.ps1 -Kit static -Test     # Build & run all 29 unit tests with static Qt
 ```
 
 Override non-standard install paths via script parameters (`-QtVersion`, `-QtBin`, `-VsVarsBat`, `-MirrorUrl`) or environment variables (`EMBSTATION_QT_ROOT`, `EMBSTATION_QT_MSVC_BIN`, `EMBSTATION_QT_MINGW_BIN`, `EMBSTATION_QT_STATIC_BIN`, `EMBSTATION_VSVARS_BAT`).

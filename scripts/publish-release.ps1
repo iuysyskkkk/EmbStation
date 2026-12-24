@@ -130,9 +130,14 @@ if ($DryRun) {
     exit 0
 }
 
-# Check if release already exists
+# Check if release already exists (PS 5.1 treats stderr from native commands as terminating under Stop)
+$prevEap = $ErrorActionPreference
+$ErrorActionPreference = "Continue"
 & gh release view $Tag --repo $Repo 2>&1 | Out-Null
-if ($LASTEXITCODE -eq 0) {
+$releaseExists = ($LASTEXITCODE -eq 0)
+$ErrorActionPreference = $prevEap
+
+if ($releaseExists) {
     Write-Host "    Release $Tag already exists — updating notes and uploading assets (--clobber)..." -ForegroundColor Yellow
     & gh release edit $Tag --repo $Repo --title "EmbStation $Tag" --notes-file $NotesFile
     if ($LASTEXITCODE -ne 0) { throw "gh release edit failed." }

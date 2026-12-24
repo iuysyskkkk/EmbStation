@@ -1,4 +1,4 @@
-﻿<#
+<#
 .SYNOPSIS
   Configure EmbStation GitHub repository SEO metadata (Description + Topics)
   and publish a GitHub Release with the standalone static EmbStation.exe attached.

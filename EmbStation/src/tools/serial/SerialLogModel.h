@@ -14,6 +14,14 @@ struct SerialLogEntry {
     QByteArray rawBytes; // present for RX / TX frames
     QString message;     // present for INFO / ERR or fallback text
     bool hasRawBytes = false;
+
+    // Lazy per-entry render cache to avoid re-parsing ANSI/UTF-8 on every QML delegate read
+    mutable bool hasAnsiCached = false;
+    mutable bool hasAnsiValue = false;
+    mutable bool plainCached = false;
+    mutable QString cachedPlain;
+    mutable int cachedStyledMode = -1; // 0=ASCII light, 1=ASCII dark, 2=BOTH light, 3=BOTH dark
+    mutable QString cachedStyled;
 };
 Q_DECLARE_METATYPE(SerialLogEntry)
 Q_DECLARE_METATYPE(QVector<SerialLogEntry>)
@@ -99,7 +107,7 @@ public:
     int searchCurrentIndex() const { return m_searchCurrentIndex; }
     int currentHitRow() const;
 
-    int count() const { return m_visibleIndices.size(); }
+    int count() const { return static_cast<int>(m_visibleIds.size()); }
     int totalCount() const { return static_cast<int>(m_entries.size()); }
     int droppedCount() const { return m_droppedCount; }
 
@@ -143,7 +151,8 @@ private:
 
     std::deque<SerialLogEntry> m_entries;
     std::deque<SerialLogEntry> m_pausedQueue;
-    QVector<int> m_visibleIndices;
+    std::deque<qint64> m_visibleIds;
+    qint64 m_baseSeq = 0;
     QVector<int> m_searchHitRows;
 
     QString m_viewMode = QStringLiteral("ASCII");

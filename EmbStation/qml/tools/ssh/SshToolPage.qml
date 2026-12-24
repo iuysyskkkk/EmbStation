@@ -38,6 +38,32 @@ Page {
         property bool lastShowTimestamp: false
     }
 
+    TextMetrics {
+        id: monoMetrics
+        font.family: AppleTheme.fontMono
+        font.pixelSize: AppleTheme.logFontSize
+        text: "MMMMMMMMMM"
+    }
+
+    Timer {
+        id: ptyResizeTimer
+        interval: 80
+        repeat: false
+        onTriggered: syncPtyDimensions()
+    }
+
+    function syncPtyDimensions() {
+        if (!sshapp || !logListView || logListView.width < 120 || logListView.height < 60)
+            return
+        var charW = monoMetrics.advanceWidth > 0 ? (monoMetrics.advanceWidth / 10.0) : Math.max(6.5, AppleTheme.logFontSize * 0.6)
+        var rowH = Math.max(AppleTheme.logFontSize + 2, monoMetrics.height)
+        var tsExtra = (logModel && logModel.showTimestamp) ? (charW * 13 + 8) : 0
+        var usableW = Math.max(120, logListView.width - 20 - tsExtra)
+        var cols = Math.max(40, Math.min(300, Math.floor(usableW / charW)))
+        var rows = Math.max(12, Math.min(120, Math.floor(logListView.height / rowH)))
+        sshapp.resizeTerminal(cols, rows)
+    }
+
     Timer {
         id: cursorBlinkTimer
         interval: 530
@@ -287,12 +313,16 @@ Page {
         sshKeyField.text = sshUiSettings.lastSshKeyPath || ""
         sshAliasField.text = ""
         sshRememberPwdCheck.checked = sshUiSettings.lastSshRememberPwd
+        ptyResizeTimer.restart()
     }
 
     Connections {
         target: AppleTheme
         function onDarkChanged() {
             if (logModel) logModel.darkTheme = AppleTheme.dark
+        }
+        function onLogFontSizeChanged() {
+            ptyResizeTimer.restart()
         }
     }
 
@@ -310,6 +340,7 @@ Page {
             if (sshapp.connectionState === "Connected") {
                 if (sshPage.width >= 760)
                     sftpDrawerOpen = true
+                ptyResizeTimer.restart()
                 focusTerminal()
             } else if (sshapp.connectionState === "Authenticating") {
                 focusTerminal()
@@ -1048,6 +1079,7 @@ Page {
                                     logModel.showTimestamp = checked
                                     sshUiSettings.lastShowTimestamp = checked
                                 }
+                                ptyResizeTimer.restart()
                                 focusTerminal()
                             }
                         }
@@ -1289,10 +1321,13 @@ Page {
                             anchors.fill: parent
                             anchors.margins: 6
                             clip: true
+                            cacheBuffer: 160
                             model: logModel
                             spacing: 0
                             boundsBehavior: Flickable.StopAtBounds
                             ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+                            onWidthChanged: ptyResizeTimer.restart()
+                            onHeightChanged: ptyResizeTimer.restart()
                             onContentYChanged: {
                                 if (programmaticScroll) {
                                     lastLogContentY = contentY
@@ -1395,12 +1430,13 @@ Page {
                                         padding: 0
                                         selectedTextColor: "#FFFFFF"
                                         selectionColor: AppleTheme.accent
-                                        readonly property bool useRich: model.isSearchHit && model.styledText !== ""
-                                        readonly property bool useStyled: !useRich && model.styledText !== ""
+                                        readonly property string rowStyled: model.styledText
+                                        readonly property bool useRich: model.isSearchHit && rowStyled !== ""
+                                        readonly property bool useStyled: !useRich && rowStyled !== ""
                                         readonly property string cursorGlyph: (isActiveTerminalRow && cursorBlinkOn)
                                                                               ? (useRich || useStyled ? "<font color=\"#BF5AF2\">&#9608;</font>" : "\u2588")
                                                                               : ""
-                                        text: ((useRich || useStyled) ? model.styledText : model.displayText) + cursorGlyph
+                                        text: ((useRich || useStyled) ? rowStyled : model.displayText) + cursorGlyph
                                         textFormat: (useRich || useStyled) ? TextEdit.RichText : TextEdit.PlainText
                                         font.family: AppleTheme.fontMono
                                         font.pixelSize: AppleTheme.logFontSize

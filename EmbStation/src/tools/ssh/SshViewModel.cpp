@@ -25,8 +25,10 @@ QString sshNowTimestamp()
 
 bool isInvisibleSshControlLine(const QByteArray &line)
 {
+    // Preserve genuine blank lines (e.g. empty lines in `cat file.c` or shell output).
+    // Only filter lines that contained ANSI/VT escape sequences and produced zero visible text.
     if (line.isEmpty())
-        return true;
+        return false;
     if (!ProtocolUtils::hasAnsiEscape(line))
         return false;
     return ProtocolUtils::formatTerminalPlainText(line).trimmed().isEmpty();
@@ -104,6 +106,10 @@ SshViewModel::SshViewModel(ExportService *exportService,
     m_sessionStore.load();
     loadSettings();
 
+    m_flushTimer.setSingleShot(true);
+    m_flushTimer.setInterval(25);
+    connect(&m_flushTimer, &QTimer::timeout, this, &SshViewModel::onFlushTick);
+
     m_rateTimer.setInterval(1000);
     connect(&m_rateTimer, &QTimer::timeout, this, &SshViewModel::onRateTick);
     m_rateTimer.start();
@@ -111,6 +117,7 @@ SshViewModel::SshViewModel(ExportService *exportService,
 
 SshViewModel::~SshViewModel()
 {
+    m_flushTimer.stop();
     m_rateTimer.stop();
     stopAutoSaveSession();
     if (m_captureFile.isOpen())
@@ -171,14 +178,22 @@ bool SshViewModel::openSsh(const QString &host,
     params.insert(QStringLiteral("keyPath"), cleanKey);
     params.insert(QStringLiteral("extraArgs"), cleanExtra);
     params.insert(QStringLiteral("sshPath"), m_sshExecutablePath);
+    params.insert(QStringLiteral("cols"), m_termCols);
+    params.insert(QStringLiteral("rows"), m_termRows);
 
     m_activeHostLabel = QStringLiteral("%1%2:%3")
                             .arg(cleanUser.isEmpty() ? QString() : (cleanUser + QLatin1Char('@')), cleanHost)
                             .arg(cleanPort);
     m_sessionTag = QStringLiteral("SSH_%1_%2")
                        .arg(cleanUser.isEmpty() ? QStringLiteral("host") : cleanUser, cleanHost);
+    m_flushTimer.stop();
     m_currentLine.clear();
     m_lineOpen = false;
+    m_hasPendingOpenLineFinal = false;
+    m_pendingOpenLineFinal.clear();
+    m_pendingEntries.clear();
+    m_pendingAutoSaveBuf.clear();
+    m_statsDirty = false;
     m_interactivePwdBuf.clear();
     m_activeSshParams = params;
 
@@ -301,6 +316,18 @@ bool SshViewModel::sendRawTerminalInput(const QString &rawText)
     m_txWindowBytes += payload.size();
     emit statsChanged();
     return true;
+}
+
+void SshViewModel::resizeTerminal(int cols, int rows)
+{
+    const int clampedCols = qBound(40, cols, 300);
+    const int clampedRows = qBound(12, rows, 120);
+    if (clampedCols == m_termCols && clampedRows == m_termRows)
+        return;
+    m_termCols = clampedCols;
+    m_termRows = clampedRows;
+    if (m_connected)
+        m_sshSource.resize(clampedCols, clampedRows);
 }
 
 QString SshViewModel::readClipboardText() const
@@ -729,20 +756,33 @@ void SshViewModel::writeAutoSaveEntry(const SerialLogEntry &entry)
     if (!m_autoSaveFile.isOpen())
         return;
     const QString line = SerialLogModel::formatFullLine(entry, QStringLiteral("ASCII"), true) + QLatin1Char('\n');
-    m_autoSaveFile.write(line.toUtf8());
-    m_autoSaveDirty = true;
+    m_pendingAutoSaveBuf.append(line.toUtf8());
+    if (m_pendingAutoSaveBuf.size() >= 65536) {
+        m_autoSaveFile.write(m_pendingAutoSaveBuf);
+        m_pendingAutoSaveBuf.clear();
+        m_autoSaveDirty = true;
+    }
 }
 
 void SshViewModel::recordLogEntry(const SerialLogEntry &entry)
 {
+    flushPendingBatch();
     m_logModel.appendEntry(entry);
-    writeAutoSaveEntry(entry);
+    if (m_autoSaveFile.isOpen()) {
+        const QString line = SerialLogModel::formatFullLine(entry, QStringLiteral("ASCII"), true) + QLatin1Char('\n');
+        m_autoSaveFile.write(line.toUtf8());
+        m_autoSaveDirty = true;
+    }
 }
 
 void SshViewModel::clearLog()
 {
+    m_flushTimer.stop();
     m_lineOpen = false;
     m_currentLine.clear();
+    m_hasPendingOpenLineFinal = false;
+    m_pendingOpenLineFinal.clear();
+    m_pendingEntries.clear();
     m_logModel.clear();
 }
 
@@ -845,53 +885,131 @@ void SshViewModel::onSshBytesReceived(const QByteArray &chunk)
 
     m_rxBytes += chunk.size();
     m_rxWindowBytes += chunk.size();
-    emit statsChanged();
+    m_statsDirty = true;
 
     if (m_captureFile.isOpen())
         m_captureFile.write(chunk);
 
     const QString ts = sshNowTimestamp();
+    const int maxKeep = qMax(500, m_logModel.maxEntries());
+    bool hadNewline = false;
+
     int start = 0;
     while (start < chunk.size()) {
         const int nl = chunk.indexOf('\n', start);
         if (nl < 0) {
-            m_currentLine.append(chunk.mid(start));
+            m_currentLine.append(chunk.constData() + start, chunk.size() - start);
             if (m_currentLine.size() > 8192) {
                 if (!isInvisibleSshControlLine(m_currentLine)) {
                     const SerialLogEntry e{ ts, QStringLiteral("RX"), m_currentLine, QString(), true };
-                    if (m_lineOpen && m_logModel.updateLastRawEntry(QStringLiteral("RX"), m_currentLine))
-                        writeAutoSaveEntry(e);
-                    else
-                        recordLogEntry(e);
+                    writeAutoSaveEntry(e);
+                    if (m_lineOpen && !m_hasPendingOpenLineFinal && m_pendingEntries.isEmpty()) {
+                        m_pendingOpenLineFinal = m_currentLine;
+                        m_pendingOpenLineTs = ts;
+                        m_hasPendingOpenLineFinal = true;
+                    } else {
+                        m_pendingEntries.push_back(e);
+                    }
+                    m_lineOpen = false;
                 }
                 m_currentLine.clear();
-                m_lineOpen = false;
-            } else if (!isInvisibleSshControlLine(m_currentLine)) {
-                if (m_lineOpen && m_logModel.updateLastRawEntry(QStringLiteral("RX"), m_currentLine)) {
-                    // Live in-place terminal line update
-                } else {
-                    m_logModel.appendEntry(SerialLogEntry{ ts, QStringLiteral("RX"), m_currentLine, QString(), true });
-                    m_lineOpen = true;
-                }
             }
             break;
         }
 
-        m_currentLine.append(chunk.mid(start, nl - start));
+        hadNewline = true;
+        if (nl > start)
+            m_currentLine.append(chunk.constData() + start, nl - start);
         start = nl + 1;
         while (m_currentLine.endsWith('\r'))
             m_currentLine.chop(1);
 
         if (!isInvisibleSshControlLine(m_currentLine)) {
             const SerialLogEntry finalEntry{ ts, QStringLiteral("RX"), m_currentLine, QString(), true };
-            if (m_lineOpen && m_logModel.updateLastRawEntry(QStringLiteral("RX"), m_currentLine))
-                writeAutoSaveEntry(finalEntry);
-            else
-                recordLogEntry(finalEntry);
+            writeAutoSaveEntry(finalEntry);
+            if (m_lineOpen && !m_hasPendingOpenLineFinal && m_pendingEntries.isEmpty()) {
+                m_pendingOpenLineFinal = m_currentLine;
+                m_pendingOpenLineTs = ts;
+                m_hasPendingOpenLineFinal = true;
+            } else {
+                m_pendingEntries.push_back(finalEntry);
+            }
         }
         m_currentLine.clear();
         m_lineOpen = false;
     }
+
+    // During extreme floods within a single 25 ms frame, keep only the newest maxEntries
+    // for the UI ring buffer (full log is already written to autoSave/capture files).
+    if (m_pendingEntries.size() > maxKeep) {
+        m_pendingEntries.erase(m_pendingEntries.begin(),
+                               m_pendingEntries.begin() + (m_pendingEntries.size() - maxKeep));
+    }
+
+    // Zero-latency fast path for interactive single-line typing/echo (no newline, small chunk, no backlog)
+    if (!hadNewline && chunk.size() <= 256 && m_pendingEntries.isEmpty() && !m_hasPendingOpenLineFinal) {
+        if (!m_currentLine.isEmpty() && !isInvisibleSshControlLine(m_currentLine)) {
+            if (m_lineOpen && m_logModel.updateLastRawEntry(QStringLiteral("RX"), m_currentLine)) {
+                // Live in-place terminal line update
+            } else {
+                m_logModel.appendEntry(SerialLogEntry{ ts, QStringLiteral("RX"), m_currentLine, QString(), true });
+                m_lineOpen = true;
+            }
+        }
+        if (!m_flushTimer.isActive())
+            m_flushTimer.start();
+        return;
+    }
+
+    if (!m_flushTimer.isActive())
+        m_flushTimer.start();
+}
+
+void SshViewModel::flushPendingBatch()
+{
+    m_flushTimer.stop();
+
+    if (m_hasPendingOpenLineFinal) {
+        if (!m_logModel.updateLastRawEntry(QStringLiteral("RX"), m_pendingOpenLineFinal)) {
+            m_logModel.appendEntry(SerialLogEntry{ m_pendingOpenLineTs, QStringLiteral("RX"),
+                                                   m_pendingOpenLineFinal, QString(), true });
+        }
+        m_pendingOpenLineFinal.clear();
+        m_pendingOpenLineTs.clear();
+        m_hasPendingOpenLineFinal = false;
+    }
+
+    if (!m_pendingEntries.isEmpty()) {
+        QVector<SerialLogEntry> batch;
+        batch.swap(m_pendingEntries);
+        m_logModel.appendEntries(batch);
+    }
+
+    if (!m_currentLine.isEmpty() && !isInvisibleSshControlLine(m_currentLine)) {
+        if (m_lineOpen && m_logModel.updateLastRawEntry(QStringLiteral("RX"), m_currentLine)) {
+            // Updated in place
+        } else {
+            m_logModel.appendEntry(SerialLogEntry{ sshNowTimestamp(), QStringLiteral("RX"),
+                                                   m_currentLine, QString(), true });
+            m_lineOpen = true;
+        }
+    }
+
+    if (!m_pendingAutoSaveBuf.isEmpty() && m_autoSaveFile.isOpen()) {
+        m_autoSaveFile.write(m_pendingAutoSaveBuf);
+        m_pendingAutoSaveBuf.clear();
+        m_autoSaveDirty = true;
+    }
+
+    if (m_statsDirty) {
+        m_statsDirty = false;
+        emit statsChanged();
+    }
+}
+
+void SshViewModel::onFlushTick()
+{
+    flushPendingBatch();
 }
 
 void SshViewModel::onSshError(const QString &message)
@@ -923,6 +1041,7 @@ void SshViewModel::onSshAwaitingPasswordChanged(bool awaiting)
 
 void SshViewModel::flushOpenLine()
 {
+    flushPendingBatch();
     if (!m_currentLine.isEmpty()) {
         QByteArray rem = m_currentLine;
         while (rem.endsWith('\n') || rem.endsWith('\r'))
@@ -937,10 +1056,20 @@ void SshViewModel::flushOpenLine()
         m_currentLine.clear();
         m_lineOpen = false;
     }
+    if (!m_pendingAutoSaveBuf.isEmpty() && m_autoSaveFile.isOpen()) {
+        m_autoSaveFile.write(m_pendingAutoSaveBuf);
+        m_pendingAutoSaveBuf.clear();
+        m_autoSaveDirty = true;
+    }
 }
 
 void SshViewModel::onRateTick()
 {
+    if (!m_pendingAutoSaveBuf.isEmpty() && m_autoSaveFile.isOpen()) {
+        m_autoSaveFile.write(m_pendingAutoSaveBuf);
+        m_pendingAutoSaveBuf.clear();
+        m_autoSaveDirty = true;
+    }
     if (m_autoSaveFile.isOpen() && m_autoSaveDirty) {
         m_autoSaveFile.flush();
         m_autoSaveDirty = false;

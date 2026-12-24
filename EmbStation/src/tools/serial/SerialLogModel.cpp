@@ -5,12 +5,34 @@
 
 namespace {
 
+bool entryHasAnsi(const SerialLogEntry &entry)
+{
+    if (!entry.hasRawBytes)
+        return false;
+    if (!entry.hasAnsiCached) {
+        entry.hasAnsiValue = ProtocolUtils::hasAnsiEscape(entry.rawBytes);
+        entry.hasAnsiCached = true;
+    }
+    return entry.hasAnsiValue;
+}
+
+const QString &entryPlainText(const SerialLogEntry &entry)
+{
+    if (!entry.plainCached) {
+        entry.cachedPlain = entry.hasRawBytes
+            ? ProtocolUtils::formatTerminalPlainText(entry.rawBytes)
+            : entry.message;
+        entry.plainCached = true;
+    }
+    return entry.cachedPlain;
+}
+
 bool isHiddenAnsiControlOnly(const SerialLogEntry &entry, const QString &viewMode)
 {
     return viewMode == QStringLiteral("ASCII")
         && entry.hasRawBytes
-        && ProtocolUtils::hasAnsiEscape(entry.rawBytes)
-        && ProtocolUtils::formatTerminalPlainText(entry.rawBytes).isEmpty();
+        && entryHasAnsi(entry)
+        && entryPlainText(entry).isEmpty();
 }
 
 } // namespace
@@ -24,16 +46,16 @@ int SerialLogModel::rowCount(const QModelIndex &parent) const
 {
     if (parent.isValid())
         return 0;
-    return m_visibleIndices.size();
+    return static_cast<int>(m_visibleIds.size());
 }
 
 QVariant SerialLogModel::data(const QModelIndex &index, int role) const
 {
-    if (!index.isValid() || index.row() < 0 || index.row() >= m_visibleIndices.size())
+    if (!index.isValid() || index.row() < 0 || index.row() >= static_cast<int>(m_visibleIds.size()))
         return QVariant();
 
     const int row = index.row();
-    const int entryIdx = m_visibleIndices.at(row);
+    const int entryIdx = static_cast<int>(m_visibleIds[static_cast<size_t>(row)] - m_baseSeq);
     if (entryIdx < 0 || entryIdx >= static_cast<int>(m_entries.size()))
         return QVariant();
 
@@ -49,7 +71,7 @@ QVariant SerialLogModel::data(const QModelIndex &index, int role) const
     case HexTextRole:
         return entry.hasRawBytes ? ProtocolUtils::formatHex(entry.rawBytes) : entry.message;
     case AsciiTextRole:
-        return entry.hasRawBytes ? ProtocolUtils::formatTerminalPlainText(entry.rawBytes) : entry.message;
+        return entryPlainText(entry);
     case ByteLengthRole:
         return entry.hasRawBytes ? entry.rawBytes.size() : 0;
     case IsSearchHitRole:
@@ -88,7 +110,7 @@ QVariant SerialLogModel::data(const QModelIndex &index, int role) const
             }
             const QString termHtml = ProtocolUtils::formatTerminalHighlightedHtml(
                 entry.rawBytes, m_darkTheme, m_searchRegex, matchBg, matchFg);
-            if (!termHtml.isEmpty() || ProtocolUtils::hasAnsiEscape(entry.rawBytes))
+            if (!termHtml.isEmpty() || entryHasAnsi(entry))
                 return termHtml;
             return ProtocolUtils::formatPlainHighlightedHtml(
                 ProtocolUtils::formatHex(entry.rawBytes), m_searchRegex, matchBg, matchFg);
@@ -135,8 +157,8 @@ void SerialLogModel::setViewMode(const QString &mode)
         rebuildVisible();
         return;
     }
-    if (!m_visibleIndices.isEmpty()) {
-        emit dataChanged(index(0), index(m_visibleIndices.size() - 1),
+    if (!m_visibleIds.empty()) {
+        emit dataChanged(index(0), index(static_cast<int>(m_visibleIds.size()) - 1),
                          { DisplayTextRole, StyledTextRole, FormattedLineRole });
     }
     if (m_hasActiveSearch)
@@ -149,8 +171,8 @@ void SerialLogModel::setDarkTheme(bool dark)
         return;
     m_darkTheme = dark;
     emit darkThemeChanged();
-    if (!m_visibleIndices.isEmpty()) {
-        emit dataChanged(index(0), index(m_visibleIndices.size() - 1),
+    if (!m_visibleIds.empty()) {
+        emit dataChanged(index(0), index(static_cast<int>(m_visibleIds.size()) - 1),
                          { StyledTextRole });
     }
 }
@@ -161,8 +183,8 @@ void SerialLogModel::setShowTimestamp(bool show)
         return;
     m_showTimestamp = show;
     emit showTimestampChanged();
-    if (!m_visibleIndices.isEmpty()) {
-        emit dataChanged(index(0), index(m_visibleIndices.size() - 1),
+    if (!m_visibleIds.empty()) {
+        emit dataChanged(index(0), index(static_cast<int>(m_visibleIds.size()) - 1),
                          { FormattedLineRole });
     }
 }
@@ -270,6 +292,7 @@ void SerialLogModel::setMaxEntries(int maxVal)
         const int overflow = static_cast<int>(m_entries.size()) - m_maxEntries;
         for (int i = 0; i < overflow; ++i)
             m_entries.pop_front();
+        m_baseSeq += overflow;
         m_droppedCount += overflow;
         emit droppedCountChanged();
         rebuildVisible();
@@ -317,16 +340,11 @@ void SerialLogModel::appendBatchUnpaused(const QVector<SerialLogEntry> &batch)
     const int currentTotal = static_cast<int>(m_entries.size());
     const int overflow = (currentTotal + incoming) - m_maxEntries;
 
-    if (overflow > 0) {
-        // Trim front and rebuild visible indices once cleanly
-        const int toPop = qMin(overflow, currentTotal);
-        for (int i = 0; i < toPop; ++i)
-            m_entries.pop_front();
-
-        int batchStart = 0;
-        if (incoming > m_maxEntries)
-            batchStart = incoming - m_maxEntries;
-
+    if (overflow >= currentTotal && overflow > 0) {
+        // Incoming batch alone replaces the entire buffer
+        m_entries.clear();
+        m_baseSeq = 0;
+        const int batchStart = (incoming > m_maxEntries) ? (incoming - m_maxEntries) : 0;
         for (int i = batchStart; i < incoming; ++i)
             m_entries.push_back(batch.at(i));
 
@@ -336,41 +354,80 @@ void SerialLogModel::appendBatchUnpaused(const QVector<SerialLogEntry> &batch)
         return;
     }
 
+    bool searchChangedFlag = false;
+
+    if (overflow > 0) {
+        // O(batch) incremental ring-buffer trim: NO beginResetModel() full-table rebuild!
+        for (int i = 0; i < overflow; ++i)
+            m_entries.pop_front();
+        m_baseSeq += overflow;
+
+        const auto cutIt = std::lower_bound(m_visibleIds.cbegin(), m_visibleIds.cend(), m_baseSeq);
+        const int removeVis = static_cast<int>(cutIt - m_visibleIds.cbegin());
+        if (removeVis > 0) {
+            beginRemoveRows(QModelIndex(), 0, removeVis - 1);
+            m_visibleIds.erase(m_visibleIds.begin(), m_visibleIds.begin() + removeVis);
+            endRemoveRows();
+
+            if (m_hasActiveSearch && !m_searchHitRows.isEmpty()) {
+                QVector<int> shifted;
+                shifted.reserve(m_searchHitRows.size());
+                int droppedHits = 0;
+                for (int r : m_searchHitRows) {
+                    if (r >= removeVis)
+                        shifted.push_back(r - removeVis);
+                    else
+                        ++droppedHits;
+                }
+                m_searchHitRows.swap(shifted);
+                if (m_searchHitRows.isEmpty()) {
+                    m_searchCurrentIndex = -1;
+                } else {
+                    m_searchCurrentIndex = qBound(0, m_searchCurrentIndex - droppedHits, m_searchHitRows.size() - 1);
+                }
+                searchChangedFlag = true;
+            }
+        }
+
+        m_droppedCount += overflow;
+        emit droppedCountChanged();
+    }
+
     // Fast path: pure append with single beginInsertRows
-    const int baseEntryIdx = currentTotal;
-    QVector<int> newVisible;
+    const qint64 baseEntryId = m_baseSeq + static_cast<qint64>(m_entries.size());
+    QVector<qint64> newVisible;
     newVisible.reserve(incoming);
     for (int i = 0; i < incoming; ++i) {
         m_entries.push_back(batch.at(i));
-        if (passesTagFilter(batch.at(i).tag) && !isHiddenAnsiControlOnly(batch.at(i), m_viewMode))
-            newVisible.push_back(baseEntryIdx + i);
+        const SerialLogEntry &stored = m_entries.back();
+        if (passesTagFilter(stored.tag) && !isHiddenAnsiControlOnly(stored, m_viewMode))
+            newVisible.push_back(baseEntryId + i);
     }
 
     if (!newVisible.isEmpty()) {
-        const int firstRow = m_visibleIndices.size();
+        const int firstRow = static_cast<int>(m_visibleIds.size());
         const int lastRow = firstRow + newVisible.size() - 1;
         beginInsertRows(QModelIndex(), firstRow, lastRow);
-        for (int idx : newVisible)
-            m_visibleIndices.push_back(idx);
+        for (qint64 id : newVisible)
+            m_visibleIds.push_back(id);
         endInsertRows();
 
         if (m_hasActiveSearch) {
-            bool addedHits = false;
             for (int row = firstRow; row <= lastRow; ++row) {
-                const SerialLogEntry &e = m_entries[static_cast<size_t>(m_visibleIndices.at(row))];
+                const int entryIdx = static_cast<int>(m_visibleIds[static_cast<size_t>(row)] - m_baseSeq);
+                const SerialLogEntry &e = m_entries[static_cast<size_t>(entryIdx)];
                 if (matchesSearch(e)) {
                     m_searchHitRows.push_back(row);
-                    addedHits = true;
+                    searchChangedFlag = true;
                 }
             }
-            if (addedHits) {
-                if (m_searchCurrentIndex < 0)
-                    m_searchCurrentIndex = 0;
-                emit searchHitsChanged();
-            }
+            if (searchChangedFlag && !m_searchHitRows.isEmpty() && m_searchCurrentIndex < 0)
+                m_searchCurrentIndex = 0;
         }
     }
 
+    if (searchChangedFlag)
+        emit searchHitsChanged();
     emit countChanged();
 }
 
@@ -383,9 +440,13 @@ bool SerialLogModel::updateLastRawEntry(const QString &tag, const QByteArray &ra
         return false;
 
     last.rawBytes = rawBytes;
-    const int lastEntryIdx = static_cast<int>(m_entries.size()) - 1;
-    if (!m_visibleIndices.isEmpty() && m_visibleIndices.back() == lastEntryIdx) {
-        const int visRow = m_visibleIndices.size() - 1;
+    last.hasAnsiCached = false;
+    last.plainCached = false;
+    last.cachedStyledMode = -1;
+
+    const qint64 lastId = m_baseSeq + static_cast<qint64>(m_entries.size()) - 1;
+    if (!m_visibleIds.empty() && m_visibleIds.back() == lastId) {
+        const int visRow = static_cast<int>(m_visibleIds.size()) - 1;
         emit dataChanged(index(visRow), index(visRow), {
             DisplayTextRole,
             HexTextRole,
@@ -394,6 +455,12 @@ bool SerialLogModel::updateLastRawEntry(const QString &tag, const QByteArray &ra
             FormattedLineRole,
             StyledTextRole
         });
+    } else if (passesTagFilter(last.tag) && !isHiddenAnsiControlOnly(last, m_viewMode)) {
+        const int newRow = static_cast<int>(m_visibleIds.size());
+        beginInsertRows(QModelIndex(), newRow, newRow);
+        m_visibleIds.push_back(lastId);
+        endInsertRows();
+        emit countChanged();
     }
     return true;
 }
@@ -403,7 +470,8 @@ void SerialLogModel::clear()
     beginResetModel();
     m_entries.clear();
     m_pausedQueue.clear();
-    m_visibleIndices.clear();
+    m_visibleIds.clear();
+    m_baseSeq = 0;
     m_searchHitRows.clear();
     m_searchCurrentIndex = -1;
     m_droppedCount = 0;
@@ -423,9 +491,10 @@ void SerialLogModel::nextSearchHit()
     m_searchCurrentIndex = (m_searchCurrentIndex + 1) % m_searchHitRows.size();
     const int nextRow = currentHitRow();
 
-    if (prevRow >= 0 && prevRow < m_visibleIndices.size())
+    const int visCount = static_cast<int>(m_visibleIds.size());
+    if (prevRow >= 0 && prevRow < visCount)
         emit dataChanged(index(prevRow), index(prevRow), { IsCurrentHitRole, StyledTextRole });
-    if (nextRow >= 0 && nextRow < m_visibleIndices.size())
+    if (nextRow >= 0 && nextRow < visCount)
         emit dataChanged(index(nextRow), index(nextRow), { IsCurrentHitRole, StyledTextRole });
     emit searchHitsChanged();
 }
@@ -441,29 +510,32 @@ void SerialLogModel::prevSearchHit()
         m_searchCurrentIndex -= 1;
     const int nextRow = currentHitRow();
 
-    if (prevRow >= 0 && prevRow < m_visibleIndices.size())
+    const int visCount = static_cast<int>(m_visibleIds.size());
+    if (prevRow >= 0 && prevRow < visCount)
         emit dataChanged(index(prevRow), index(prevRow), { IsCurrentHitRole, StyledTextRole });
-    if (nextRow >= 0 && nextRow < m_visibleIndices.size())
+    if (nextRow >= 0 && nextRow < visCount)
         emit dataChanged(index(nextRow), index(nextRow), { IsCurrentHitRole, StyledTextRole });
     emit searchHitsChanged();
 }
 
 QString SerialLogModel::formattedLineAt(int row) const
 {
-    if (row < 0 || row >= m_visibleIndices.size())
+    if (row < 0 || row >= static_cast<int>(m_visibleIds.size()))
         return QString();
-    const SerialLogEntry &entry = m_entries[static_cast<size_t>(m_visibleIndices.at(row))];
+    const int entryIdx = static_cast<int>(m_visibleIds[static_cast<size_t>(row)] - m_baseSeq);
+    const SerialLogEntry &entry = m_entries[static_cast<size_t>(entryIdx)];
     return formatFullLine(entry, m_viewMode, m_showTimestamp);
 }
 
 QString SerialLogModel::allVisibleText(int maxLines) const
 {
-    const int total = m_visibleIndices.size();
+    const int total = static_cast<int>(m_visibleIds.size());
     const int start = (maxLines > 0 && total > maxLines) ? (total - maxLines) : 0;
     QStringList lines;
     lines.reserve(total - start);
     for (int i = start; i < total; ++i) {
-        const SerialLogEntry &entry = m_entries[static_cast<size_t>(m_visibleIndices.at(i))];
+        const int entryIdx = static_cast<int>(m_visibleIds[static_cast<size_t>(i)] - m_baseSeq);
+        const SerialLogEntry &entry = m_entries[static_cast<size_t>(entryIdx)];
         lines.append(formatFullLine(entry, m_viewMode, m_showTimestamp));
     }
     return lines.join(QLatin1Char('\n'));
@@ -485,35 +557,46 @@ QString SerialLogModel::formatPayload(const SerialLogEntry &entry, const QString
     if (!entry.hasRawBytes)
         return entry.message;
 
-    const QString hex = ProtocolUtils::formatHex(entry.rawBytes);
     if (viewMode == QStringLiteral("HEX"))
-        return hex;
+        return ProtocolUtils::formatHex(entry.rawBytes);
 
-    const QString ascii = ProtocolUtils::formatTerminalPlainText(entry.rawBytes);
+    const QString &ascii = entryPlainText(entry);
     if (viewMode == QStringLiteral("BOTH"))
-        return hex + QStringLiteral("  |  ") + ascii;
+        return ProtocolUtils::formatHex(entry.rawBytes) + QStringLiteral("  |  ") + ascii;
 
-    if (ascii.isEmpty() && ProtocolUtils::hasAnsiEscape(entry.rawBytes))
+    if (ascii.isEmpty() && entryHasAnsi(entry))
         return QString();
-    return ascii.isEmpty() ? hex : ascii;
+    if (ascii.isEmpty() && !entry.rawBytes.isEmpty())
+        return ProtocolUtils::formatHex(entry.rawBytes);
+    return ascii;
 }
 
 QString SerialLogModel::formatStyledPayload(const SerialLogEntry &entry, const QString &viewMode, bool darkTheme)
 {
-    if (!entry.hasRawBytes || viewMode == QStringLiteral("HEX") || !ProtocolUtils::hasAnsiEscape(entry.rawBytes))
+    if (!entry.hasRawBytes || viewMode == QStringLiteral("HEX") || !entryHasAnsi(entry))
         return QString();
+
+    const bool isBoth = (viewMode == QStringLiteral("BOTH"));
+    const int modeKey = (isBoth ? 2 : 0) + (darkTheme ? 1 : 0);
+    if (entry.cachedStyledMode == modeKey)
+        return entry.cachedStyled;
 
     const QString styled = ProtocolUtils::formatTerminalStyledText(entry.rawBytes, darkTheme);
-    if (styled.isEmpty())
+    if (styled.isEmpty()) {
+        entry.cachedStyledMode = modeKey;
+        entry.cachedStyled.clear();
         return QString();
-
-    if (viewMode == QStringLiteral("BOTH")) {
-        const QString hex = ProtocolUtils::formatHex(entry.rawBytes);
-        const QString muted = darkTheme ? QStringLiteral("#8E8E93") : QStringLiteral("#6E6E73");
-        return QStringLiteral("<font color=\"%1\">%2 \u00A0|\u00A0 </font>%3").arg(muted, hex, styled);
     }
 
-    return styled;
+    if (isBoth) {
+        const QString hex = ProtocolUtils::formatHex(entry.rawBytes);
+        const QString muted = darkTheme ? QStringLiteral("#8E8E93") : QStringLiteral("#6E6E73");
+        entry.cachedStyled = QStringLiteral("<font color=\"%1\">%2 \u00A0|\u00A0 </font>%3").arg(muted, hex, styled);
+    } else {
+        entry.cachedStyled = styled;
+    }
+    entry.cachedStyledMode = modeKey;
+    return entry.cachedStyled;
 }
 
 QString SerialLogModel::formatFullLine(const SerialLogEntry &entry, const QString &viewMode, bool showTimestamp)
@@ -571,12 +654,11 @@ bool SerialLogModel::matchesSearch(const SerialLogEntry &entry) const
 void SerialLogModel::rebuildVisible()
 {
     beginResetModel();
-    m_visibleIndices.clear();
-    m_visibleIndices.reserve(static_cast<int>(m_entries.size()));
+    m_visibleIds.clear();
     for (int i = 0; i < static_cast<int>(m_entries.size()); ++i) {
         const SerialLogEntry &e = m_entries[static_cast<size_t>(i)];
         if (passesTagFilter(e.tag) && !isHiddenAnsiControlOnly(e, m_viewMode))
-            m_visibleIndices.push_back(i);
+            m_visibleIds.push_back(m_baseSeq + i);
     }
     endResetModel();
 
@@ -587,9 +669,11 @@ void SerialLogModel::rebuildVisible()
 void SerialLogModel::rebuildSearchHits(bool resetCurrent)
 {
     m_searchHitRows.clear();
+    const int visCount = static_cast<int>(m_visibleIds.size());
     if (m_hasActiveSearch) {
-        for (int row = 0; row < m_visibleIndices.size(); ++row) {
-            const SerialLogEntry &entry = m_entries[static_cast<size_t>(m_visibleIndices.at(row))];
+        for (int row = 0; row < visCount; ++row) {
+            const int entryIdx = static_cast<int>(m_visibleIds[static_cast<size_t>(row)] - m_baseSeq);
+            const SerialLogEntry &entry = m_entries[static_cast<size_t>(entryIdx)];
             if (matchesSearch(entry))
                 m_searchHitRows.push_back(row);
         }
@@ -601,8 +685,8 @@ void SerialLogModel::rebuildSearchHits(bool resetCurrent)
         m_searchCurrentIndex = 0;
     }
 
-    if (!m_visibleIndices.isEmpty()) {
-        emit dataChanged(index(0), index(m_visibleIndices.size() - 1),
+    if (visCount > 0) {
+        emit dataChanged(index(0), index(visCount - 1),
                          { IsSearchHitRole, IsCurrentHitRole, StyledTextRole });
     }
     emit searchHitsChanged();

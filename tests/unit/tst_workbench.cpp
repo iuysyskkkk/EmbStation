@@ -1,3 +1,4 @@
+#include <QElapsedTimer>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -68,6 +69,7 @@ private slots:
     void testWinRtBleLinkManagerHelpers();
     void testPluginBleClientV2Helpers();
     void testI18nJsonLanguagePackAndLiveSwitch();
+    void testSshConPtyBoundaryAndFloodPerformance();
 };
 
 void TestWorkbench::testParseHexPayload()
@@ -2061,6 +2063,96 @@ void TestWorkbench::testI18nJsonLanguagePackAndLiveSwitch()
     QCoreApplication::removeTranslator(&zhLive);
     reg.retranslate();
     QCOMPARE(reg.data(reg.index(0), ToolRegistry::NameRole).toString(), QStringLiteral("Firmware Diff"));
+}
+
+void TestWorkbench::testSshConPtyBoundaryAndFloodPerformance()
+{
+    // 1. ConPTY normalization across chunk boundaries (split CSI, leading row jump, blank lines, CNL)
+    {
+        int row = 1;
+        QByteArray pendingEsc;
+        bool hasContent = false;
+
+        // Chunk 1 ends mid-CSI ("\x1b[2;") right after Line 1 text (no trailing \n)
+        const QByteArray c1 = SshPtyTelemetrySource::normalizeConPtyChunk(
+            QByteArray("Line1\x1b[2;"), &row, &pendingEsc, &hasContent);
+        QCOMPARE(c1, QByteArray("Line1"));
+        QCOMPARE(pendingEsc, QByteArray("\x1b[2;"));
+        QVERIFY(hasContent);
+
+        // Chunk 2 completes CSI ("1H") -> must emit '\n' even though output started empty!
+        const QByteArray c2 = SshPtyTelemetrySource::normalizeConPtyChunk(
+            QByteArray("1HLine2"), &row, &pendingEsc, &hasContent);
+        QCOMPARE(c2, QByteArray("\nLine2"));
+        QVERIFY(pendingEsc.isEmpty());
+        QCOMPARE(row, 2);
+
+        // Chunk 3 jumps directly from row 2 to row 4 -> preserves the blank line between Line2 and Line4
+        const QByteArray c3 = SshPtyTelemetrySource::normalizeConPtyChunk(
+            QByteArray("\x1b[4;1HLine4\x1b[2ELine6"), &row, &pendingEsc, &hasContent);
+        QCOMPARE(c3, QByteArray("\n\nLine4\n\nLine6"));
+        QCOMPARE(row, 6);
+    }
+
+    // 2. SerialLogModel preserves genuine blank lines while keeping ANSI control-only lines hidden
+    {
+        SerialLogModel m;
+        m.setViewMode(QStringLiteral("ASCII"));
+        QVector<SerialLogEntry> fileLines;
+        fileLines.push_back(SerialLogEntry{ QStringLiteral("00:00:01.000"), QStringLiteral("RX"), QByteArray("int a = 1;"), {}, true });
+        fileLines.push_back(SerialLogEntry{ QStringLiteral("00:00:01.000"), QStringLiteral("RX"), QByteArray(), {}, true }); // real blank line
+        fileLines.push_back(SerialLogEntry{ QStringLiteral("00:00:01.000"), QStringLiteral("RX"), QByteArray("\x1b[?25h"), {}, true }); // control-only -> hidden
+        fileLines.push_back(SerialLogEntry{ QStringLiteral("00:00:01.000"), QStringLiteral("RX"), QByteArray("int b = 2;"), {}, true });
+        m.appendEntries(fileLines);
+
+        QCOMPARE(m.count(), 3);
+        QCOMPARE(m.data(m.index(0), SerialLogModel::DisplayTextRole).toString(), QStringLiteral("int a = 1;"));
+        QCOMPARE(m.data(m.index(1), SerialLogModel::DisplayTextRole).toString(), QString());
+        QCOMPARE(m.data(m.index(2), SerialLogModel::DisplayTextRole).toString(), QStringLiteral("int b = 2;"));
+    }
+
+    // 3. 50,000-line high-throughput flood stress test: ZERO model resets, pure O(batch) incremental eviction
+    {
+        SerialLogModel m;
+        m.setViewMode(QStringLiteral("ASCII"));
+        m.setMaxEntries(2000);
+        m.setSearchKeyword(QStringLiteral("MATCH"));
+
+        QSignalSpy resetSpy(&m, &QAbstractItemModel::modelReset);
+        QSignalSpy removedSpy(&m, &QAbstractItemModel::rowsRemoved);
+
+        QElapsedTimer timer;
+        timer.start();
+
+        constexpr int kBatches = 100;
+        constexpr int kBatchSize = 500;
+        for (int b = 0; b < kBatches; ++b) {
+            QVector<SerialLogEntry> batch;
+            batch.reserve(kBatchSize);
+            for (int i = 0; i < kBatchSize; ++i) {
+                const int seq = b * kBatchSize + i;
+                const QByteArray payload = (seq % 100 == 0)
+                    ? QByteArray("\x1b[32m[LOG] MATCH seq=") + QByteArray::number(seq) + QByteArray("\x1b[0m")
+                    : QByteArray("regular output line #") + QByteArray::number(seq);
+                batch.push_back(SerialLogEntry{ QStringLiteral("00:00:00.000"), QStringLiteral("RX"), payload, {}, true });
+            }
+            m.appendEntries(batch);
+        }
+
+        const qint64 elapsedMs = timer.elapsed();
+        QCOMPARE(resetSpy.count(), 0); // Must NEVER trigger beginResetModel() on incremental overflow!
+        QVERIFY(removedSpy.count() > 0);
+        QCOMPARE(m.count(), 2000);
+        QCOMPARE(m.droppedCount(), 48000);
+        QCOMPARE(m.data(m.index(0), SerialLogModel::DisplayTextRole).toString(),
+                 QStringLiteral("[LOG] MATCH seq=48000"));
+        QCOMPARE(m.data(m.index(1999), SerialLogModel::DisplayTextRole).toString(),
+                 QStringLiteral("regular output line #49999"));
+        // 2000 rows from 48000..49999 -> 20 multiples of 100
+        QCOMPARE(m.searchHitCount(), 20);
+        QCOMPARE(m.currentHitRow(), 0);
+        QVERIFY2(elapsedMs < 1500, qPrintable(QStringLiteral("50k flood took too long: %1 ms").arg(elapsedMs)));
+    }
 }
 
 QTEST_MAIN(TestWorkbench)

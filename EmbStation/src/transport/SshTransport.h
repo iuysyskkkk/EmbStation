@@ -30,7 +30,10 @@ public:
     static QString detectSshExecutable();
     static QStringList buildSshArguments(const QVariantMap &params);
     static QString buildWindowsCommandLine(const QString &executable, const QStringList &args);
-    static QByteArray normalizeConPtyChunk(const QByteArray &raw, int *lastRowInOut);
+    static QByteArray normalizeConPtyChunk(const QByteArray &raw,
+                                           int *lastRowInOut,
+                                           QByteArray *pendingEscInOut = nullptr,
+                                           bool *lineHasContentInOut = nullptr);
 
     // Native Windows DPAPI helpers for optional remembered SSH passwords (never stored plaintext).
     static QString protectSecretBase64(const QString &plain);
@@ -45,12 +48,16 @@ private:
     void readerLoop(QString initialPassword);
     void processWatchLoop();
     void cleanupHandles();
+    void dispatchPendingRx();
 
     std::atomic<bool> m_connected{ false };
     std::atomic<bool> m_closing{ false };
     std::atomic<bool> m_authenticated{ false };
+    std::atomic<bool> m_rxDispatchScheduled{ false };
     QString m_summary;
     mutable QMutex m_writeMutex;
+    QMutex m_rxMutex;
+    QByteArray m_pendingRx;
     std::thread m_readerThread;
     std::thread m_waitThread;
 

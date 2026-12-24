@@ -105,6 +105,7 @@ public:
     Q_INVOKABLE QString pickSshKeyFile();
     Q_INVOKABLE bool sendControlChar(int byteVal);
     Q_INVOKABLE bool sendRawTerminalInput(const QString &rawText);
+    Q_INVOKABLE void resizeTerminal(int cols, int rows);
     Q_INVOKABLE QString readClipboardText() const;
     Q_INVOKABLE void copyToClipboard(const QString &text) const;
 
@@ -172,11 +173,13 @@ private slots:
     void onSshInfo(const QString &message);
     void onSshPhaseChanged(const QString &phase);
     void onSshAwaitingPasswordChanged(bool awaiting);
+    void onFlushTick();
     void onRateTick();
 
 private:
     void setLastError(const QString &error);
     void setConnectionState(const QString &state);
+    void flushPendingBatch();
     void flushOpenLine();
     void clearActiveSecrets();
     void startSftpForActiveSession();
@@ -206,6 +209,14 @@ private:
 
     bool m_lineOpen = false;
     QByteArray m_currentLine;
+    bool m_hasPendingOpenLineFinal = false;
+    QByteArray m_pendingOpenLineFinal;
+    QString m_pendingOpenLineTs;
+    QVector<SerialLogEntry> m_pendingEntries;
+    QByteArray m_pendingAutoSaveBuf;
+    bool m_statsDirty = false;
+    int m_termCols = 120;
+    int m_termRows = 40;
     QVariantMap m_activeSshParams;
     QString m_interactivePwdBuf;
 
@@ -238,6 +249,7 @@ private:
     QVariantList m_sftpEntries;
     QString m_sftpLocalDir;
 
+    QTimer m_flushTimer;
     QTimer m_rateTimer;
 };
 

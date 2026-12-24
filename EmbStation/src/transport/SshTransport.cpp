@@ -278,38 +278,65 @@ QString SshPtyTelemetrySource::buildWindowsCommandLine(const QString &executable
 #endif
 }
 
-QByteArray SshPtyTelemetrySource::normalizeConPtyChunk(const QByteArray &raw, int *lastRowInOut)
+QByteArray SshPtyTelemetrySource::normalizeConPtyChunk(const QByteArray &raw,
+                                                       int *lastRowInOut,
+                                                       QByteArray *pendingEscInOut,
+                                                       bool *lineHasContentInOut)
 {
-    if (raw.isEmpty())
-        return raw;
+    QByteArray data;
+    if (pendingEscInOut && !pendingEscInOut->isEmpty()) {
+        data = *pendingEscInOut;
+        pendingEscInOut->clear();
+        data.append(raw);
+    } else {
+        data = raw;
+    }
+
+    if (data.isEmpty())
+        return data;
 
     int curRow = lastRowInOut ? *lastRowInOut : 1;
+    bool lineHasContent = lineHasContentInOut ? *lineHasContentInOut : false;
     QByteArray out;
-    out.reserve(raw.size() + 32);
+    out.reserve(data.size() + 32);
 
-    const int n = raw.size();
+    const int n = data.size();
     for (int i = 0; i < n; ++i) {
-        const unsigned char b = static_cast<unsigned char>(raw.at(i));
+        const unsigned char b = static_cast<unsigned char>(data.at(i));
         if (b == '\n') {
             ++curRow;
+            lineHasContent = false;
             out.append('\n');
             continue;
         }
-        if (b == 0x1B && i + 1 < n && raw.at(i + 1) == '[') {
-            int j = i + 2;
-            while (j < n) {
-                const unsigned char ch = static_cast<unsigned char>(raw.at(j));
-                if (ch >= 0x40 && ch <= 0x7E)
-                    break;
-                ++j;
+        if (b == 0x1B) {
+            if (i + 1 >= n) {
+                // Incomplete escape at end of chunk: carry over to next ReadFile chunk
+                if (pendingEscInOut)
+                    *pendingEscInOut = data.mid(i);
+                break;
             }
-            if (j < n) {
-                const char cmd = raw.at(j);
-                const QByteArray body = raw.mid(i + 2, j - (i + 2));
+            const unsigned char next = static_cast<unsigned char>(data.at(i + 1));
+            if (next == '[') {
+                int j = i + 2;
+                while (j < n) {
+                    const unsigned char ch = static_cast<unsigned char>(data.at(j));
+                    if (ch >= 0x40 && ch <= 0x7E)
+                        break;
+                    ++j;
+                }
+                if (j >= n) {
+                    // Truncated CSI across 4KB/32KB pipe read boundary: carry over cleanly
+                    if (pendingEscInOut && (n - i) <= 64)
+                        *pendingEscInOut = data.mid(i);
+                    break;
+                }
+                const char cmd = data.at(j);
+                const QByteArray body = data.mid(i + 2, j - (i + 2));
                 const bool isPrivate = !body.isEmpty() && (body.at(0) == '?' || body.at(0) == '>' || body.at(0) == '!');
 
                 // Convert ConPTY vertical cursor jumps (ESC[row;colH / f) into line breaks
-                // so multi-line MOTD/output renders line-by-line instead of overwriting row 1.
+                // so multi-line files/MOTD render line-by-line (including blank lines & cross-chunk jumps).
                 if (!isPrivate && (cmd == 'H' || cmd == 'f')) {
                     int targetRow = 1;
                     int targetCol = 1;
@@ -321,8 +348,17 @@ QByteArray SshPtyTelemetrySource::normalizeConPtyChunk(const QByteArray &raw, in
                             targetCol = qMax(1, parts.at(1).toInt());
                     }
                     if (targetRow != curRow) {
-                        if (!out.isEmpty() && !out.endsWith('\n'))
+                        int breaks = 0;
+                        if (targetRow > curRow) {
+                            const int delta = targetRow - curRow;
+                            breaks = lineHasContent ? qMin(delta, 8) : qMin(delta - 1, 8);
+                        } else if (lineHasContent) {
+                            breaks = 1;
+                        }
+                        for (int k = 0; k < breaks; ++k)
                             out.append('\n');
+                        if (breaks > 0)
+                            lineHasContent = false;
                         curRow = targetRow;
                     }
                     if (targetCol > 1)
@@ -331,20 +367,68 @@ QByteArray SshPtyTelemetrySource::normalizeConPtyChunk(const QByteArray &raw, in
                     continue;
                 }
 
-                // Strip ConPTY full-screen erase (ESC[2J / ESC[3J) so it never wipes preceding lines
-                if (!isPrivate && cmd == 'J' && (body == "2" || body == "3")) {
-                    if (!out.isEmpty() && !out.endsWith('\n'))
+                // CNL (ESC[nE): Cursor Next Line -> emit n line breaks
+                if (!isPrivate && cmd == 'E') {
+                    const int count = qBound(1, body.isEmpty() ? 1 : body.toInt(), 8);
+                    for (int k = 0; k < count; ++k)
                         out.append('\n');
+                    curRow += count;
+                    lineHasContent = false;
                     i = j;
                     continue;
                 }
+
+                // Strip ConPTY full-screen erase (ESC[2J / ESC[3J) so it never wipes preceding lines
+                if (!isPrivate && cmd == 'J' && (body == "2" || body == "3")) {
+                    if (lineHasContent) {
+                        out.append('\n');
+                        lineHasContent = false;
+                    }
+                    i = j;
+                    continue;
+                }
+
+                // Preserve other complete CSI sequences verbatim (e.g. SGR colors, EL, CHA, CUB)
+                out.append(data.constData() + i, j - i + 1);
+                i = j;
+                continue;
+            }
+            if (next == ']') {
+                // OSC sequence: ESC ] ... (BEL or ST)
+                int j = i + 2;
+                bool closed = false;
+                while (j < n) {
+                    const unsigned char ch = static_cast<unsigned char>(data.at(j));
+                    if (ch == 0x07) {
+                        closed = true;
+                        break;
+                    }
+                    if (ch == 0x1B && j + 1 < n && data.at(j + 1) == '\\') {
+                        ++j;
+                        closed = true;
+                        break;
+                    }
+                    ++j;
+                }
+                if (!closed) {
+                    if (pendingEscInOut && (n - i) <= 256)
+                        *pendingEscInOut = data.mid(i);
+                    break;
+                }
+                // Drop OSC (window title etc.) cleanly instead of leaking into log bytes
+                i = j;
+                continue;
             }
         }
+        if (b >= 0x20 || b == '\t')
+            lineHasContent = true;
         out.append(static_cast<char>(b));
     }
 
     if (lastRowInOut)
         *lastRowInOut = curRow;
+    if (lineHasContentInOut)
+        *lineHasContentInOut = lineHasContent;
     return out;
 }
 
@@ -552,6 +636,11 @@ bool SshPtyTelemetrySource::open(const QVariantMap &params, QString *errorOut)
         m_hStopEvent = hStopEvent;
     }
 
+    {
+        QMutexLocker rxLock(&m_rxMutex);
+        m_pendingRx.clear();
+    }
+    m_rxDispatchScheduled.store(false);
     m_closing.store(false);
     m_authenticated.store(false);
     m_connected.store(true);
@@ -572,13 +661,27 @@ bool SshPtyTelemetrySource::open(const QVariantMap &params, QString *errorOut)
 #endif
 }
 
+void SshPtyTelemetrySource::dispatchPendingRx()
+{
+    QByteArray batch;
+    {
+        QMutexLocker lock(&m_rxMutex);
+        batch.swap(m_pendingRx);
+        m_rxDispatchScheduled.store(false);
+    }
+    if (!batch.isEmpty())
+        emit bytesReceived(batch);
+}
+
 void SshPtyTelemetrySource::readerLoop(QString initialPassword)
 {
 #ifdef Q_OS_WIN
-    char buf[4096];
+    std::vector<char> buf(32768);
     bool passwordSubmitted = initialPassword.isEmpty();
     bool awaitingInteractivePassword = false;
     int lastPtyRow = 1;
+    bool lineHasContent = false;
+    QByteArray pendingEsc;
     QString recentPromptTail;
 
     while (!m_closing.load()) {
@@ -590,64 +693,92 @@ void SshPtyTelemetrySource::readerLoop(QString initialPassword)
         if (!hRead)
             break;
 
+        // Gentle backpressure if GUI thread falls behind during extreme flood (> 1 MB queued)
+        while (!m_closing.load()) {
+            int pendingSize = 0;
+            {
+                QMutexLocker rxLock(&m_rxMutex);
+                pendingSize = m_pendingRx.size();
+            }
+            if (pendingSize < 1024 * 1024)
+                break;
+            Sleep(5);
+        }
+        if (m_closing.load())
+            break;
+
         DWORD bytesRead = 0;
-        const BOOL ok = ReadFile(hRead, buf, sizeof(buf), &bytesRead, nullptr);
+        const BOOL ok = ReadFile(hRead, buf.data(), static_cast<DWORD>(buf.size()), &bytesRead, nullptr);
         if (!ok || bytesRead == 0)
             break;
 
-        const QByteArray rawChunk(buf, static_cast<int>(bytesRead));
-        const QByteArray chunk = normalizeConPtyChunk(rawChunk, &lastPtyRow);
+        const QByteArray rawChunk(buf.data(), static_cast<int>(bytesRead));
+        const QByteArray chunk = normalizeConPtyChunk(rawChunk, &lastPtyRow, &pendingEsc, &lineHasContent);
 
-        const QString plain = ProtocolUtils::formatTerminalPlainText(chunk);
-        if (!plain.isEmpty()) {
-            const QString lower = plain.toLower();
-            recentPromptTail.append(lower);
-            if (recentPromptTail.size() > 300)
-                recentPromptTail = recentPromptTail.right(300);
+        // Only scan for OpenSSH login/host-key prompts prior to authentication so
+        // high-throughput post-login floods pay zero text-decoding overhead here.
+        if (!m_authenticated.load()) {
+            const QString plain = ProtocolUtils::formatTerminalPlainText(chunk);
+            if (!plain.isEmpty()) {
+                const QString lower = plain.toLower();
+                recentPromptTail.append(lower);
+                if (recentPromptTail.size() > 300)
+                    recentPromptTail = recentPromptTail.right(300);
 
-            if (looksLikePasswordPrompt(recentPromptTail)) {
-                QMetaObject::invokeMethod(this, [this]() {
-                    emit phaseChanged(QStringLiteral("Authenticating"));
-                }, Qt::QueuedConnection);
-
-                if (!passwordSubmitted) {
-                    const QByteArray pwLine = (initialPassword + QLatin1Char('\r')).toUtf8();
-                    QString writeErr;
-                    sendBytes(pwLine, &writeErr);
-                    passwordSubmitted = true;
-                    initialPassword.fill(QLatin1Char('\0'));
-                    initialPassword.clear();
-                    recentPromptTail.clear();
+                if (looksLikePasswordPrompt(recentPromptTail)) {
                     QMetaObject::invokeMethod(this, [this]() {
-                        emit infoMessage(QStringLiteral("Authenticating with saved/entered password..."));
+                        emit phaseChanged(QStringLiteral("Authenticating"));
                     }, Qt::QueuedConnection);
-                } else if (!awaitingInteractivePassword) {
-                    awaitingInteractivePassword = true;
+
+                    if (!passwordSubmitted) {
+                        const QByteArray pwLine = (initialPassword + QLatin1Char('\r')).toUtf8();
+                        QString writeErr;
+                        sendBytes(pwLine, &writeErr);
+                        passwordSubmitted = true;
+                        initialPassword.fill(QLatin1Char('\0'));
+                        initialPassword.clear();
+                        recentPromptTail.clear();
+                        QMetaObject::invokeMethod(this, [this]() {
+                            emit infoMessage(QStringLiteral("Authenticating with saved/entered password..."));
+                        }, Qt::QueuedConnection);
+                    } else if (!awaitingInteractivePassword) {
+                        awaitingInteractivePassword = true;
+                        recentPromptTail.clear();
+                        QMetaObject::invokeMethod(this, [this]() {
+                            emit awaitingPasswordChanged(true);
+                            emit infoMessage(QStringLiteral("Password required — enter password in input bar below and press Enter"));
+                        }, Qt::QueuedConnection);
+                    }
+                } else if (looksLikeHostKeyPrompt(recentPromptTail)) {
+                    QMetaObject::invokeMethod(this, [this]() {
+                        emit phaseChanged(QStringLiteral("Authenticating"));
+                        emit infoMessage(QStringLiteral("Host key confirmation required — type yes and press Enter"));
+                    }, Qt::QueuedConnection);
+                } else if (!looksLikeLocalSshDiagnostic(lower)) {
+                    m_authenticated.store(true);
+                    awaitingInteractivePassword = false;
                     recentPromptTail.clear();
                     QMetaObject::invokeMethod(this, [this]() {
-                        emit awaitingPasswordChanged(true);
-                        emit infoMessage(QStringLiteral("Password required — enter password in input bar below and press Enter"));
+                        emit awaitingPasswordChanged(false);
+                        emit phaseChanged(QStringLiteral("Connected"));
+                        emit infoMessage(QStringLiteral("SSH connected — interactive shell ready"));
                     }, Qt::QueuedConnection);
                 }
-            } else if (looksLikeHostKeyPrompt(recentPromptTail)) {
-                QMetaObject::invokeMethod(this, [this]() {
-                    emit phaseChanged(QStringLiteral("Authenticating"));
-                    emit infoMessage(QStringLiteral("Host key confirmation required — type yes and press Enter"));
-                }, Qt::QueuedConnection);
-            } else if (!m_authenticated.load() && !looksLikeLocalSshDiagnostic(lower)) {
-                m_authenticated.store(true);
-                awaitingInteractivePassword = false;
-                QMetaObject::invokeMethod(this, [this]() {
-                    emit awaitingPasswordChanged(false);
-                    emit phaseChanged(QStringLiteral("Connected"));
-                    emit infoMessage(QStringLiteral("SSH connected — interactive shell ready"));
-                }, Qt::QueuedConnection);
             }
         }
 
-        QMetaObject::invokeMethod(this, [this, chunk]() {
-            emit bytesReceived(chunk);
-        }, Qt::QueuedConnection);
+        if (!chunk.isEmpty()) {
+            bool scheduleNow = false;
+            {
+                QMutexLocker rxLock(&m_rxMutex);
+                m_pendingRx.append(chunk);
+                if (!m_rxDispatchScheduled.exchange(true))
+                    scheduleNow = true;
+            }
+            if (scheduleNow) {
+                QMetaObject::invokeMethod(this, &SshPtyTelemetrySource::dispatchPendingRx, Qt::QueuedConnection);
+            }
+        }
     }
 
     // Scrub password from memory even if prompt never appeared

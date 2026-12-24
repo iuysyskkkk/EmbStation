@@ -97,7 +97,7 @@ AppleCard {
                             Layout.fillWidth: true
                             spacing: 6
                             Label {
-                                text: "Source & Protocol"
+                                text: qsTr("Source & Protocol")
                                 font.family: AppleTheme.fontDisplay
                                 font.pixelSize: 13
                                 font.weight: Font.DemiBold
@@ -124,7 +124,7 @@ AppleCard {
                                 spacing: 3
 
                                 Label {
-                                    text: "Data Source"
+                                    text: qsTr("Data Source")
                                     font.pixelSize: 10
                                     color: AppleTheme.textSecondary
                                 }
@@ -156,7 +156,7 @@ AppleCard {
                                 spacing: 3
 
                                 Label {
-                                    text: "Protocol"
+                                    text: qsTr("Protocol")
                                     font.pixelSize: 10
                                     color: AppleTheme.textSecondary
                                 }
@@ -193,9 +193,9 @@ AppleCard {
                                 variant: "tinted"
                                 implicitHeight: AppleTheme.controlHeight
                                 font.pixelSize: 11
-                                text: "+ Codec"
+                                text: qsTr("+ Codec")
                                 ToolTip.visible: hovered
-                                ToolTip.text: "Load external JSON declarative protocol or pure C-ABI .dll codec"
+                                ToolTip.text: qsTr("Load external JSON declarative protocol or pure C-ABI .dll codec")
                                 onClicked: if (scope) scope.pickAndLoadExternalCodec()
                             }
                         }
@@ -241,7 +241,7 @@ AppleCard {
                                 spacing: 3
 
                                 Label {
-                                    text: "Serial Port"
+                                    text: qsTr("Serial Port")
                                     font.pixelSize: 10
                                     color: AppleTheme.textSecondary
                                 }
@@ -266,7 +266,7 @@ AppleCard {
                             AppleButton {
                                 Layout.alignment: Qt.AlignBottom
                                 variant: "secondary"
-                                text: "Refresh"
+                                text: qsTr("Refresh")
                                 enabled: !scope.connected && !scope.connecting
                                 onClicked: if (scope) scope.refreshSerialPorts()
                             }
@@ -276,7 +276,7 @@ AppleCard {
                                 spacing: 3
 
                                 Label {
-                                    text: "Baud Rate"
+                                    text: qsTr("Baud Rate")
                                     font.pixelSize: 10
                                     color: AppleTheme.textSecondary
                                 }
@@ -307,7 +307,7 @@ AppleCard {
                                 spacing: 3
 
                                 Label {
-                                    text: "Host / IP"
+                                    text: qsTr("Host / IP")
                                     font.pixelSize: 10
                                     color: AppleTheme.textSecondary
                                 }
@@ -327,7 +327,7 @@ AppleCard {
                                 spacing: 3
 
                                 Label {
-                                    text: "Port"
+                                    text: qsTr("Port")
                                     font.pixelSize: 10
                                     color: AppleTheme.textSecondary
                                 }
@@ -374,7 +374,7 @@ AppleCard {
                                     spacing: 3
 
                                     Label {
-                                        text: "HID Device"
+                                        text: qsTr("HID Device")
                                         font.pixelSize: 10
                                         color: AppleTheme.textSecondary
                                     }
@@ -399,7 +399,7 @@ AppleCard {
                                 AppleButton {
                                     Layout.alignment: Qt.AlignBottom
                                     variant: "secondary"
-                                    text: "Refresh"
+                                    text: qsTr("Refresh")
                                     enabled: !scope.connected && !scope.connecting
                                     onClicked: if (scope) scope.refreshUsbHidDevices()
                                 }
@@ -407,7 +407,7 @@ AppleCard {
 
                             AppleCheckBox {
                                 enabled: !scope.connected && !scope.connecting
-                                text: "Strip leading HID Report ID byte"
+                                text: qsTr("Strip leading HID Report ID byte")
                                 checked: !scope || scope.hidStripReportId
                                 onToggled: if (scope) scope.hidStripReportId = checked
                             }
@@ -428,7 +428,7 @@ AppleCard {
                                     spacing: 3
 
                                     Label {
-                                        text: "WinUSB Device"
+                                        text: qsTr("WinUSB Device")
                                         font.pixelSize: 10
                                         color: AppleTheme.textSecondary
                                     }
@@ -453,7 +453,7 @@ AppleCard {
                                 AppleButton {
                                     Layout.alignment: Qt.AlignBottom
                                     variant: "secondary"
-                                    text: "Refresh"
+                                    text: qsTr("Refresh")
                                     enabled: !scope.connected && !scope.connecting
                                     onClicked: if (scope) scope.refreshWinUsbDevices()
                                 }
@@ -518,7 +518,7 @@ AppleCard {
                                 spacing: 3
 
                                 Label {
-                                    text: "Listen Port"
+                                    text: qsTr("Listen Port")
                                     font.pixelSize: 10
                                     color: AppleTheme.textSecondary
                                 }
@@ -538,7 +538,7 @@ AppleCard {
                                 spacing: 3
 
                                 Label {
-                                    text: "Target Host (TX)"
+                                    text: qsTr("Target Host (TX)")
                                     font.pixelSize: 10
                                     color: AppleTheme.textSecondary
                                 }
@@ -557,7 +557,7 @@ AppleCard {
                                 spacing: 3
 
                                 Label {
-                                    text: "Target Port"
+                                    text: qsTr("Target Port")
                                     font.pixelSize: 10
                                     color: AppleTheme.textSecondary
                                 }
@@ -638,7 +638,7 @@ AppleCard {
                             Item { Layout.fillWidth: true }
                             AppleButton {
                                 variant: "secondary"
-                                text: "Smart Motor Layout"
+                                text: qsTr("Smart Motor Layout")
                                 onClicked: {
                                     if (scope) scope.applySmartMotorGrouping()
                                     sourceConfigPopup.close()
@@ -652,7 +652,7 @@ AppleCard {
                             spacing: 6
                             Label {
                                 Layout.fillWidth: true
-                                text: "Protocol: " + (scope ? scope.protocolName : "EmbPlot")
+                                text: qsTr("Protocol") + ": " + (scope ? scope.protocolName : "EmbPlot")
                                 font.pixelSize: 11
                                 color: AppleTheme.textTertiary
                                 elide: Text.ElideRight
@@ -660,7 +660,7 @@ AppleCard {
                             AppleButton {
                                 variant: (scope && (scope.connected || scope.connecting)) ? "danger" : "primary"
                                 implicitWidth: 88
-                                text: (scope && scope.connected) ? "Stop" : ((scope && scope.connecting) ? "Cancel" : "Start")
+                                text: (scope && scope.connected) ? qsTr("Stop") : ((scope && scope.connecting) ? qsTr("Cancel") : qsTr("Start"))
                                 onClicked: {
                                     if (scope) scope.toggleConnection()
                                     sourceConfigPopup.close()
@@ -677,7 +677,7 @@ AppleCard {
                 implicitHeight: AppleTheme.controlHeight
                 font.pixelSize: 11
                 variant: (scope && (scope.connected || scope.connecting)) ? "danger" : "primary"
-                text: (scope && scope.connected) ? "Stop" : ((scope && scope.connecting) ? "Cancel" : "Start")
+                text: (scope && scope.connected) ? qsTr("Stop") : ((scope && scope.connecting) ? qsTr("Cancel") : qsTr("Start"))
                 onClicked: if (scope) scope.toggleConnection()
             }
 
@@ -689,7 +689,7 @@ AppleCard {
                 active: scope && scope.paused
                 implicitHeight: AppleTheme.controlHeight
                 font.pixelSize: 11
-                text: (scope && scope.paused) ? "Resume" : "Pause"
+                text: (scope && scope.paused) ? qsTr("Resume") : qsTr("Pause")
                 onClicked: if (scope) scope.paused = !scope.paused
             }
             AppleButton {
@@ -697,32 +697,32 @@ AppleCard {
                 active: scope && scope.followLive
                 implicitHeight: AppleTheme.controlHeight
                 font.pixelSize: 11
-                text: "Live"
+                text: qsTr("Live")
                 onClicked: if (scope) scope.followLive = !scope.followLive
             }
             AppleButton {
                 variant: "secondary"
                 implicitHeight: AppleTheme.controlHeight
                 font.pixelSize: 11
-                text: "Fit"
+                text: qsTr("Fit")
                 ToolTip.visible: hovered
-                ToolTip.text: "Reset all axes to fit current waveforms"
+                ToolTip.text: qsTr("Reset all axes to fit current waveforms")
                 onClicked: if (scope) scope.resetAllAxes()
             }
             AppleButton {
                 variant: "tinted"
                 implicitHeight: AppleTheme.controlHeight
                 font.pixelSize: 11
-                text: (scope && scope.autoGroupMode) ? "Auto Group ●" : "Auto Group"
+                text: (scope && scope.autoGroupMode) ? (qsTr("Auto Group") + " ●") : qsTr("Auto Group")
                 ToolTip.visible: hovered
-                ToolTip.text: "Cluster channels by value magnitude (toggle Auto mode in Data ▾)"
+                ToolTip.text: qsTr("Cluster channels by value magnitude (toggle Auto mode in Data ▾)")
                 onClicked: if (scope) scope.autoGroupByValueRange()
             }
             AppleButton {
                 variant: "secondary"
                 implicitHeight: AppleTheme.controlHeight
                 font.pixelSize: 11
-                text: "Clear"
+                text: qsTr("Clear")
                 onClicked: if (scope) scope.clearWaveforms()
             }
             AppleButton {
@@ -730,9 +730,9 @@ AppleCard {
                 variant: "secondary"
                 implicitHeight: AppleTheme.controlHeight
                 font.pixelSize: 11
-                text: "Data ▾"
+                text: qsTr("Data ▾")
                 ToolTip.visible: hovered
-                ToolTip.text: "Save/Load waveform captures, CSV export, profiles & auto-group mode"
+                ToolTip.text: qsTr("Save/Load waveform captures, CSV export, profiles & auto-group mode")
                 onClicked: dataPopup.open()
 
                 Popup {
@@ -762,7 +762,7 @@ AppleCard {
                                 anchors.leftMargin: 8
                                 anchors.rightMargin: 8
                                 Label {
-                                    text: "Auto-Group New Channels"
+                                    text: qsTr("Auto-Group New Channels")
                                     font.pixelSize: 12
                                     color: AppleTheme.textPrimary
                                     Layout.fillWidth: true
@@ -795,7 +795,7 @@ AppleCard {
                                 anchors.leftMargin: 8
                                 anchors.rightMargin: 8
                                 Label {
-                                    text: "Auto-Save Capture on Stop"
+                                    text: qsTr("Auto-Save Capture on Stop")
                                     font.pixelSize: 12
                                     color: AppleTheme.textPrimary
                                     Layout.fillWidth: true
@@ -821,15 +821,15 @@ AppleCard {
 
                         Repeater {
                             model: [
-                                { label: "Save Capture (.embcap)…", action: "saveData", needSamples: true },
-                                { label: "Load / Replay Capture…",  action: "loadData", needSamples: false },
-                                { label: "Export CSV…",             action: "exportCsv", needSamples: true },
-                                { label: "---",                     action: "", needSamples: false },
-                                { label: "Choose Auto-Save Folder…", action: "pickAutoSaveDir", needSamples: false },
-                                { label: "Open Captures Folder",     action: "openAutoSaveDir", needSamples: false },
-                                { label: "---",                     action: "", needSamples: false },
-                                { label: "Import Layout Profile…",  action: "impProf", needSamples: false },
-                                { label: "Save Layout Profile…",    action: "expProf", needSamples: false }
+                                { label: qsTr("Save Capture (.embcap)…"), action: "saveData", needSamples: true },
+                                { label: qsTr("Load / Replay Capture…"),  action: "loadData", needSamples: false },
+                                { label: qsTr("Export CSV…"),             action: "exportCsv", needSamples: true },
+                                { label: "---",                           action: "", needSamples: false },
+                                { label: qsTr("Choose Auto-Save Folder…"), action: "pickAutoSaveDir", needSamples: false },
+                                { label: qsTr("Open Captures Folder"),     action: "openAutoSaveDir", needSamples: false },
+                                { label: "---",                           action: "", needSamples: false },
+                                { label: qsTr("Import Layout Profile…"),  action: "impProf", needSamples: false },
+                                { label: qsTr("Save Layout Profile…"),    action: "expProf", needSamples: false }
                             ]
                             delegate: Item {
                                 Layout.fillWidth: true
@@ -892,11 +892,11 @@ AppleCard {
                 active: sourceBar.gridColumns > 1
                 implicitHeight: AppleTheme.controlHeight
                 font.pixelSize: 11
-                text: sourceBar.gridColumns > 1 ? "2 Col" : "1 Col"
+                text: sourceBar.gridColumns > 1 ? qsTr("2 Col") : qsTr("1 Col")
                 ToolTip.visible: hovered
                 ToolTip.text: sourceBar.gridColumns > 1
-                              ? "Switch to 1-column aligned stack (shared X-axis)"
-                              : "Switch to 2-column widescreen grid (2× plot height)"
+                              ? qsTr("Switch to 1-column aligned stack (shared X-axis)")
+                              : qsTr("Switch to 2-column widescreen grid (2× plot height)")
                 onClicked: sourceBar.toggleGridColumnsRequested()
             }
             AppleButton {
@@ -904,7 +904,7 @@ AppleCard {
                 active: sourceBar.showChannelsPanel
                 implicitHeight: AppleTheme.controlHeight
                 font.pixelSize: 11
-                text: "Groups"
+                text: qsTr("Groups")
                 onClicked: sourceBar.toggleChannelsRequested()
             }
             AppleButton {
@@ -912,7 +912,7 @@ AppleCard {
                 active: sourceBar.showCommandsPanel
                 implicitHeight: AppleTheme.controlHeight
                 font.pixelSize: 11
-                text: "Commands"
+                text: qsTr("Commands")
                 onClicked: sourceBar.toggleCommandsRequested()
             }
         }

@@ -192,7 +192,7 @@ Item {
             RowLayout {
                 Layout.fillWidth: true
                 Label {
-                    text: (bleManager && bleManager.selectedNodeType === "Descriptor") ? "Write Descriptor" : "Write Characteristic"
+                    text: (bleManager && bleManager.selectedNodeType === "Descriptor") ? qsTr("Write Descriptor") : qsTr("Write Characteristic")
                     font.family: AppleTheme.fontDisplay
                     font.pixelSize: 17
                     font.weight: Font.DemiBold
@@ -207,7 +207,7 @@ Item {
                 }
                 AppleButton {
                     id: writeHistBtn
-                    text: "Recent (" + (bleManager ? bleManager.writeHistory.length : 0) + ")"
+                    text: qsTr("Recent") + " (" + (bleManager ? bleManager.writeHistory.length : 0) + ")"
                     enabled: bleManager && bleManager.writeHistory.length > 0
                     onClicked: writeHistMenu.open()
                     Menu {
@@ -241,7 +241,7 @@ Item {
                     clip: true
                     TextArea {
                         id: writePayloadArea
-                        placeholderText: writePopup.isHexFormat ? "HEX bytes, e.g. 01 A2 FF" : "Enter text payload..."
+                        placeholderText: writePopup.isHexFormat ? qsTr("HEX bytes, e.g. 01 A2 FF") : qsTr("Enter text payload...")
                         placeholderTextColor: AppleTheme.textTertiary
                         color: AppleTheme.textPrimary
                         font.family: AppleTheme.fontMono
@@ -264,7 +264,7 @@ Item {
                 }
 
                 Label {
-                    text: writePopup.payloadValid ? (Math.max(0, writePopup.byteCount) + " B") : "Invalid HEX"
+                    text: writePopup.payloadValid ? (Math.max(0, writePopup.byteCount) + " B") : qsTr("Invalid HEX")
                     font.family: AppleTheme.fontMono
                     font.pixelSize: 11
                     font.bold: !writePopup.payloadValid
@@ -273,19 +273,19 @@ Item {
 
                 Item { Layout.fillWidth: true }
 
-                AppleButton { variant: "secondary"; text: "Cancel"; onClicked: writePopup.close() }
+                AppleButton { variant: "secondary"; text: qsTr("Cancel"); onClicked: writePopup.close() }
                 AppleButton {
                     visible: bleManager && bleManager.selectedNodeType !== "Descriptor"
                              && gattView.canWriteCmd(bleManager ? bleManager.selectedNodeProperties : "")
                     variant: "tinted"
-                    text: "Write Cmd"
+                    text: qsTr("Write Cmd")
                     enabled: writePopup.payloadValid
                     onClicked: { if (bleManager) bleManager.writeSelected(writePayloadArea.text, false); writePopup.close() }
                 }
                 AppleButton {
                     visible: bleManager && bleManager.selectedNodeType !== "Descriptor"
                     variant: "primary"
-                    text: "Write"
+                    text: qsTr("Write")
                     enabled: writePopup.payloadValid && gattView.canWriteChar(bleManager ? bleManager.selectedNodeProperties : "")
                     onClicked: {
                         var useResp = gattView.canWriteReq(bleManager ? bleManager.selectedNodeProperties : "")
@@ -296,7 +296,7 @@ Item {
                 AppleButton {
                     visible: bleManager && bleManager.selectedNodeType === "Descriptor"
                     variant: "primary"
-                    text: "Write"
+                    text: qsTr("Write")
                     enabled: writePopup.payloadValid && gattView.canWriteDesc(bleManager ? bleManager.selectedNodeProperties : "")
                     onClicked: { if (bleManager) bleManager.writeDescriptor(writePayloadArea.text); writePopup.close() }
                 }
@@ -313,7 +313,7 @@ Item {
             spacing: 8
 
             Label {
-                text: "GATT Services"
+                text: qsTr("GATT Services")
                 font.family: AppleTheme.fontDisplay
                 font.pixelSize: 15
                 font.weight: Font.DemiBold
@@ -322,13 +322,13 @@ Item {
 
             AppleTextField {
                 Layout.fillWidth: true
-                placeholderText: "Filter services, characteristics, or UUID..."
+                placeholderText: qsTr("Filter services, characteristics, or UUID...")
                 text: searchFilter
                 onTextChanged: searchFilter = text
             }
 
-            AppleButton { variant: "secondary"; text: "Expand All"; onClicked: expandAll() }
-            AppleButton { variant: "ghost"; text: "Collapse"; onClicked: collapseAll() }
+            AppleButton { variant: "secondary"; text: qsTr("Expand All"); onClicked: expandAll() }
+            AppleButton { variant: "ghost"; text: qsTr("Collapse"); onClicked: collapseAll() }
         }
 
         ListView {
@@ -417,7 +417,7 @@ Item {
                                 variant: "ghost"
                                 implicitHeight: 22
                                 font.pixelSize: 10
-                                text: "Copy UUID"
+                                text: qsTr("Copy UUID")
                                 onClicked: if (bleManager) bleManager.copyText(fullUuid || displayUuid || uuid)
                             }
 
@@ -425,45 +425,45 @@ Item {
                             PropActionPill {
                                 visible: level === 1 && gattView.canRead(properties)
                                 text: "R"
-                                tipText: "Read Characteristic"
+                                tipText: qsTr("Read Characteristic")
                                 onClicked: gattView.readNode(nodeType, uuid, properties, title)
                             }
                             PropActionPill {
                                 visible: level === 1 && gattView.canWriteReq(properties)
                                 text: "W"
-                                tipText: "Write Characteristic (With Response)"
+                                tipText: qsTr("Write Characteristic (With Response)")
                                 onClicked: gattView.openWriteDialog(nodeType, uuid, properties, title)
                             }
                             PropActionPill {
                                 visible: level === 1 && gattView.canWriteCmd(properties)
                                 text: "WWR"
-                                tipText: "Write Without Response"
+                                tipText: qsTr("Write Without Response")
                                 onClicked: gattView.openWriteDialog(nodeType, uuid, properties, title)
                             }
                             PropActionPill {
                                 visible: level === 1 && gattView.canNotify(properties)
                                 text: "N"
-                                tipText: subscribed && subMode === "Notify" ? "Disable Notify" : "Enable Notify"
+                                tipText: subscribed && subMode === "Notify" ? qsTr("Disable Notify") : qsTr("Enable Notify")
                                 active: subscribed && subMode === "Notify"
                                 onClicked: gattView.toggleNotify(false, uuid, nodeType, properties, title)
                             }
                             PropActionPill {
                                 visible: level === 1 && gattView.canIndicate(properties)
                                 text: "I"
-                                tipText: subscribed && subMode === "Indicate" ? "Disable Indicate" : "Enable Indicate"
+                                tipText: subscribed && subMode === "Indicate" ? qsTr("Disable Indicate") : qsTr("Enable Indicate")
                                 active: subscribed && subMode === "Indicate"
                                 onClicked: gattView.toggleNotify(true, uuid, nodeType, properties, title)
                             }
                             PropActionPill {
                                 visible: level === 2 && gattView.canRead(properties)
                                 text: "R"
-                                tipText: "Read Descriptor"
+                                tipText: qsTr("Read Descriptor")
                                 onClicked: gattView.readNode(nodeType, uuid, properties, title)
                             }
                             PropActionPill {
                                 visible: level === 2 && gattView.canWriteDesc(properties)
                                 text: "W"
-                                tipText: "Write Descriptor"
+                                tipText: qsTr("Write Descriptor")
                                 onClicked: gattView.openWriteDialog(nodeType, uuid, properties, title)
                             }
                         }
@@ -499,7 +499,7 @@ Item {
                                 variant: "ghost"
                                 implicitHeight: 20
                                 font.pixelSize: 10
-                                text: "Copy"
+                                text: qsTr("Copy")
                                 onClicked: if (bleManager && readbackObj) bleManager.copyText(readbackObj.hex)
                             }
                         }
@@ -512,10 +512,11 @@ Item {
                 visible: gattListView.count === 0
                 text: {
                     var st = bleManager ? bleManager.connectState : "Disconnected"
-                    if (st === "Discovering" || st === "Connected") return "Discovering GATT services..."
-                    if (st === "Connecting" || st === "Reconnecting") return st + "..."
-                    if (st === "Ready") return "No GATT services exposed by this peripheral."
-                    return "Disconnected — click Reconnect to inspect GATT services."
+                    if (st === "Discovering" || st === "Connected") return qsTr("Discovering GATT services...")
+                    if (st === "Connecting") return qsTr("Connecting...")
+                    if (st === "Reconnecting") return qsTr("Reconnecting...")
+                    if (st === "Ready") return qsTr("No GATT services exposed by this peripheral.")
+                    return qsTr("Disconnected — click Reconnect to inspect GATT services.")
                 }
                 font.pixelSize: 13
                 color: AppleTheme.textTertiary

@@ -248,7 +248,7 @@ Page {
 
                 AppleBadge {
                     tone: (scopeapp && scopeapp.replayPlaying) ? "success" : "accent"
-                    text: (scopeapp && scopeapp.replayPlaying) ? "PLAYING" : "REPLAY"
+                    text: (scopeapp && scopeapp.replayPlaying) ? qsTr("PLAYING") : qsTr("REPLAY")
                 }
 
                 Label {
@@ -264,16 +264,16 @@ Page {
                 AppleButton {
                     variant: (scopeapp && scopeapp.replayPlaying) ? "tinted" : "primary"
                     font.pixelSize: 11
-                    text: (scopeapp && scopeapp.replayPlaying) ? "⏸ Pause" : "▶ Play"
+                    text: (scopeapp && scopeapp.replayPlaying) ? qsTr("⏸ Pause") : qsTr("▶ Play")
                     onClicked: if (scopeapp) scopeapp.toggleReplayPlay()
                 }
 
                 AppleButton {
                     variant: "secondary"
                     font.pixelSize: 11
-                    text: "Full View"
+                    text: qsTr("Full View")
                     ToolTip.visible: hovered
-                    ToolTip.text: "Show 100% of captured waveform without playback clipping"
+                    ToolTip.text: qsTr("Show 100% of captured waveform without playback clipping")
                     onClicked: if (scopeapp) scopeapp.replayFullView()
                 }
 
@@ -299,7 +299,7 @@ Page {
                 }
 
                 Label {
-                    text: "Speed"
+                    text: qsTr("Speed")
                     font.pixelSize: 11
                     color: AppleTheme.textSecondary
                 }
@@ -330,7 +330,7 @@ Page {
                     implicitHeight: 26
                     text: "×"
                     ToolTip.visible: hovered
-                    ToolTip.text: "Close replay bar"
+                    ToolTip.text: qsTr("Close replay bar")
                     onClicked: if (scopeapp) scopeapp.closeReplay()
                 }
             }
@@ -528,9 +528,9 @@ Page {
                                         implicitHeight: 22
                                         font.pixelSize: 10
                                         active: !!groupData.isLogic
-                                        text: groupData.isLogic ? "Logic" : "Analog"
+                                        text: groupData.isLogic ? qsTr("Logic") : qsTr("Analog")
                                         ToolTip.visible: hovered
-                                        ToolTip.text: "Toggle Analog curve vs Logic/State multi-track rendering"
+                                        ToolTip.text: qsTr("Toggle Analog curve vs Logic/State multi-track rendering")
                                         onClicked: if (scopeapp) scopeapp.setGroupLogicMode(plotCard.gid, !groupData.isLogic)
                                     }
 
@@ -552,7 +552,7 @@ Page {
                                         font.pixelSize: 12
                                         text: groupData.collapsed ? "+" : "−"
                                         ToolTip.visible: hovered
-                                        ToolTip.text: groupData.collapsed ? "Expand group" : "Collapse group"
+                                        ToolTip.text: groupData.collapsed ? qsTr("Expand group") : qsTr("Collapse group")
                                         onClicked: if (scopeapp) scopeapp.setGroupCollapsed(plotCard.gid, !groupData.collapsed)
                                     }
 
@@ -565,7 +565,7 @@ Page {
                                         font.pixelSize: 12
                                         text: "×"
                                         ToolTip.visible: hovered
-                                        ToolTip.text: "Delete group (moves channels to first group)"
+                                        ToolTip.text: qsTr("Delete group (moves channels to first group)")
                                         onClicked: if (scopeapp) scopeapp.removeGroup(plotCard.gid)
                                     }
                                 }
@@ -611,8 +611,8 @@ Page {
                     Label {
                         anchors.centerIn: parent
                         text: newPlotDrop.containsDrag
-                              ? ("Release to create new plot group for \"" + scopePage.draggingChannelName + "\"")
-                              : "+ Drop channel here to auto-create a new plot group"
+                              ? (qsTr("Release to create new plot group for") + " \"" + scopePage.draggingChannelName + "\"")
+                              : qsTr("+ Drop channel here to auto-create a new plot group")
                         font.family: AppleTheme.fontSans
                         font.pixelSize: 12
                         font.weight: Font.DemiBold
@@ -636,7 +636,7 @@ Page {
                 visible: scopePage.showChannelsPanel
                 z: 20
                 boundsItem: stageContainer
-                title: "Groups"
+                title: qsTr("Groups")
                 minPanelWidth: 268
                 minPanelHeight: 180
                 defaultWidth: 304
@@ -653,7 +653,7 @@ Page {
                         pill: false
                         implicitHeight: 22
                         font.pixelSize: 10
-                        text: "+ Group"
+                        text: qsTr("+ Group")
                         onClicked: if (scopeapp) scopeapp.addGroup("", false)
                     },
                     AppleButton {
@@ -661,7 +661,7 @@ Page {
                         pill: false
                         implicitHeight: 22
                         font.pixelSize: 10
-                        text: "+ Logic"
+                        text: qsTr("+ Logic")
                         onClicked: if (scopeapp) scopeapp.addGroup("", true)
                     }
                 ]
@@ -728,17 +728,17 @@ Page {
 
                 AppleBadge {
                     tone: (scopeapp && scopeapp.connected) ? "success" : "neutral"
-                    text: (scopeapp && scopeapp.connected) ? (Math.round(scopeapp.sampleRateHz) + " Hz") : "Idle"
+                    text: (scopeapp && scopeapp.connected) ? (Math.round(scopeapp.sampleRateHz) + " Hz") : qsTr("Idle")
                 }
 
                 Label {
                     font.family: AppleTheme.fontMono
                     font.pixelSize: 11
                     color: AppleTheme.textSecondary
-                    text: "Streams: " + (scopeapp ? scopeapp.streamCount : 0)
-                          + "  ·  Samples: " + (scopeapp ? scopeapp.sampleCount : 0)
-                          + "  ·  X Win: " + (scopeapp ? scopeapp.xWindowText : "10.00 s")
-                          + (scopeapp && scopeapp.markerCount > 0 ? ("  ·  Markers: " + scopeapp.markerCount) : "")
+                    text: qsTr("Streams") + ": " + (scopeapp ? scopeapp.streamCount : 0)
+                          + "  ·  " + qsTr("Samples") + ": " + (scopeapp ? scopeapp.sampleCount : 0)
+                          + "  ·  " + qsTr("X Win") + ": " + (scopeapp ? scopeapp.xWindowText : "10.00 s")
+                          + (scopeapp && scopeapp.markerCount > 0 ? ("  ·  " + qsTr("Markers") + ": " + scopeapp.markerCount) : "")
                 }
 
                 Label {
@@ -747,8 +747,8 @@ Page {
                     font.bold: scopeapp && (scopeapp.droppedFrames > 0 || scopeapp.crcErrors > 0)
                     color: (scopeapp && (scopeapp.droppedFrames > 0 || scopeapp.crcErrors > 0))
                            ? AppleTheme.danger : AppleTheme.textTertiary
-                    text: "·  Drop: " + (scopeapp ? scopeapp.droppedFrames : 0)
-                          + (scopeapp && scopeapp.crcErrors > 0 ? ("  ·  CRC Err: " + scopeapp.crcErrors) : "")
+                    text: "·  " + qsTr("Drop") + ": " + (scopeapp ? scopeapp.droppedFrames : 0)
+                          + (scopeapp && scopeapp.crcErrors > 0 ? ("  ·  " + qsTr("CRC Err") + ": " + scopeapp.crcErrors) : "")
                 }
 
                 Item { Layout.fillWidth: true }
@@ -758,7 +758,7 @@ Page {
                     color: (scopeapp && scopeapp.statusIsError) ? AppleTheme.danger : AppleTheme.textSecondary
                     text: (scopeapp && scopeapp.statusMessage !== "")
                           ? scopeapp.statusMessage
-                          : "Ctrl+Wheel: Zoom X  ·  Shift+Wheel: Zoom Y  ·  Shift+Click: A Cursor  ·  Double-Click: Fit"
+                          : qsTr("Ctrl+Wheel: Zoom X  ·  Shift+Wheel: Zoom Y  ·  Shift+Click: A Cursor  ·  Double-Click: Fit")
                     elide: Text.ElideRight
                     Layout.maximumWidth: 540
                 }
@@ -786,7 +786,7 @@ Page {
             spacing: 10
 
             Label {
-                text: "Wave Scope Telemetry Protocols"
+                text: qsTr("Wave Scope Telemetry Protocols")
                 font.family: AppleTheme.fontDisplay
                 font.pixelSize: 17
                 font.weight: Font.DemiBold

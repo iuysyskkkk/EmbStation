@@ -16,7 +16,7 @@ AppleFloatingPanel {
     property var fftData: null
     property real hoverX: -1
 
-    title: "FFT Spectrum"
+    title: qsTr("FFT Spectrum")
     subtitle: targetChannelName
     minPanelWidth: 400
     minPanelHeight: 280
@@ -61,7 +61,7 @@ AppleFloatingPanel {
             spacing: 6
 
             AppleSegmentedControl {
-                model: ["Visible X", "Full Buffer"]
+                model: [qsTr("Visible X"), qsTr("Full Buffer")]
                 currentIndex: fftPanel.visibleOnly ? 0 : 1
                 onSelected: function(idx) {
                     fftPanel.visibleOnly = (idx === 0)
@@ -83,7 +83,7 @@ AppleFloatingPanel {
                 variant: "primary"
                 implicitHeight: 26
                 font.pixelSize: 11
-                text: "Recompute"
+                text: qsTr("Recompute")
                 onClicked: fftPanel.recompute()
             }
         }
@@ -132,7 +132,7 @@ AppleFloatingPanel {
                         ctx.fillStyle = AppleTheme.textTertiary
                         ctx.font = "12px sans-serif"
                         ctx.textAlign = "center"
-                        ctx.fillText((d && d.error) ? d.error : "Click Recompute to run FFT", width / 2, height / 2)
+                        ctx.fillText((d && d.error) ? d.error : qsTr("Click Recompute to run FFT"), width / 2, height / 2)
                         return
                     }
 

@@ -42,16 +42,16 @@ Item {
         property bool targetVisible: true
 
         MenuItem {
-            text: "Open FFT Spectrum…"
+            text: qsTr("Open FFT Spectrum…")
             enabled: (channelContextMenu.targetKind || "A") === "A"
             onTriggered: channelSidebar.fftRequested(channelContextMenu.targetIndex, channelContextMenu.targetName)
         }
         MenuItem {
-            text: channelContextMenu.targetVisible ? "Hide Channel" : "Show Channel"
+            text: channelContextMenu.targetVisible ? qsTr("Hide Channel") : qsTr("Show Channel")
             onTriggered: if (scope) scope.setChannelVisible(channelContextMenu.targetIndex, !channelContextMenu.targetVisible)
         }
         MenuItem {
-            text: "Move to New Group"
+            text: qsTr("Move to New Group")
             onTriggered: if (scope) scope.createGroupWithChannel(channelContextMenu.targetIndex)
         }
     }
@@ -70,7 +70,7 @@ Item {
                 Layout.fillWidth: true
                 implicitHeight: 24
                 font.pixelSize: 11
-                placeholderText: "Filter signals…"
+                placeholderText: qsTr("Filter signals…")
                 text: channelSidebar.channelFilter
                 onTextChanged: channelSidebar.channelFilter = text
             }
@@ -78,14 +78,14 @@ Item {
                 variant: "secondary"
                 implicitHeight: 24
                 font.pixelSize: 10
-                text: "All"
+                text: qsTr("All")
                 onClicked: if (scope) scope.setAllChannelsVisible(true, channelSidebar.channelFilter)
             }
             AppleButton {
                 variant: "secondary"
                 implicitHeight: 24
                 font.pixelSize: 10
-                text: "None"
+                text: qsTr("None")
                 onClicked: if (scope) scope.setAllChannelsVisible(false, channelSidebar.channelFilter)
             }
         }
@@ -205,7 +205,7 @@ Item {
                                     font.pixelSize: 10
                                     text: "✕"
                                     ToolTip.visible: hovered
-                                    ToolTip.text: "Delete group (moves channels to Group 1)"
+                                    ToolTip.text: qsTr("Delete group (moves channels to Group 1)")
                                     onClicked: if (scope) scope.removeGroup(groupDropCard.gid)
                                 }
                             }
@@ -335,7 +335,7 @@ Item {
                                 visible: groupDropCard.chList.length === 0
                                 Layout.fillWidth: true
                                 horizontalAlignment: Text.AlignHCenter
-                                text: "Drop channel here"
+                                text: qsTr("Drop channel here")
                                 font.pixelSize: 10
                                 color: AppleTheme.textTertiary
                                 padding: 4
@@ -368,7 +368,7 @@ Item {
 
                     Label {
                         anchors.centerIn: parent
-                        text: newSidebarGroupDrop.containsDrag ? "Release to create new group" : "+ Drop here for new group"
+                        text: newSidebarGroupDrop.containsDrag ? qsTr("Release to create new group") : qsTr("+ Drop here for new group")
                         font.pixelSize: 11
                         font.weight: Font.DemiBold
                         color: newSidebarGroupDrop.containsDrag ? AppleTheme.accent : AppleTheme.textSecondary

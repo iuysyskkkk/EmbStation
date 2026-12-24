@@ -126,14 +126,14 @@ Page {
                         AppleBadge {
                             visible: fwDiff && fwDiff.fileADirty
                             tone: "warning"
-                            text: "Modified"
+                            text: qsTr("Modified")
                         }
 
                         Label {
                             Layout.fillWidth: true
                             text: (fwDiff && fwDiff.fileAName !== "")
                                   ? fwDiff.fileAName
-                                  : "Drop .bin / .hex / .s19 (File A)..."
+                                  : qsTr("Drop .bin / .hex / .s19 (File A)...")
                             font.family: AppleTheme.fontSans
                             font.pixelSize: 12
                             font.weight: (fwDiff && fwDiff.fileALoaded) ? Font.DemiBold : Font.Normal
@@ -184,7 +184,7 @@ Page {
                                     RowLayout {
                                         Layout.fillWidth: true
                                         spacing: 6
-                                        Label { text: "Format"; font.pixelSize: 11; color: AppleTheme.textSecondary }
+                                        Label { text: qsTr("Format"); font.pixelSize: 11; color: AppleTheme.textSecondary }
                                         AppleComboBox {
                                             Layout.preferredWidth: 88
                                             model: ["Auto", "BIN", "HEX", "S19"]
@@ -201,7 +201,7 @@ Page {
                                         Layout.fillWidth: true
                                         spacing: 6
                                         Label {
-                                            text: "Base Addr"
+                                            text: qsTr("Base Addr")
                                             font.pixelSize: 11
                                             color: (fwDiff && fwDiff.fileAIsBin) ? AppleTheme.textSecondary : AppleTheme.textTertiary
                                         }
@@ -234,9 +234,9 @@ Page {
                             variant: (fwDiff && fwDiff.fileADirty) ? "primary" : "secondary"
                             implicitHeight: AppleTheme.controlHeight
                             font.pixelSize: 11
-                            text: (fwDiff && fwDiff.fileADirty) ? "Save A*" : "Save A"
+                            text: (fwDiff && fwDiff.fileADirty) ? qsTr("Save A*") : qsTr("Save A")
                             ToolTip.visible: hovered
-                            ToolTip.text: "Save File A as BIN / Intel HEX / Motorola S19"
+                            ToolTip.text: qsTr("Save File A as BIN / Intel HEX / Motorola S19")
                             onClicked: if (fwDiff) fwDiff.saveSideAs(0)
                         }
 
@@ -244,7 +244,7 @@ Page {
                             variant: "secondary"
                             implicitHeight: AppleTheme.controlHeight
                             font.pixelSize: 11
-                            text: "Open…"
+                            text: qsTr("Open…")
                             onClicked: if (fwDiff) fwDiff.pickFileA()
                         }
                     }
@@ -269,7 +269,7 @@ Page {
                 implicitHeight: 30
                 text: "⇄"
                 ToolTip.visible: hovered
-                ToolTip.text: "Swap File A and File B"
+                ToolTip.text: qsTr("Swap File A and File B")
                 enabled: fwDiff && (fwDiff.fileALoaded || fwDiff.fileBLoaded)
                 onClicked: if (fwDiff) fwDiff.swapFiles()
             }
@@ -309,14 +309,14 @@ Page {
                         AppleBadge {
                             visible: fwDiff && fwDiff.fileBDirty
                             tone: "warning"
-                            text: "Modified"
+                            text: qsTr("Modified")
                         }
 
                         Label {
                             Layout.fillWidth: true
                             text: (fwDiff && fwDiff.fileBName !== "")
                                   ? fwDiff.fileBName
-                                  : "Drop .bin / .hex / .s19 (File B)..."
+                                  : qsTr("Drop .bin / .hex / .s19 (File B)...")
                             font.family: AppleTheme.fontSans
                             font.pixelSize: 12
                             font.weight: (fwDiff && fwDiff.fileBLoaded) ? Font.DemiBold : Font.Normal
@@ -367,7 +367,7 @@ Page {
                                     RowLayout {
                                         Layout.fillWidth: true
                                         spacing: 6
-                                        Label { text: "Format"; font.pixelSize: 11; color: AppleTheme.textSecondary }
+                                        Label { text: qsTr("Format"); font.pixelSize: 11; color: AppleTheme.textSecondary }
                                         AppleComboBox {
                                             Layout.preferredWidth: 88
                                             model: ["Auto", "BIN", "HEX", "S19"]
@@ -384,7 +384,7 @@ Page {
                                         Layout.fillWidth: true
                                         spacing: 6
                                         Label {
-                                            text: "Base Addr"
+                                            text: qsTr("Base Addr")
                                             font.pixelSize: 11
                                             color: (fwDiff && fwDiff.fileBIsBin) ? AppleTheme.textSecondary : AppleTheme.textTertiary
                                         }
@@ -417,9 +417,9 @@ Page {
                             variant: (fwDiff && fwDiff.fileBDirty) ? "primary" : "secondary"
                             implicitHeight: AppleTheme.controlHeight
                             font.pixelSize: 11
-                            text: (fwDiff && fwDiff.fileBDirty) ? "Save B*" : "Save B"
+                            text: (fwDiff && fwDiff.fileBDirty) ? qsTr("Save B*") : qsTr("Save B")
                             ToolTip.visible: hovered
-                            ToolTip.text: "Save File B as BIN / Intel HEX / Motorola S19"
+                            ToolTip.text: qsTr("Save File B as BIN / Intel HEX / Motorola S19")
                             onClicked: if (fwDiff) fwDiff.saveSideAs(1)
                         }
 
@@ -427,7 +427,7 @@ Page {
                             variant: "secondary"
                             implicitHeight: AppleTheme.controlHeight
                             font.pixelSize: 11
-                            text: "Open…"
+                            text: qsTr("Open…")
                             onClicked: if (fwDiff) fwDiff.pickFileB()
                         }
                     }
@@ -463,7 +463,7 @@ Page {
                     spacing: 6
 
                     AppleSegmentedControl {
-                        model: ["All Rows", "Diffs Only"]
+                        model: [qsTr("All Rows"), qsTr("Diffs Only")]
                         currentIndex: (fwDiff && fwDiff.diffModel && fwDiff.diffModel.diffOnly) ? 1 : 0
                         onCurrentIndexChanged: {
                             if (fwDiff && fwDiff.diffModel)
@@ -489,7 +489,7 @@ Page {
                         model: ["LE", "BE"]
                         currentIndex: (fwDiff && fwDiff.diffModel && !fwDiff.diffModel.littleEndian) ? 1 : 0
                         ToolTip.visible: hovered
-                        ToolTip.text: "Byte order for 2B / 4B display & word inspector (LE = ARM/x86, BE = Big-Endian)"
+                        ToolTip.text: qsTr("Byte order for 2B / 4B display & word inspector (LE = ARM/x86, BE = Big-Endian)")
                         onCurrentIndexChanged: {
                             if (fwDiff && fwDiff.diffModel)
                                 fwDiff.diffModel.littleEndian = (currentIndex === 0)
@@ -500,17 +500,17 @@ Page {
                         spacing: 4
                         AppleButton {
                             variant: "secondary"
-                            text: "↑ Prev"
+                            text: qsTr("↑ Prev")
                             ToolTip.visible: hovered
-                            ToolTip.text: "Jump to previous differing row"
+                            ToolTip.text: qsTr("Jump to previous differing row")
                             enabled: fwDiff && fwDiff.diffRows > 0
                             onClicked: selectAndScrollTo(fwDiff.prevDiffRow(selectedRow))
                         }
                         AppleButton {
                             variant: "secondary"
-                            text: "↓ Next"
+                            text: qsTr("↓ Next")
                             ToolTip.visible: hovered
-                            ToolTip.text: "Jump to next differing row"
+                            ToolTip.text: qsTr("Jump to next differing row")
                             enabled: fwDiff && fwDiff.diffRows > 0
                             onClicked: selectAndScrollTo(fwDiff.nextDiffRow(selectedRow))
                         }
@@ -523,7 +523,7 @@ Page {
                             width: 108
                             font.family: AppleTheme.fontMono
                             font.pixelSize: 11
-                            placeholderText: "Jump 0x..."
+                            placeholderText: qsTr("Jump 0x...")
                             onAccepted: {
                                 if (!fwDiff) return
                                 var r = fwDiff.jumpToAddress(text)
@@ -532,7 +532,7 @@ Page {
                         }
                         AppleButton {
                             variant: "secondary"
-                            text: "Go"
+                            text: qsTr("Go")
                             enabled: fwDiff && fwDiff.hasComparison
                             onClicked: {
                                 var r = fwDiff.jumpToAddress(jumpAddrField.text)
@@ -543,9 +543,9 @@ Page {
 
                     AppleButton {
                         variant: "secondary"
-                        text: (fwDiff && fwDiff.undoCount > 0) ? ("Undo (" + fwDiff.undoCount + ")") : "Undo"
+                        text: (fwDiff && fwDiff.undoCount > 0) ? (qsTr("Undo") + " (" + fwDiff.undoCount + ")") : qsTr("Undo")
                         ToolTip.visible: hovered
-                        ToolTip.text: "Undo last byte patch or block sync (Ctrl+Z)"
+                        ToolTip.text: qsTr("Undo last byte patch or block sync (Ctrl+Z)")
                         enabled: fwDiff && fwDiff.canUndo
                         onClicked: if (fwDiff) fwDiff.undoEdit()
                     }
@@ -553,9 +553,9 @@ Page {
                     AppleButton {
                         id: syncAllBtn
                         variant: "secondary"
-                        text: "Sync All ▾"
+                        text: qsTr("Sync All ▾")
                         ToolTip.visible: hovered && !syncAllMenu.visible
-                        ToolTip.text: "Copy entire firmware image between File A and File B"
+                        ToolTip.text: qsTr("Copy entire firmware image between File A and File B")
                         enabled: fwDiff && fwDiff.hasComparison && fwDiff.diffRows > 0
                         onClicked: syncAllMenu.open()
 
@@ -563,11 +563,11 @@ Page {
                             id: syncAllMenu
                             y: parent.height + 4
                             MenuItem {
-                                text: "Sync All: A → B (overwrite File B)"
+                                text: qsTr("Sync All: A → B (overwrite File B)")
                                 onTriggered: if (fwDiff) fwDiff.syncAllDiffs(true)
                             }
                             MenuItem {
-                                text: "Sync All: B → A (overwrite File A)"
+                                text: qsTr("Sync All: B → A (overwrite File A)")
                                 onTriggered: if (fwDiff) fwDiff.syncAllDiffs(false)
                             }
                         }
@@ -575,32 +575,32 @@ Page {
 
                     AppleButton {
                         variant: "secondary"
-                        text: "Reload"
+                        text: qsTr("Reload")
                         enabled: fwDiff && (fwDiff.fileALoaded || fwDiff.fileBLoaded)
                         onClicked: if (fwDiff) fwDiff.reloadAndCompare()
                     }
 
                     AppleButton {
                         variant: "secondary"
-                        text: "Export"
+                        text: qsTr("Export")
                         ToolTip.visible: hovered
-                        ToolTip.text: "Export firmware diff report"
+                        ToolTip.text: qsTr("Export firmware diff report")
                         enabled: fwDiff && fwDiff.hasComparison
                         onClicked: if (fwDiff) fwDiff.exportDiffReport()
                     }
 
                     AppleButton {
                         variant: "secondary"
-                        text: "Copy"
+                        text: qsTr("Copy")
                         ToolTip.visible: hovered
-                        ToolTip.text: "Copy diff summary to clipboard"
+                        ToolTip.text: qsTr("Copy diff summary to clipboard")
                         enabled: fwDiff && fwDiff.hasComparison
                         onClicked: if (fwDiff) fwDiff.copySummary()
                     }
 
                     AppleButton {
                         variant: "secondary"
-                        text: "Clear"
+                        text: qsTr("Clear")
                         enabled: fwDiff && (fwDiff.fileALoaded || fwDiff.fileBLoaded)
                         onClicked: { selectedRow = -1; selectedDetail = ({}); if (fwDiff) fwDiff.clearAll() }
                     }
@@ -615,27 +615,27 @@ Page {
                     AppleBadge {
                         visible: fwDiff && fwDiff.hasComparison
                         tone: (fwDiff && fwDiff.diffRows === 0) ? "success" : "warning"
-                        text: "Match " + (fwDiff ? fwDiff.identicalPercentText : "—")
+                        text: qsTr("Match") + " " + (fwDiff ? fwDiff.identicalPercentText : "—")
                     }
                     AppleBadge {
                         visible: fwDiff && fwDiff.hasComparison
                         tone: (fwDiff && fwDiff.modifiedBytes > 0) ? "danger" : "neutral"
-                        text: "Modified " + (fwDiff ? fwDiff.modifiedBytes : 0) + " B"
+                        text: qsTr("Modified") + " " + (fwDiff ? fwDiff.modifiedBytes : 0) + " B"
                     }
                     AppleBadge {
                         visible: fwDiff && fwDiff.hasComparison && fwDiff.leftOnlyBytes > 0
                         tone: "accent"
-                        text: "A-Only " + (fwDiff ? fwDiff.leftOnlyBytes : 0) + " B"
+                        text: qsTr("A-Only") + " " + (fwDiff ? fwDiff.leftOnlyBytes : 0) + " B"
                     }
                     AppleBadge {
                         visible: fwDiff && fwDiff.hasComparison && fwDiff.rightOnlyBytes > 0
                         tone: "success"
-                        text: "B-Only " + (fwDiff ? fwDiff.rightOnlyBytes : 0) + " B"
+                        text: qsTr("B-Only") + " " + (fwDiff ? fwDiff.rightOnlyBytes : 0) + " B"
                     }
                     AppleBadge {
                         visible: fwDiff && fwDiff.hasComparison
                         tone: "neutral"
-                        text: (fwDiff ? fwDiff.diffBlocks : 0) + " block(s) · " + (fwDiff && fwDiff.diffModel ? fwDiff.diffModel.count : 0) + " rows"
+                        text: (fwDiff ? fwDiff.diffBlocks : 0) + " " + qsTr("block(s)") + " · " + (fwDiff && fwDiff.diffModel ? fwDiff.diffModel.count : 0) + " " + qsTr("rows")
                     }
 
                     Label {
@@ -704,7 +704,7 @@ Page {
                                 Label {
                                     width: 78
                                     anchors.verticalCenter: parent.verticalCenter
-                                    text: "Address"
+                                    text: qsTr("Address")
                                     font.family: AppleTheme.fontMono
                                     font.pixelSize: 11
                                     font.bold: true
@@ -879,8 +879,8 @@ Page {
                                     Label {
                                         Layout.alignment: Qt.AlignHCenter
                                         text: (fwDiff && fwDiff.hasComparison && fwDiff.diffRows === 0)
-                                              ? "No differences found — firmware images are identical"
-                                              : "Drag & drop two MCU firmware files here to compare"
+                                              ? qsTr("No differences found — firmware images are identical")
+                                              : qsTr("Drag & drop two MCU firmware files here to compare")
                                         font.family: AppleTheme.fontDisplay
                                         font.pixelSize: 15
                                         font.weight: Font.DemiBold
@@ -888,7 +888,7 @@ Page {
                                     }
                                     Label {
                                         Layout.alignment: Qt.AlignHCenter
-                                        text: "Supports BIN ↔ HEX ↔ S19 cross-format comparison at matching flash addresses."
+                                        text: qsTr("Supports BIN ↔ HEX ↔ S19 cross-format comparison at matching flash addresses.")
                                         font.pixelSize: 12
                                         color: AppleTheme.textSecondary
                                     }
@@ -926,7 +926,7 @@ Page {
                                 font.pixelSize: 11
                                 font.bold: true
                                 color: AppleTheme.accent
-                                text: selectedDetail.address ? selectedDetail.address : "Click any row to inspect, sync diff blocks, or patch bytes"
+                                text: selectedDetail.address ? selectedDetail.address : qsTr("Click any row to inspect, sync diff blocks, or patch bytes")
                             }
 
                             Label {
@@ -957,42 +957,42 @@ Page {
                                     variant: "secondary"
                                     implicitHeight: 24
                                     font.pixelSize: 11
-                                    text: "Block A → B"
+                                    text: qsTr("Block A → B")
                                     enabled: !!selectedDetail.hasDiff
                                     ToolTip.visible: hovered
                                     ToolTip.text: selectedDetail.blockStartAddr
-                                                  ? ("Sync contiguous diff block " + selectedDetail.blockStartAddr + ".." + selectedDetail.blockEndAddr + " from A to B")
-                                                  : "Select a differing row to sync its diff block"
+                                                  ? (qsTr("Sync contiguous diff block") + " " + selectedDetail.blockStartAddr + ".." + selectedDetail.blockEndAddr + " (A → B)")
+                                                  : qsTr("Select a differing row to sync its diff block")
                                     onClicked: if (fwDiff) fwDiff.syncDiffBlock(fwDiffPage.selectedRow, true)
                                 }
                                 AppleButton {
                                     variant: "secondary"
                                     implicitHeight: 24
                                     font.pixelSize: 11
-                                    text: "Block B → A"
+                                    text: qsTr("Block B → A")
                                     enabled: !!selectedDetail.hasDiff
                                     ToolTip.visible: hovered
                                     ToolTip.text: selectedDetail.blockStartAddr
-                                                  ? ("Sync contiguous diff block " + selectedDetail.blockStartAddr + ".." + selectedDetail.blockEndAddr + " from B to A")
-                                                  : "Select a differing row to sync its diff block"
+                                                  ? (qsTr("Sync contiguous diff block") + " " + selectedDetail.blockStartAddr + ".." + selectedDetail.blockEndAddr + " (B → A)")
+                                                  : qsTr("Select a differing row to sync its diff block")
                                     onClicked: if (fwDiff) fwDiff.syncDiffBlock(fwDiffPage.selectedRow, false)
                                 }
                                 AppleButton {
                                     variant: "secondary"
                                     implicitHeight: 24
                                     font.pixelSize: 11
-                                    text: "Row A → B"
+                                    text: qsTr("Row A → B")
                                     ToolTip.visible: hovered
-                                    ToolTip.text: "Copy this 16-byte row from File A to File B"
+                                    ToolTip.text: qsTr("Copy this 16-byte row from File A to File B")
                                     onClicked: if (fwDiff) fwDiff.syncRow(fwDiffPage.selectedRow, true)
                                 }
                                 AppleButton {
                                     variant: "secondary"
                                     implicitHeight: 24
                                     font.pixelSize: 11
-                                    text: "Row B → A"
+                                    text: qsTr("Row B → A")
                                     ToolTip.visible: hovered
-                                    ToolTip.text: "Copy this 16-byte row from File B to File A"
+                                    ToolTip.text: qsTr("Copy this 16-byte row from File B to File A")
                                     onClicked: if (fwDiff) fwDiff.syncRow(fwDiffPage.selectedRow, false)
                                 }
                             }
@@ -1005,20 +1005,20 @@ Page {
                             spacing: 6
 
                             Label {
-                                text: "Edit"
+                                text: qsTr("Edit")
                                 font.pixelSize: 11
                                 font.weight: Font.Medium
                                 color: AppleTheme.textSecondary
                             }
 
                             AppleSegmentedControl {
-                                model: ["File A", "File B"]
+                                model: [qsTr("File A"), qsTr("File B")]
                                 currentIndex: fwDiffPage.editSide
                                 onCurrentIndexChanged: fwDiffPage.editSide = currentIndex
                             }
 
                             Label {
-                                text: "Addr"
+                                text: qsTr("Addr")
                                 font.pixelSize: 11
                                 color: AppleTheme.textSecondary
                             }
@@ -1033,7 +1033,7 @@ Page {
                             }
 
                             Label {
-                                text: "Hex Bytes"
+                                text: qsTr("Hex Bytes")
                                 font.pixelSize: 11
                                 color: AppleTheme.textSecondary
                             }
@@ -1049,8 +1049,8 @@ Page {
                                         ? (selectedDetail.leftFirstByte || "")
                                         : (selectedDetail.rightFirstByte || "")
                                     return cur !== ""
-                                        ? ("e.g. " + cur + " or DE AD BE EF")
-                                        : "e.g. DE AD BE EF"
+                                        ? (qsTr("e.g.") + " " + cur + " / DE AD BE EF")
+                                        : (qsTr("e.g.") + " DE AD BE EF")
                                 }
                                 onAccepted: {
                                     if (fwDiff && fwDiff.patchBytes(fwDiffPage.editSide, patchAddrField.text, text))
@@ -1062,7 +1062,7 @@ Page {
                                 variant: "primary"
                                 implicitHeight: 26
                                 font.pixelSize: 11
-                                text: "Patch"
+                                text: qsTr("Patch")
                                 enabled: patchAddrField.text.trim() !== "" && patchHexField.text.trim() !== ""
                                 onClicked: {
                                     if (fwDiff && fwDiff.patchBytes(fwDiffPage.editSide, patchAddrField.text, patchHexField.text))

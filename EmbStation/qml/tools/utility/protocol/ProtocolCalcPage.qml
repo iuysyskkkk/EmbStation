@@ -75,7 +75,7 @@ Page {
                 }
                 Label {
                     visible: tileMouse.containsMouse && value !== "—"
-                    text: "Copy"
+                    text: qsTr("Copy")
                     font.pixelSize: 10
                     font.weight: Font.DemiBold
                     color: AppleTheme.accent
@@ -130,7 +130,7 @@ Page {
                         spacing: 10
 
                         Label {
-                            text: "Payload Input"
+                            text: qsTr("Payload Input")
                             font.family: AppleTheme.fontDisplay
                             font.pixelSize: 15
                             font.weight: Font.DemiBold
@@ -148,7 +148,7 @@ Page {
 
                         AppleBadge {
                             tone: result.valid ? "accent" : "danger"
-                            text: result.valid ? ((result.byteLength || 0) + " bytes") : "Invalid HEX"
+                            text: result.valid ? ((result.byteLength || 0) + " " + qsTr("bytes")) : qsTr("Invalid HEX")
                         }
 
                         Item { Layout.fillWidth: true }
@@ -163,7 +163,7 @@ Page {
 
                         AppleButton {
                             variant: "ghost"
-                            text: "Clear"
+                            text: qsTr("Clear")
                             onClicked: { inputArea.text = ""; recompute() }
                         }
                     }
@@ -183,7 +183,7 @@ Page {
                             TextArea {
                                 id: inputArea
                                 text: sampleText
-                                placeholderText: inputAsHex ? "Enter HEX bytes, e.g. 01 03 00 00 00 02" : "Enter ASCII / UTF-8 text..."
+                                placeholderText: inputAsHex ? qsTr("Enter HEX bytes, e.g. 01 03 00 00 00 02") : qsTr("Enter ASCII / UTF-8 text...")
                                 placeholderTextColor: AppleTheme.textTertiary
                                 color: AppleTheme.textPrimary
                                 font.family: AppleTheme.fontMono
@@ -217,7 +217,7 @@ Page {
                         AppleButton {
                             variant: "tinted"
                             implicitHeight: 26
-                            text: "Copy Modbus Frame"
+                            text: qsTr("Copy Modbus Frame")
                             enabled: !!result.frameModbusLe
                             onClicked: copyVal("Modbus Frame", result.frameModbusLe)
                         }
@@ -237,7 +237,7 @@ Page {
                     spacing: 12
 
                     Label {
-                        text: "Checksums & CRCs"
+                        text: qsTr("Checksums & CRCs")
                         font.family: AppleTheme.fontDisplay
                         font.pixelSize: 15
                         font.weight: Font.DemiBold
@@ -250,12 +250,12 @@ Page {
                         columnSpacing: 10
                         rowSpacing: 10
 
-                        MetricTile { title: "CRC16-Modbus (LE)"; value: result.crc16ModbusLe || "—"; subtitle: "Low byte first"; onTileClicked: copyVal(title, value) }
-                        MetricTile { title: "CRC16-Modbus (BE)"; value: result.crc16ModbusBe || "—"; subtitle: "High byte first"; onTileClicked: copyVal(title, value) }
+                        MetricTile { title: "CRC16-Modbus (LE)"; value: result.crc16ModbusLe || "—"; subtitle: qsTr("Low byte first"); onTileClicked: copyVal(title, value) }
+                        MetricTile { title: "CRC16-Modbus (BE)"; value: result.crc16ModbusBe || "—"; subtitle: qsTr("High byte first"); onTileClicked: copyVal(title, value) }
                         MetricTile { title: "CRC16-CCITT (0x1021)"; value: result.crc16Ccitt || "—"; subtitle: "Init 0xFFFF"; onTileClicked: copyVal(title, value) }
                         MetricTile { title: "CRC32 (IEEE 802.3)"; value: result.crc32 || "—"; subtitle: "Poly 0xEDB88320"; onTileClicked: copyVal(title, value) }
-                        MetricTile { title: "Checksum Sum8"; value: result.sum8 || "—"; subtitle: "Sum mod 256"; onTileClicked: copyVal(title, value) }
-                        MetricTile { title: "Checksum XOR8"; value: result.xor8 || "—"; subtitle: "Bitwise XOR"; onTileClicked: copyVal(title, value) }
+                        MetricTile { title: qsTr("Checksum Sum8"); value: result.sum8 || "—"; subtitle: qsTr("Sum mod 256"); onTileClicked: copyVal(title, value) }
+                        MetricTile { title: qsTr("Checksum XOR8"); value: result.xor8 || "—"; subtitle: qsTr("Bitwise XOR"); onTileClicked: copyVal(title, value) }
                     }
                 }
             }
@@ -272,7 +272,7 @@ Page {
                     spacing: 12
 
                     Label {
-                        text: "Byte Endian Inspector (First 2 / 4 Bytes)"
+                        text: qsTr("Byte Endian Inspector (First 2 / 4 Bytes)")
                         font.family: AppleTheme.fontDisplay
                         font.pixelSize: 15
                         font.weight: Font.DemiBold
@@ -285,12 +285,12 @@ Page {
                         columnSpacing: 10
                         rowSpacing: 10
 
-                        MetricTile { title: "UInt16 (Little-Endian)"; value: result.uint16Le || "—"; onTileClicked: copyVal(title, value) }
-                        MetricTile { title: "Int32 (Little-Endian)"; value: result.int32Le || "—"; onTileClicked: copyVal(title, value) }
-                        MetricTile { title: "Float32 (Little-Endian)"; value: result.float32Le || "—"; onTileClicked: copyVal(title, value) }
-                        MetricTile { title: "UInt16 (Big-Endian)"; value: result.uint16Be || "—"; onTileClicked: copyVal(title, value) }
-                        MetricTile { title: "Int32 (Big-Endian)"; value: result.int32Be || "—"; onTileClicked: copyVal(title, value) }
-                        MetricTile { title: "Float32 (Big-Endian)"; value: result.float32Be || "—"; onTileClicked: copyVal(title, value) }
+                        MetricTile { title: qsTr("UInt16 (Little-Endian)"); value: result.uint16Le || "—"; onTileClicked: copyVal(title, value) }
+                        MetricTile { title: qsTr("Int32 (Little-Endian)"); value: result.int32Le || "—"; onTileClicked: copyVal(title, value) }
+                        MetricTile { title: qsTr("Float32 (Little-Endian)"); value: result.float32Le || "—"; onTileClicked: copyVal(title, value) }
+                        MetricTile { title: qsTr("UInt16 (Big-Endian)"); value: result.uint16Be || "—"; onTileClicked: copyVal(title, value) }
+                        MetricTile { title: qsTr("Int32 (Big-Endian)"); value: result.int32Be || "—"; onTileClicked: copyVal(title, value) }
+                        MetricTile { title: qsTr("Float32 (Big-Endian)"); value: result.float32Be || "—"; onTileClicked: copyVal(title, value) }
                     }
                 }
             }

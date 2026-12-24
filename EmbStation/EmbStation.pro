@@ -27,6 +27,7 @@ SOURCES += \
     src/app/plugin/PluginManager.cpp \
     src/core/ProtocolUtils.cpp \
     src/core/ExportService.cpp \
+    src/core/I18nManager.cpp \
     src/core/ClipboardHelper.cpp \
     src/core/WindowAppearanceHelper.cpp \
     src/transport/StreamTransports.cpp \
@@ -72,6 +73,7 @@ HEADERS += \
     src/app/plugin/PluginManager.h \
     src/core/ProtocolUtils.h \
     src/core/ExportService.h \
+    src/core/I18nManager.h \
     src/core/ClipboardHelper.h \
     src/core/WindowAppearanceHelper.h \
     src/transport/ITransportSource.h \

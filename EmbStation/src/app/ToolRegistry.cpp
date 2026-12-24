@@ -1,5 +1,16 @@
 #include "ToolRegistry.h"
 
+#include <QCoreApplication>
+
+namespace {
+QString trTool(const QString &text)
+{
+    if (text.isEmpty())
+        return text;
+    return QCoreApplication::translate("ToolRegistry", text.toUtf8().constData());
+}
+} // namespace
+
 ToolRegistry::ToolRegistry(QObject *parent)
     : QAbstractListModel(parent)
 {
@@ -20,12 +31,12 @@ QVariant ToolRegistry::data(const QModelIndex &index, int role) const
     const ToolDescriptor &t = m_allTools.at(m_visibleIndices.at(index.row()));
     switch (role) {
     case IdRole:          return t.id;
-    case NameRole:        return t.name;
-    case DescriptionRole: return t.description;
-    case CategoryRole:    return t.category;
+    case NameRole:        return t.builtin ? trTool(t.name) : t.name;
+    case DescriptionRole: return t.builtin ? trTool(t.description) : t.description;
+    case CategoryRole:    return trTool(t.category);
     case IconGlyphRole:   return t.iconGlyph;
     case QmlSourceRole:   return t.qmlSource;
-    case StatusTextRole:  return t.statusText;
+    case StatusTextRole:  return trTool(t.statusText);
     case ActiveRole:      return t.active;
     case BuiltinRole:     return t.builtin;
     case EnabledRole:     return t.enabled;
@@ -230,16 +241,25 @@ QVariantList ToolRegistry::allTools() const
     return out;
 }
 
+void ToolRegistry::retranslate()
+{
+    if (!m_visibleIndices.isEmpty()) {
+        emit dataChanged(index(0), index(m_visibleIndices.size() - 1),
+                         { NameRole, DescriptionRole, CategoryRole, StatusTextRole });
+    }
+    emit allToolsChanged();
+}
+
 QVariantMap ToolRegistry::toVariantMap(const ToolDescriptor &t)
 {
     return {
         { QStringLiteral("toolId"),      t.id },
-        { QStringLiteral("name"),        t.name },
-        { QStringLiteral("description"), t.description },
-        { QStringLiteral("category"),    t.category },
+        { QStringLiteral("name"),        t.builtin ? trTool(t.name) : t.name },
+        { QStringLiteral("description"), t.builtin ? trTool(t.description) : t.description },
+        { QStringLiteral("category"),    trTool(t.category) },
         { QStringLiteral("iconGlyph"),   t.iconGlyph },
         { QStringLiteral("qmlSource"),   t.qmlSource },
-        { QStringLiteral("statusText"),  t.statusText },
+        { QStringLiteral("statusText"),  trTool(t.statusText) },
         { QStringLiteral("active"),      t.active },
         { QStringLiteral("builtin"),     t.builtin },
         { QStringLiteral("enabled"),     t.enabled },

@@ -2,6 +2,8 @@
     <qresource prefix="/">
         <file alias="main.qml">../qml/main.qml</file>
         <file>icons/app.png</file>
+        <file>i18n/en_US.json</file>
+        <file>i18n/zh_CN.json</file>
         <file alias="theme/AppleTheme.qml">../qml/theme/AppleTheme.qml</file>
         <file alias="components/AppleBadge.qml">../qml/components/AppleBadge.qml</file>
         <file alias="components/AppleButton.qml">../qml/components/AppleButton.qml</file>

@@ -8,6 +8,7 @@
 
 AppBootstrap::AppBootstrap(QObject *parent)
     : QObject(parent)
+    , m_i18nManager(this)
     , m_exportService(this)
     , m_clipboard(this)
     , m_windowAppearance(this)
@@ -43,6 +44,7 @@ AppBootstrap::AppBootstrap(QObject *parent)
     m_pluginManager.scanPlugins();
     m_pluginManager.applySavedToolPreferences();
     bindToolStatuses();
+    connect(&m_i18nManager, &I18nManager::languageChanged, &m_toolRegistry, &ToolRegistry::retranslate);
 }
 
 void AppBootstrap::registerTools()
@@ -222,6 +224,7 @@ void AppBootstrap::bindToolStatuses()
 
 void AppBootstrap::initialize(QQmlApplicationEngine &engine)
 {
+    m_i18nManager.attachEngine(&engine);
     m_pluginManager.setQmlEngine(&engine);
 
     qmlRegisterSingletonType(QUrl(QStringLiteral("qrc:/theme/AppleTheme.qml")),
@@ -241,6 +244,7 @@ void AppBootstrap::initialize(QQmlApplicationEngine &engine)
     qmlRegisterType(QUrl(QStringLiteral("qrc:/components/AppleTextField.qml")),        "EmbUI", 1, 0, "AppleTextField");
 
     QQmlContext *ctx = engine.rootContext();
+    ctx->setContextProperty("i18n", &m_i18nManager);
     ctx->setContextProperty("toolRegistry", &m_toolRegistry);
     ctx->setContextProperty("pluginManager", &m_pluginManager);
     ctx->setContextProperty("mcpServer", &m_mcpServer);

@@ -160,31 +160,31 @@ Rectangle {
             AppleButton {
                 variant: "ghost"; pill: false; Layout.preferredWidth: 22; implicitHeight: 22; font.pixelSize: 11
                 text: "←"; enabled: sftpReady && canGoBack && !sftpBusy
-                ToolTip.visible: hovered; ToolTip.text: "Back"
+                ToolTip.visible: hovered; ToolTip.text: qsTr("Back")
                 onClicked: if (serialApp) serialApp.sftpGoBack()
             }
             AppleButton {
                 variant: "ghost"; pill: false; Layout.preferredWidth: 22; implicitHeight: 22; font.pixelSize: 11
                 text: "→"; enabled: sftpReady && canGoForward && !sftpBusy
-                ToolTip.visible: hovered; ToolTip.text: "Forward"
+                ToolTip.visible: hovered; ToolTip.text: qsTr("Forward")
                 onClicked: if (serialApp) serialApp.sftpGoForward()
             }
             AppleButton {
                 variant: "ghost"; pill: false; Layout.preferredWidth: 22; implicitHeight: 22; font.pixelSize: 11
                 text: "↑"; enabled: sftpReady && currentPath !== "/" && !sftpBusy
-                ToolTip.visible: hovered; ToolTip.text: "Parent directory (..)"
+                ToolTip.visible: hovered; ToolTip.text: qsTr("Parent directory (..)")
                 onClicked: if (serialApp) serialApp.sftpGoUp()
             }
             AppleButton {
                 variant: "ghost"; pill: false; Layout.preferredWidth: 22; implicitHeight: 22; font.pixelSize: 11
                 text: "⌂"; enabled: sftpReady && !sftpBusy
-                ToolTip.visible: hovered; ToolTip.text: "Home directory"
+                ToolTip.visible: hovered; ToolTip.text: qsTr("Home directory")
                 onClicked: if (serialApp) serialApp.sftpGoHome()
             }
             AppleButton {
                 variant: "ghost"; pill: false; Layout.preferredWidth: 22; implicitHeight: 22; font.pixelSize: 11
                 text: "↻"; enabled: !!serialApp && serialApp.connected
-                ToolTip.visible: hovered; ToolTip.text: sftpReady ? "Refresh" : "Reconnect SFTP"
+                ToolTip.visible: hovered; ToolTip.text: sftpReady ? qsTr("Refresh") : qsTr("Reconnect SFTP")
                 onClicked: {
                     if (!serialApp) return
                     if (sftpReady) serialApp.sftpRefresh()
@@ -197,7 +197,7 @@ Rectangle {
             AppleButton {
                 variant: "ghost"; pill: false; Layout.preferredWidth: 22; implicitHeight: 22; font.pixelSize: 12
                 text: "×"
-                ToolTip.visible: hovered; ToolTip.text: "Hide SFTP browser"
+                ToolTip.visible: hovered; ToolTip.text: qsTr("Hide SFTP browser")
                 onClicked: sftpPane.closeRequested()
             }
         }
@@ -284,7 +284,7 @@ Rectangle {
                 AppleButton {
                     variant: "ghost"; pill: false; Layout.preferredWidth: 20; implicitHeight: 20; font.pixelSize: 10
                     text: "✎"; enabled: sftpReady
-                    ToolTip.visible: hovered; ToolTip.text: "Type remote path manually"
+                    ToolTip.visible: hovered; ToolTip.text: qsTr("Type remote path manually")
                     onClicked: {
                         editingPath = true
                         pathField.text = currentPath
@@ -323,7 +323,7 @@ Rectangle {
                 }
                 AppleButton {
                     variant: "tinted"; Layout.preferredWidth: 30; implicitHeight: 20; font.pixelSize: 10
-                    text: "Go"
+                    text: qsTr("Go")
                     onClicked: {
                         editingPath = false
                         if (serialApp && pathField.text.trim() !== "")
@@ -343,13 +343,13 @@ Rectangle {
             AppleButton {
                 variant: "tinted"; Layout.preferredWidth: 26; implicitHeight: 22; font.pixelSize: 11
                 text: "↑"; enabled: sftpReady && !sftpBusy
-                ToolTip.visible: hovered; ToolTip.text: "Upload file (or drag from Explorer)"
+                ToolTip.visible: hovered; ToolTip.text: qsTr("Upload file (or drag from Explorer)")
                 onClicked: if (serialApp) serialApp.sftpPickAndUpload()
             }
             AppleButton {
                 variant: "secondary"; Layout.preferredWidth: 26; implicitHeight: 22; font.pixelSize: 11
                 text: "↓"; enabled: sftpReady && !sftpBusy && !!selectedEntry
-                ToolTip.visible: hovered; ToolTip.text: "Download selected (Shift+click: Save As…)"
+                ToolTip.visible: hovered; ToolTip.text: qsTr("Download selected (Shift+click: Save As…)")
                 onClicked: {
                     if (!serialApp || !selectedEntry) return
                     if (Qt.application.keyboardModifiers & Qt.ShiftModifier)
@@ -361,7 +361,7 @@ Rectangle {
             AppleButton {
                 variant: "secondary"; Layout.preferredWidth: 32; implicitHeight: 22; font.pixelSize: 10
                 text: "+Dir"; active: newDirVisible; enabled: sftpReady && !sftpBusy
-                ToolTip.visible: hovered; ToolTip.text: "Create new remote folder"
+                ToolTip.visible: hovered; ToolTip.text: qsTr("Create new remote folder")
                 onClicked: {
                     renameVisible = false
                     pendingDeleteName = ""
@@ -372,19 +372,19 @@ Rectangle {
             AppleButton {
                 variant: "secondary"; Layout.preferredWidth: 24; implicitHeight: 22; font.pixelSize: 10
                 text: "✎"; active: renameVisible; enabled: sftpReady && !sftpBusy && !!selectedEntry
-                ToolTip.visible: hovered; ToolTip.text: "Rename selected item"
+                ToolTip.visible: hovered; ToolTip.text: qsTr("Rename selected item")
                 onClicked: beginRenameSelected()
             }
             AppleButton {
                 variant: "secondary"; Layout.preferredWidth: 24; implicitHeight: 22; font.pixelSize: 11
                 text: "×"; enabled: sftpReady && !sftpBusy && !!selectedEntry
-                ToolTip.visible: hovered; ToolTip.text: "Delete selected item"
+                ToolTip.visible: hovered; ToolTip.text: qsTr("Delete selected item")
                 onClicked: beginDeleteEntry(selectedEntry)
             }
             AppleButton {
                 variant: "ghost"; pill: false; Layout.preferredWidth: 24; implicitHeight: 22; font.pixelSize: 10
                 text: ".*"; active: showHiddenFiles
-                ToolTip.visible: hovered; ToolTip.text: showHiddenFiles ? "Hide hidden dotfiles" : "Show hidden dotfiles"
+                ToolTip.visible: hovered; ToolTip.text: showHiddenFiles ? qsTr("Hide hidden dotfiles") : qsTr("Show hidden dotfiles")
                 onClicked: showHiddenFiles = !showHiddenFiles
             }
 
@@ -393,7 +393,7 @@ Rectangle {
                 Layout.fillWidth: true
                 implicitHeight: 22
                 font.pixelSize: 10
-                placeholderText: "Filter..."
+                placeholderText: qsTr("Filter...")
                 text: filterText
                 onTextChanged: filterText = text
             }
@@ -412,7 +412,7 @@ Rectangle {
                 Layout.fillWidth: true
                 implicitHeight: 24
                 font.pixelSize: 11
-                placeholderText: "New folder name..."
+                placeholderText: qsTr("New folder name...")
                 onAccepted: {
                     if (serialApp && text.trim() !== "") {
                         serialApp.sftpMakeDir(text.trim())
@@ -423,7 +423,7 @@ Rectangle {
                 Keys.onEscapePressed: newDirVisible = false
             }
             AppleButton {
-                variant: "primary"; Layout.preferredWidth: 48; implicitHeight: 24; font.pixelSize: 10; text: "Create"
+                variant: "primary"; Layout.preferredWidth: 48; implicitHeight: 24; font.pixelSize: 10; text: qsTr("Create")
                 onClicked: {
                     if (serialApp && newDirField.text.trim() !== "") {
                         serialApp.sftpMakeDir(newDirField.text.trim())
@@ -447,7 +447,7 @@ Rectangle {
                 Layout.fillWidth: true
                 implicitHeight: 24
                 font.pixelSize: 11
-                placeholderText: "New name..."
+                placeholderText: qsTr("New name...")
                 onAccepted: {
                     if (serialApp && selectedEntry && text.trim() !== "" && text.trim() !== selectedEntry.name)
                         serialApp.sftpRename(selectedEntry.name, text.trim())
@@ -456,7 +456,7 @@ Rectangle {
                 Keys.onEscapePressed: renameVisible = false
             }
             AppleButton {
-                variant: "primary"; Layout.preferredWidth: 50; implicitHeight: 24; font.pixelSize: 10; text: "Rename"
+                variant: "primary"; Layout.preferredWidth: 50; implicitHeight: 24; font.pixelSize: 10; text: qsTr("Rename")
                 onClicked: {
                     if (serialApp && selectedEntry && renameField.text.trim() !== "" && renameField.text.trim() !== selectedEntry.name)
                         serialApp.sftpRename(selectedEntry.name, renameField.text.trim())
@@ -484,14 +484,14 @@ Rectangle {
                 spacing: 4
                 Label {
                     Layout.fillWidth: true
-                    text: "Delete '" + pendingDeleteName + "'?"
+                    text: qsTr("Delete") + " '" + pendingDeleteName + "'?"
                     font.pixelSize: 11
                     font.bold: true
                     color: AppleTheme.danger
                     elide: Text.ElideRight
                 }
                 AppleButton {
-                    variant: "danger"; Layout.preferredWidth: 48; implicitHeight: 20; font.pixelSize: 10; text: "Delete"
+                    variant: "danger"; Layout.preferredWidth: 48; implicitHeight: 20; font.pixelSize: 10; text: qsTr("Delete")
                     onClicked: {
                         if (serialApp) serialApp.sftpDelete(pendingDeleteName, pendingDeleteIsDir)
                         pendingDeleteName = ""
@@ -634,35 +634,35 @@ Rectangle {
                 property var targetEntry: null
 
                 MenuItem {
-                    text: "Open Folder"
+                    text: qsTr("Open Folder")
                     visible: !!ctxMenu.targetEntry && (ctxMenu.targetEntry.isDir || ctxMenu.targetEntry.isSymlink)
                     height: visible ? implicitHeight : 0
                     onTriggered: openEntry(ctxMenu.targetEntry)
                 }
                 MenuItem {
-                    text: "Download"
+                    text: qsTr("Download")
                     onTriggered: if (serialApp && ctxMenu.targetEntry) serialApp.sftpDownload(ctxMenu.targetEntry.name, !!ctxMenu.targetEntry.isDir)
                 }
                 MenuItem {
-                    text: "Download As…"
+                    text: qsTr("Download As…")
                     onTriggered: if (serialApp && ctxMenu.targetEntry) serialApp.sftpDownloadAs(ctxMenu.targetEntry.name, !!ctxMenu.targetEntry.isDir)
                 }
                 MenuSeparator {}
                 MenuItem {
-                    text: "Rename…"
+                    text: qsTr("Rename…")
                     onTriggered: { selectEntry(ctxMenu.targetEntry); beginRenameSelected() }
                 }
                 MenuItem {
-                    text: "Copy Remote Path"
+                    text: qsTr("Copy Remote Path")
                     onTriggered: if (serialApp && ctxMenu.targetEntry) serialApp.sftpCopyRemotePath(ctxMenu.targetEntry.name)
                 }
                 MenuItem {
-                    text: "New Folder…"
+                    text: qsTr("New Folder…")
                     onTriggered: { newDirVisible = true; newDirField.forceActiveFocus() }
                 }
                 MenuSeparator {}
                 MenuItem {
-                    text: "Delete"
+                    text: qsTr("Delete")
                     onTriggered: beginDeleteEntry(ctxMenu.targetEntry)
                 }
             }
@@ -681,18 +681,18 @@ Rectangle {
                     font.pixelSize: 11
                     color: AppleTheme.textTertiary
                     text: !serialApp || !serialApp.connected
-                          ? "Connect SSH to browse remote files"
+                          ? qsTr("Connect SSH to browse remote files")
                           : (sftpBusy
-                             ? (sftpPane.statusText || "Connecting SFTP...")
+                             ? (sftpPane.statusText || qsTr("Connecting SFTP..."))
                              : (sftpReady
-                                ? (filterText !== "" ? "No matching files" : "Empty folder — drop files from Explorer to upload")
-                                : "Waiting for SSH login…"))
+                                ? (filterText !== "" ? qsTr("No matching files") : qsTr("Empty folder — drop files from Explorer to upload"))
+                                : qsTr("Waiting for SSH login…")))
                 }
                 AppleButton {
                     visible: !!serialApp && serialApp.connected && !sftpReady && !sftpBusy
                     Layout.alignment: Qt.AlignHCenter
                     variant: "secondary"; implicitHeight: 24; font.pixelSize: 10
-                    text: "Connect SFTP"
+                    text: qsTr("Connect SFTP")
                     onClicked: if (serialApp) serialApp.sftpReconnect()
                 }
             }
@@ -726,7 +726,7 @@ Rectangle {
                     spacing: 4
                     Label {
                         Layout.alignment: Qt.AlignHCenter
-                        text: "↑ Drop to Upload"
+                        text: qsTr("↑ Drop to Upload")
                         font.pixelSize: 13
                         font.bold: true
                         color: AppleTheme.accent
@@ -754,8 +754,8 @@ Rectangle {
                 text: sftpBusy && sftpPane.statusText !== ""
                       ? sftpPane.statusText
                       : (sftpReady
-                         ? (rawEntries.length + " items" + (sftpPane.statusText !== "" ? (" · " + sftpPane.statusText) : ""))
-                         : (sftpPane.statusText || "SFTP Idle"))
+                         ? (rawEntries.length + " " + qsTr("items") + (sftpPane.statusText !== "" ? (" · " + sftpPane.statusText) : ""))
+                         : (sftpPane.statusText || qsTr("SFTP Idle")))
                 font.pixelSize: 10
                 color: sftpBusy ? AppleTheme.accent : AppleTheme.textTertiary
                 elide: Text.ElideRight
@@ -763,16 +763,16 @@ Rectangle {
 
             AppleButton {
                 variant: "ghost"; pill: false; Layout.preferredWidth: 46; implicitHeight: 20; font.pixelSize: 10
-                text: "Folder"
+                text: qsTr("Folder")
                 ToolTip.visible: hovered
-                ToolTip.text: "Open default download folder: " + (serialApp ? serialApp.sftpLocalDir : "")
+                ToolTip.text: qsTr("Open default download folder") + ": " + (serialApp ? serialApp.sftpLocalDir : "")
                 onClicked: if (serialApp) serialApp.sftpOpenLocalDir()
             }
             AppleButton {
                 variant: "ghost"; pill: false; Layout.preferredWidth: 20; implicitHeight: 20; font.pixelSize: 10
                 text: "…"
                 ToolTip.visible: hovered
-                ToolTip.text: "Change default download folder (double-click / ↓ button)"
+                ToolTip.text: qsTr("Change default download folder (double-click / ↓ button)")
                 onClicked: if (serialApp) serialApp.sftpPickLocalDir()
             }
         }

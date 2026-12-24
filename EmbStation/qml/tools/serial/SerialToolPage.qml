@@ -636,11 +636,11 @@ Page {
             var dev = (serialRttBar.currentDeviceText || serialUiSettings.lastRttDevice || "Select MCU").trim()
             return "RTT · " + dev + " · U" + serialUiSettings.lastRttUpCh + "/D" + serialUiSettings.lastRttDownCh
         }
-        var p = connected ? serialapp.activePort : (currentPortName() || "Select Port")
+        var p = connected ? serialapp.activePort : (currentPortName() || qsTr("Select Port"))
         var b = connected ? String(serialapp.activeBaudRate) : (baudCombo.editText || serialUiSettings.lastBaud || "115200")
         var desc = connected
                    ? (serialapp ? serialapp.activePortDescription : "")
-                   : ((p !== "Select Port" && serialapp) ? serialapp.portDescription(p) : "")
+                   : ((currentPortName() !== "" && serialapp) ? serialapp.portDescription(currentPortName()) : "")
         if (desc && desc !== "") {
             var shortDesc = desc.length > 22 ? (desc.slice(0, 21) + "…") : desc
             return p + " · " + shortDesc + " · " + b
@@ -699,7 +699,7 @@ Page {
                                     if (pName && d)
                                         return pName + " — " + d + " (Click to configure)"
                                 }
-                                return "Configure Serial / J-Link RTT & Saved Devices"
+                                return qsTr("Configure Serial / J-Link RTT & Saved Devices")
                             }
                             onClicked: connConfigPopup.open()
 
@@ -729,7 +729,7 @@ Page {
                                         AppleSegmentedControl {
                                             id: serialTransportSeg
                                             enabled: !connected
-                                            model: ["Serial", "J-Link RTT"]
+                                            model: [qsTr("Serial"), "J-Link RTT"]
                                             currentIndex: isRttMode ? 1 : 0
                                             onSelected: function(idx, text) {
                                                 var nextMode = (idx === 1) ? "J-Link RTT" : "Serial"
@@ -768,7 +768,7 @@ Page {
                                                 spacing: 3
 
                                                 Label {
-                                                    text: "Serial Port"
+                                                    text: qsTr("Serial Port")
                                                     font.pixelSize: 10
                                                     color: AppleTheme.textSecondary
                                                 }
@@ -785,7 +785,7 @@ Page {
                                             AppleButton {
                                                 Layout.alignment: Qt.AlignBottom
                                                 variant: "secondary"
-                                                text: "Refresh"
+                                                text: qsTr("Refresh")
                                                 enabled: !connected
                                                 onClicked: {
                                                     serialapp.refreshPorts()
@@ -805,7 +805,7 @@ Page {
                                                 spacing: 3
 
                                                 Label {
-                                                    text: "Baud Rate"
+                                                    text: qsTr("Baud Rate")
                                                     font.pixelSize: 10
                                                     color: AppleTheme.textSecondary
                                                 }
@@ -825,7 +825,7 @@ Page {
                                                 spacing: 3
 
                                                 Label {
-                                                    text: "Data"
+                                                    text: qsTr("Data")
                                                     font.pixelSize: 10
                                                     color: AppleTheme.textSecondary
                                                 }
@@ -843,7 +843,7 @@ Page {
                                                 spacing: 3
 
                                                 Label {
-                                                    text: "Stop"
+                                                    text: qsTr("Stop")
                                                     font.pixelSize: 10
                                                     color: AppleTheme.textSecondary
                                                 }
@@ -861,7 +861,7 @@ Page {
                                                 spacing: 3
 
                                                 Label {
-                                                    text: "Parity"
+                                                    text: qsTr("Parity")
                                                     font.pixelSize: 10
                                                     color: AppleTheme.textSecondary
                                                 }
@@ -880,7 +880,7 @@ Page {
                                                 spacing: 3
 
                                                 Label {
-                                                    text: "Flow Control"
+                                                    text: qsTr("Flow Control")
                                                     font.pixelSize: 10
                                                     color: AppleTheme.textSecondary
                                                 }
@@ -897,7 +897,7 @@ Page {
                                                 spacing: 3
 
                                                 Label {
-                                                    text: "Lines"
+                                                    text: qsTr("Lines")
                                                     font.pixelSize: 10
                                                     color: AppleTheme.textSecondary
                                                 }
@@ -971,11 +971,11 @@ Page {
                                             Layout.fillWidth: true
                                             text: connected
                                                   ? (isRttMode
-                                                     ? "Connected (RTT Up/Down channels switch live)"
-                                                     : "Connected — monitoring COM link health")
+                                                     ? qsTr("Connected (RTT Up/Down channels switch live)")
+                                                     : qsTr("Connected — monitoring COM link health"))
                                                   : (waitingReconnect && serialapp
-                                                     ? ("Waiting for " + serialapp.reconnectPort + " to return...")
-                                                     : "Auto-saved to Recent Devices upon connect")
+                                                     ? (qsTr("Waiting for") + " " + serialapp.reconnectPort + "...")
+                                                     : qsTr("Auto-saved to Recent Devices upon connect"))
                                             font.pixelSize: 11
                                             color: waitingReconnect ? AppleTheme.warning : AppleTheme.textTertiary
                                             elide: Text.ElideRight
@@ -985,24 +985,24 @@ Page {
                                             variant: "secondary"
                                             active: serialapp && serialapp.autoReconnect
                                             font.pixelSize: 11
-                                            text: (serialapp && serialapp.autoReconnect) ? "↻ Auto-Reconnect" : "Auto-Reconnect"
+                                            text: (serialapp && serialapp.autoReconnect) ? ("↻ " + qsTr("Auto-Reconnect")) : qsTr("Auto-Reconnect")
                                             ToolTip.visible: hovered
-                                            ToolTip.text: "Monitor COM disconnect and auto-reconnect when USB/UART returns"
+                                            ToolTip.text: qsTr("Monitor COM disconnect and auto-reconnect when USB/UART returns")
                                             onClicked: if (serialapp) serialapp.autoReconnect = !serialapp.autoReconnect
                                         }
                                         AppleButton {
                                             visible: !connected && !waitingReconnect
                                             variant: "secondary"
                                             Layout.preferredWidth: 72
-                                            text: "★ Save"
+                                            text: qsTr("★ Save")
                                             ToolTip.visible: hovered
-                                            ToolTip.text: "Save & pin current target to Saved Devices"
+                                            ToolTip.text: qsTr("Save & pin current target to Saved Devices")
                                             onClicked: saveCurrentFormAsSession()
                                         }
                                         AppleButton {
                                             variant: (connected || isConnecting || waitingReconnect) ? "danger" : "primary"
                                             Layout.preferredWidth: 96
-                                            text: connected ? "Disconnect" : ((isConnecting || waitingReconnect) ? "Cancel" : "Connect")
+                                            text: connected ? qsTr("Disconnect") : ((isConnecting || waitingReconnect) ? qsTr("Cancel") : qsTr("Connect"))
                                             onClicked: {
                                                 toggleSerialConnect()
                                                 connConfigPopup.close()
@@ -1024,7 +1024,7 @@ Page {
                                             spacing: 6
 
                                             Label {
-                                                text: "Saved & Recent Devices (" + filteredSavedSessions.length + ")"
+                                                text: qsTr("Saved & Recent Devices") + " (" + filteredSavedSessions.length + ")"
                                                 font.pixelSize: 11
                                                 font.bold: true
                                                 color: AppleTheme.textSecondary
@@ -1142,7 +1142,7 @@ Page {
                                             Label {
                                                 anchors.centerIn: parent
                                                 visible: filteredSavedSessions.length === 0
-                                                text: "No saved devices yet — connect any Serial or J-Link RTT target."
+                                                text: qsTr("No saved devices yet — connect any Serial or J-Link RTT target.")
                                                 font.pixelSize: 11
                                                 color: AppleTheme.textTertiary
                                             }
@@ -1255,9 +1255,9 @@ Page {
                                                                         id: statePillLbl
                                                                         anchors.centerIn: parent
                                                                         text: isActiveRow
-                                                                              ? "● Active"
-                                                                              : (isWaitingRow ? "◌ Waiting"
-                                                                                 : (isOnlineRow ? "● Online" : "○ Offline"))
+                                                                              ? ("● " + qsTr("Active"))
+                                                                              : (isWaitingRow ? ("◌ " + qsTr("Waiting"))
+                                                                                 : (isOnlineRow ? ("● " + qsTr("Online")) : ("○ " + qsTr("Offline"))))
                                                                         font.pixelSize: 9
                                                                         font.bold: true
                                                                         color: isActiveRow
@@ -1341,11 +1341,11 @@ Page {
                                                             font.pixelSize: 10
                                                             enabled: isActiveRow || isWaitingRow || isOnlineRow
                                                             text: isActiveRow
-                                                                  ? "Disconnect"
-                                                                  : (isWaitingRow ? "Cancel"
-                                                                     : (isOnlineRow ? "Connect" : "Offline"))
+                                                                  ? qsTr("Disconnect")
+                                                                  : (isWaitingRow ? qsTr("Cancel")
+                                                                     : (isOnlineRow ? qsTr("Connect") : qsTr("Offline")))
                                                             ToolTip.visible: hovered && !enabled
-                                                            ToolTip.text: "Port unplugged — waiting for device"
+                                                            ToolTip.text: qsTr("Port unplugged — waiting for device")
                                                             onClicked: {
                                                                 var act = isActiveRow
                                                                 var wait = isWaitingRow
@@ -1391,7 +1391,7 @@ Page {
                             implicitHeight: AppleTheme.controlHeight
                             implicitWidth: connected ? 82 : 74
                             font.pixelSize: 11
-                            text: connected ? "Disconnect" : ((isConnecting || waitingReconnect) ? "Cancel" : "Connect")
+                            text: connected ? qsTr("Disconnect") : ((isConnecting || waitingReconnect) ? qsTr("Cancel") : qsTr("Connect"))
                             onClicked: toggleSerialConnect()
                         }
 
@@ -1439,7 +1439,7 @@ Page {
                                     topPadding: 0
                                     bottomPadding: 0
                                     verticalAlignment: TextInput.AlignVCenter
-                                    placeholderText: "Search console..."
+                                    placeholderText: qsTr("Search console...")
                                     placeholderTextColor: AppleTheme.textTertiary
                                     color: AppleTheme.textPrimary
                                     font.family: AppleTheme.fontSans
@@ -1592,7 +1592,7 @@ Page {
 
                         AppleCheckBox {
                             anchors.verticalCenter: parent.verticalCenter
-                            text: "Time"
+                            text: qsTr("Time")
                             checked: logModel ? logModel.showTimestamp : true
                             onToggled: {
                                 if (logModel) {
@@ -1728,12 +1728,12 @@ Page {
                             anchors.centerIn: parent
                             visible: logListView.count === 0
                             text: connected
-                                  ? ("Listening on " + serialapp.activePort
+                                  ? (qsTr("Listening on") + " " + serialapp.activePort
                                      + (serialapp.activePortDescription ? (" (" + serialapp.activePortDescription + ")") : "")
                                      + (serialapp.activeBaudRate > 0 ? (" · " + serialapp.activeBaudRate + " bps") : ""))
                                   : (waitingReconnect && serialapp
-                                     ? ("Link lost — waiting for " + serialapp.reconnectPort + " to reconnect...")
-                                     : "Choose a Serial port or J-Link RTT target above and click Connect.")
+                                     ? (qsTr("Link lost — waiting for") + " " + serialapp.reconnectPort + "...")
+                                     : qsTr("Choose a Serial port or J-Link RTT target above and click Connect."))
                             font.family: AppleTheme.fontSans
                             font.pixelSize: 13
                             color: waitingReconnect ? AppleTheme.warning : AppleTheme.textTertiary
@@ -1749,7 +1749,7 @@ Page {
                         anchors.rightMargin: 16
                         anchors.bottomMargin: 10
                         variant: "secondary"
-                        text: "↓ Latest"
+                        text: qsTr("↓ Latest")
                         onClicked: {
                             autoScrollLog = true
                             scrollToBottom()
@@ -1862,12 +1862,12 @@ Page {
                             variant: "secondary"
                             active: logModel && logModel.paused
                             text: (logModel && logModel.paused)
-                                  ? ("Resume" + (logModel.pausedNewCount > 0 ? (" +" + logModel.pausedNewCount) : ""))
-                                  : "Pause"
+                                  ? (qsTr("Resume") + (logModel.pausedNewCount > 0 ? (" +" + logModel.pausedNewCount) : ""))
+                                  : qsTr("Pause")
                             ToolTip.visible: hovered
                             ToolTip.text: (logModel && logModel.paused)
-                                          ? "Resume live display and flush buffered logs"
-                                          : "Freeze log display while buffering incoming data"
+                                          ? qsTr("Resume live display and flush buffered logs")
+                                          : qsTr("Freeze log display while buffering incoming data")
                             onClicked: {
                                 if (!logModel) return
                                 logModel.paused = !logModel.paused
@@ -1879,21 +1879,21 @@ Page {
                         }
                         AppleButton {
                             variant: "secondary"
-                            text: "Copy"
+                            text: qsTr("Copy")
                             ToolTip.visible: hovered
-                            ToolTip.text: "Copy visible logs (tip: double-click any row to copy 1 line)"
+                            ToolTip.text: qsTr("Copy visible logs (tip: double-click any row to copy 1 line)")
                             onClicked: {
                                 if (logModel && serialapp) {
                                     serialapp.copyToClipboard(logModel.allVisibleText(2000))
-                                    setToast("Copied console output", false)
+                                    setToast(qsTr("Copied console output"), false)
                                 }
                             }
                         }
                         AppleButton {
                             variant: "secondary"
-                            text: "Clear"
+                            text: qsTr("Clear")
                             ToolTip.visible: hovered
-                            ToolTip.text: "Clear console log"
+                            ToolTip.text: qsTr("Clear console log")
                             onClicked: {
                                 if (serialapp) serialapp.clearLog()
                                 autoScrollLog = true
@@ -1903,10 +1903,10 @@ Page {
                             id: saveMenuBtn
                             variant: (serialapp && serialapp.capturing) ? "danger" : "secondary"
                             text: (serialapp && serialapp.capturing)
-                                  ? "● Stop Capture"
+                                  ? qsTr("● Stop Capture")
                                   : ((serialapp && serialapp.exporting)
-                                     ? "Exporting..."
-                                     : ((serialapp && serialapp.autoSaveFilePath !== "") ? "Save ● ▾" : "Save ▾"))
+                                     ? qsTr("Exporting...")
+                                     : ((serialapp && serialapp.autoSaveFilePath !== "") ? qsTr("Save ● ▾") : qsTr("Save ▾")))
                             enabled: !serialapp || !serialapp.exporting
                             ToolTip.visible: hovered
                             ToolTip.text: (serialapp && serialapp.capturing)
@@ -1952,7 +1952,7 @@ Page {
                                             anchors.rightMargin: 10
                                             spacing: 8
                                             Label {
-                                                text: "Auto-Save Logs"
+                                                text: qsTr("Auto-Save Logs")
                                                 font.pixelSize: 12
                                                 font.bold: true
                                                 color: AppleTheme.textPrimary
@@ -2013,7 +2013,7 @@ Page {
                                             anchors.verticalCenter: parent.verticalCenter
                                             anchors.left: parent.left
                                             anchors.leftMargin: 10
-                                            text: "Open Log Folder…"
+                                            text: qsTr("Open Log Folder…")
                                             font.pixelSize: 12
                                             color: AppleTheme.textPrimary
                                         }
@@ -2038,7 +2038,7 @@ Page {
                                             anchors.verticalCenter: parent.verticalCenter
                                             anchors.left: parent.left
                                             anchors.leftMargin: 10
-                                            text: "Change Log Folder…"
+                                            text: qsTr("Change Log Folder…")
                                             font.pixelSize: 12
                                             color: AppleTheme.textPrimary
                                         }
@@ -2069,7 +2069,7 @@ Page {
                                             anchors.verticalCenter: parent.verticalCenter
                                             anchors.left: parent.left
                                             anchors.leftMargin: 10
-                                            text: "Export Snapshot (" + (exportService ? exportService.defaultFormat : "TXT") + ")…"
+                                            text: qsTr("Export Snapshot") + " (" + (exportService ? exportService.defaultFormat : "TXT") + ")…"
                                             font.pixelSize: 12
                                             color: AppleTheme.textPrimary
                                         }
@@ -2094,7 +2094,7 @@ Page {
                                             anchors.verticalCenter: parent.verticalCenter
                                             anchors.left: parent.left
                                             anchors.leftMargin: 10
-                                            text: "Stream Capture to File…"
+                                            text: qsTr("Stream Capture to File…")
                                             font.pixelSize: 12
                                             color: AppleTheme.textPrimary
                                         }
@@ -2188,7 +2188,7 @@ Page {
                                 variant: periodicSending ? "danger" : "secondary"
                                 implicitHeight: AppleTheme.controlHeight
                                 font.pixelSize: 11
-                                text: periodicSending ? "Stop Loop" : "Loop"
+                                text: periodicSending ? qsTr("Stop Loop") : qsTr("Loop")
                                 enabled: connected
                                 onClicked: periodicSending = !periodicSending
                             }
@@ -2263,8 +2263,8 @@ Page {
                                 bottomPadding: 0
                                 verticalAlignment: TextInput.AlignVCenter
                                 placeholderText: txHexMode.checked
-                                                 ? "HEX payload, e.g. 01 03 00 00 00 02  (Enter send · ↑↓ history)"
-                                                 : "Enter command...  (Enter send · ↑↓ history)"
+                                                 ? qsTr("HEX payload, e.g. 01 03 00 00 00 02  (Enter send · ↑↓ history)")
+                                                 : qsTr("Enter command...  (Enter send · ↑↓ history)")
                                 placeholderTextColor: AppleTheme.textTertiary
                                 color: AppleTheme.textPrimary
                                 font.family: AppleTheme.fontMono
@@ -2341,14 +2341,14 @@ Page {
                         active: quickToolsVisible
                         implicitHeight: 30
                         font.pixelSize: 11
-                        text: quickToolsVisible ? "Hide Quick" : ("Quick (" + quickSendModel.count + ")")
+                        text: quickToolsVisible ? qsTr("Hide Quick") : (qsTr("Quick") + " (" + quickSendModel.count + ")")
                         onClicked: quickToolsVisible = !quickToolsVisible
                     }
 
                     AppleButton {
                         variant: "primary"
                         implicitHeight: 30
-                        text: "Send"
+                        text: qsTr("Send")
                         Layout.preferredWidth: 74
                         Layout.alignment: Qt.AlignVCenter
                         enabled: connected && hexValid

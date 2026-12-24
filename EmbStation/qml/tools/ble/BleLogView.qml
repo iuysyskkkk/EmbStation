@@ -54,7 +54,7 @@ Item {
             spacing: 8
 
             Label {
-                text: "Session Log"
+                text: qsTr("Session Log")
                 font.family: AppleTheme.fontDisplay
                 font.pixelSize: 15
                 font.weight: Font.DemiBold
@@ -63,7 +63,7 @@ Item {
 
             AppleTextField {
                 Layout.fillWidth: true
-                placeholderText: "Filter log..."
+                placeholderText: qsTr("Filter log...")
                 text: keyword
                 onTextChanged: keyword = text
             }
@@ -76,7 +76,7 @@ Item {
                 implicitHeight: AppleTheme.controlHeight
                 text: logViewRoot.collapseGlyph
                 ToolTip.visible: hovered
-                ToolTip.text: "Collapse Session Log"
+                ToolTip.text: qsTr("Collapse Session Log")
                 onClicked: logViewRoot.collapseRequested()
             }
         }
@@ -98,8 +98,8 @@ Item {
 
                 AppleCheckBox { text: "RX"; checked: showRx; onToggled: showRx = checked }
                 AppleCheckBox { text: "TX"; checked: showTx; onToggled: showTx = checked }
-                AppleCheckBox { text: "Event"; checked: showEvent; onToggled: showEvent = checked }
-                AppleCheckBox { text: "Err"; checked: showErrOnly; onToggled: showErrOnly = checked }
+                AppleCheckBox { text: qsTr("Event"); checked: showEvent; onToggled: showEvent = checked }
+                AppleCheckBox { text: qsTr("Err"); checked: showErrOnly; onToggled: showErrOnly = checked }
 
                 Item { Layout.preferredWidth: 4 }
 
@@ -107,9 +107,9 @@ Item {
                     active: paused
                     implicitHeight: 26
                     text: paused
-                          ? ("Resume" + (bleManager && bleManager.sessionLogs.count > pausedCountSnapshot
+                          ? (qsTr("Resume") + (bleManager && bleManager.sessionLogs.count > pausedCountSnapshot
                                          ? (" +" + (bleManager.sessionLogs.count - pausedCountSnapshot)) : ""))
-                          : "Pause"
+                          : qsTr("Pause")
                     onClicked: {
                         if (!paused) {
                             pausedCountSnapshot = bleManager ? bleManager.sessionLogs.count : 0
@@ -126,7 +126,7 @@ Item {
                 AppleButton {
                     variant: "ghost"
                     implicitHeight: 26
-                    text: "Clear"
+                    text: qsTr("Clear")
                     onClicked: { paused = false; pausedCountSnapshot = 0; if (bleManager) bleManager.clearLogs() }
                 }
             }
@@ -237,7 +237,7 @@ Item {
                                     variant: "ghost"
                                     implicitHeight: 18
                                     font.pixelSize: 9
-                                    text: "Copy"
+                                    text: qsTr("Copy")
                                     onClicked: if (bleManager) bleManager.copyText(payload)
                                 }
                             }

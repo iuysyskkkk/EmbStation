@@ -70,7 +70,7 @@ Rectangle {
                     elide: Text.ElideRight
                 }
                 Label {
-                    text: "Embedded Workstation"
+                    text: qsTr("Embedded Workstation")
                     font.family: AppleTheme.fontSans
                     font.pixelSize: 10
                     color: AppleTheme.textTertiary
@@ -236,9 +236,9 @@ Rectangle {
             Layout.fillWidth: true
             variant: "tinted"
             pill: false
-            text: "+ Tools & Plugins"
+            text: qsTr("+ Tools & Plugins")
             ToolTip.visible: hovered
-            ToolTip.text: "Add external plugins, manage tool visibility, or load custom Wave Scope codecs"
+            ToolTip.text: qsTr("Add external plugins, manage tool visibility, or load custom Wave Scope codecs")
             onClicked: sidebar.managePluginsRequested()
         }
 
@@ -251,9 +251,9 @@ Rectangle {
                 Layout.fillWidth: true
                 variant: "secondary"
                 pill: false
-                text: AppleTheme.dark ? "Light Mode" : "Dark Mode"
+                text: AppleTheme.dark ? qsTr("Light Mode") : qsTr("Dark Mode")
                 ToolTip.visible: hovered
-                ToolTip.text: "Toggle Appearance (Ctrl+D)"
+                ToolTip.text: qsTr("Toggle Appearance (Ctrl+D)")
                 onClicked: sidebar.toggleThemeRequested()
             }
             AppleButton {
@@ -262,7 +262,7 @@ Rectangle {
                 implicitWidth: 34
                 text: "⚙"
                 ToolTip.visible: hovered
-                ToolTip.text: "Settings (Ctrl+,)"
+                ToolTip.text: qsTr("Settings (Ctrl+,)")
                 onClicked: sidebar.settingsRequested()
             }
             AppleButton {
@@ -271,7 +271,7 @@ Rectangle {
                 implicitWidth: 30
                 text: "?"
                 ToolTip.visible: hovered
-                ToolTip.text: "About"
+                ToolTip.text: qsTr("About")
                 onClicked: sidebar.aboutRequested()
             }
         }
@@ -286,7 +286,7 @@ Rectangle {
                 implicitWidth: 34
                 text: "+"
                 ToolTip.visible: hovered
-                ToolTip.text: "Tools & Plugins Manager"
+                ToolTip.text: qsTr("Tools & Plugins Manager")
                 onClicked: sidebar.managePluginsRequested()
             }
             AppleButton {
@@ -295,7 +295,7 @@ Rectangle {
                 implicitWidth: 34
                 text: AppleTheme.dark ? "☀" : "☾"
                 ToolTip.visible: hovered
-                ToolTip.text: "Toggle Theme (Ctrl+D)"
+                ToolTip.text: qsTr("Toggle Theme (Ctrl+D)")
                 onClicked: sidebar.toggleThemeRequested()
             }
             AppleButton {
@@ -304,7 +304,7 @@ Rectangle {
                 implicitWidth: 34
                 text: "⚙"
                 ToolTip.visible: hovered
-                ToolTip.text: "Settings (Ctrl+,)"
+                ToolTip.text: qsTr("Settings (Ctrl+,)")
                 onClicked: sidebar.settingsRequested()
             }
         }

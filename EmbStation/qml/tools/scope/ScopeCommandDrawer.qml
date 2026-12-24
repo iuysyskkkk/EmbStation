@@ -21,7 +21,7 @@ AppleCard {
             Layout.fillWidth: true
             spacing: 6
             Label {
-                text: "Control Commands"
+                text: qsTr("Control Commands")
                 font.family: AppleTheme.fontDisplay
                 font.pixelSize: 13
                 font.weight: Font.DemiBold
@@ -29,7 +29,7 @@ AppleCard {
                 Layout.fillWidth: true
             }
             AppleCheckBox {
-                text: "Live"
+                text: qsTr("Live")
                 checked: cmdDrawer.liveSliderSend
                 onToggled: cmdDrawer.liveSliderSend = checked
             }
@@ -37,7 +37,7 @@ AppleCard {
                 variant: "tinted"
                 implicitHeight: 24
                 font.pixelSize: 11
-                text: cmdDrawer.showAddForm ? "Close" : "+ Cmd"
+                text: cmdDrawer.showAddForm ? qsTr("Close") : qsTr("+ Cmd")
                 onClicked: cmdDrawer.showAddForm = !cmdDrawer.showAddForm
             }
         }
@@ -62,7 +62,7 @@ AppleCard {
             AppleButton {
                 variant: "primary"
                 implicitHeight: 28
-                text: "Send"
+                text: qsTr("Send")
                 enabled: scope && scope.connected && rawCmdField.text.trim() !== ""
                 onClicked: if (scope) scope.sendRawCommand(rawCmdField.text, rawHexCheck.checked)
             }
@@ -84,30 +84,30 @@ AppleCard {
                 anchors.margins: 8
                 spacing: 6
 
-                AppleTextField { id: newName; Layout.fillWidth: true; implicitHeight: 26; placeholderText: "Name (e.g. Target Speed)" }
-                AppleTextField { id: newTpl; Layout.fillWidth: true; implicitHeight: 26; font.family: AppleTheme.fontMono; placeholderText: "Template (e.g. SPEED={val}\\n)" }
+                AppleTextField { id: newName; Layout.fillWidth: true; implicitHeight: 26; placeholderText: qsTr("Name (e.g. Target Speed)") }
+                AppleTextField { id: newTpl; Layout.fillWidth: true; implicitHeight: 26; font.family: AppleTheme.fontMono; placeholderText: qsTr("Template (e.g. SPEED={val}\\n)") }
 
                 RowLayout {
                     Layout.fillWidth: true
                     spacing: 8
                     AppleCheckBox { id: newHex; text: "HEX" }
-                    AppleCheckBox { id: newHasParam; text: "Param Slider"; checked: true }
+                    AppleCheckBox { id: newHasParam; text: qsTr("Param Slider"); checked: true }
                 }
 
                 RowLayout {
                     visible: newHasParam.checked
                     Layout.fillWidth: true
                     spacing: 4
-                    AppleTextField { id: newMin; Layout.fillWidth: true; implicitHeight: 24; text: "0"; placeholderText: "Min" }
-                    AppleTextField { id: newMax; Layout.fillWidth: true; implicitHeight: 24; text: "100"; placeholderText: "Max" }
-                    AppleTextField { id: newStep; Layout.fillWidth: true; implicitHeight: 24; text: "1"; placeholderText: "Step" }
+                    AppleTextField { id: newMin; Layout.fillWidth: true; implicitHeight: 24; text: "0"; placeholderText: qsTr("Min") }
+                    AppleTextField { id: newMax; Layout.fillWidth: true; implicitHeight: 24; text: "100"; placeholderText: qsTr("Max") }
+                    AppleTextField { id: newStep; Layout.fillWidth: true; implicitHeight: 24; text: "1"; placeholderText: qsTr("Step") }
                 }
 
                 AppleButton {
                     Layout.fillWidth: true
                     variant: "primary"
                     implicitHeight: 26
-                    text: "Add Command"
+                    text: qsTr("Add Command")
                     onClicked: {
                         if (!scope || newTpl.text.trim() === "") return
                         var mn = Number(newMin.text) || 0
@@ -175,7 +175,7 @@ AppleCard {
                                     variant: "primary"
                                     implicitHeight: 22
                                     font.pixelSize: 10
-                                    text: "Send"
+                                    text: qsTr("Send")
                                     enabled: scope && scope.connected
                                     onClicked: if (scope) scope.sendCommand(cmd.index)
                                 }

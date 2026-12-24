@@ -125,10 +125,10 @@ Page {
                 spacing: 8
                 Label {
                     Layout.fillWidth: true
-                    text: activePromptKind === "ProvidePin" ? "Enter BLE Passkey"
-                          : (activePromptKind === "ConfirmPinMatch" ? "Confirm Passkey Match"
-                             : (activePromptKind === "DisplayPin" ? "Enter Passkey on Peripheral"
-                                : "Confirm BLE Pairing"))
+                    text: activePromptKind === "ProvidePin" ? qsTr("Enter BLE Passkey")
+                          : (activePromptKind === "ConfirmPinMatch" ? qsTr("Confirm Passkey Match")
+                             : (activePromptKind === "DisplayPin" ? qsTr("Enter Passkey on Peripheral")
+                                : qsTr("Confirm BLE Pairing")))
                     font.family: AppleTheme.fontDisplay
                     font.pixelSize: 15
                     font.weight: Font.DemiBold
@@ -175,7 +175,7 @@ Page {
                 Layout.fillWidth: true
                 spacing: 4
                 Label {
-                    text: "Enter the 6-digit passkey shown on the peripheral (e.g. 000000 or 123456):"
+                    text: qsTr("Enter the 6-digit passkey shown on the peripheral (e.g. 000000 or 123456):")
                     font.pixelSize: 11
                     color: AppleTheme.textSecondary
                     wrapMode: Text.WordWrap
@@ -198,10 +198,10 @@ Page {
                 font.pixelSize: 11
                 color: AppleTheme.textSecondary
                 text: activePromptKind === "ConfirmPinMatch"
-                      ? "Check that the 6-digit number above matches the value displayed on the BLE peripheral."
+                      ? qsTr("Check that the 6-digit number above matches the value displayed on the BLE peripheral.")
                       : (activePromptKind === "DisplayPin"
-                         ? "Type the passkey above on the peripheral device. This dialog will close automatically once bonding completes."
-                         : "Allow Windows to pair and exchange encryption keys with this BLE device?")
+                         ? qsTr("Type the passkey above on the peripheral device. This dialog will close automatically once bonding completes.")
+                         : qsTr("Allow Windows to pair and exchange encryption keys with this BLE device?"))
             }
 
             RowLayout {
@@ -211,13 +211,13 @@ Page {
                 AppleButton {
                     visible: activePromptKind !== "DisplayPin"
                     variant: "secondary"
-                    text: "Reject"
+                    text: qsTr("Reject")
                     onClicked: submitPairingPrompt(false)
                 }
                 AppleButton {
                     visible: activePromptKind === "DisplayPin"
                     variant: "secondary"
-                    text: "Dismiss"
+                    text: qsTr("Dismiss")
                     onClicked: {
                         activePromptHandled = true
                         smpPromptPopup.close()
@@ -227,7 +227,7 @@ Page {
                     visible: activePromptKind !== "DisplayPin"
                     variant: "primary"
                     enabled: activePromptKind !== "ProvidePin" || smpPinInput.text.trim().length > 0
-                    text: activePromptKind === "ProvidePin" ? "Pair" : "Confirm & Bond"
+                    text: activePromptKind === "ProvidePin" ? qsTr("Pair") : qsTr("Confirm & Bond")
                     onClicked: submitPairingPrompt(true)
                 }
             }

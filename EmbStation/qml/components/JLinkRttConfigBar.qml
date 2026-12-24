@@ -134,7 +134,7 @@ ColumnLayout {
             spacing: 3
 
             Label {
-                text: "MCU Target"
+                text: qsTr("MCU Target")
                 font.pixelSize: 10
                 color: AppleTheme.textSecondary
             }
@@ -147,9 +147,9 @@ ColumnLayout {
                 enabled: rttBar.controlsEnabled
                 font.family: AppleTheme.fontMono
                 text: rttBar.device
-                placeholderText: "Type MCU to search (e.g. STM32F407VG)"
+                placeholderText: qsTr("Type MCU to search (e.g. STM32F407VG)")
                 ToolTip.visible: hovered && !suggestPopup.visible
-                ToolTip.text: "Type any MCU name/vendor to filter SEGGER J-Link database, or click to pick from Recent targets."
+                ToolTip.text: qsTr("Type any MCU name/vendor to filter SEGGER J-Link database, or click to pick from Recent targets.")
 
         onActiveFocusChanged: {
             if (activeFocus) {
@@ -427,7 +427,7 @@ ColumnLayout {
                             AppleBadge {
                                 visible: !!modelData.isRecent
                                 tone: "accent"
-                                text: "Recent"
+                                text: qsTr("Recent")
                             }
 
                             Label {
@@ -480,7 +480,7 @@ ColumnLayout {
                     Layout.fillWidth: true
                     Layout.margins: 8
                     horizontalAlignment: Text.AlignHCenter
-                    text: "No matching J-Link device"
+                    text: qsTr("No matching J-Link device")
                     font.pixelSize: 11
                     color: AppleTheme.textTertiary
                 }
@@ -494,7 +494,7 @@ ColumnLayout {
             spacing: 3
 
             Label {
-                text: "Interface"
+                text: qsTr("Interface")
                 font.pixelSize: 10
                 color: AppleTheme.textSecondary
             }
@@ -514,7 +514,7 @@ ColumnLayout {
             spacing: 3
 
             Label {
-                text: "Speed (kHz)"
+                text: qsTr("Speed (kHz)")
                 font.pixelSize: 10
                 color: AppleTheme.textSecondary
             }
@@ -527,7 +527,7 @@ ColumnLayout {
                 text: String(rttBar.speedKhz)
                 validator: IntValidator { bottom: 10; top: 50000 }
                 ToolTip.visible: hovered
-                ToolTip.text: "SWD/JTAG clock speed (kHz)"
+                ToolTip.text: qsTr("SWD/JTAG clock speed (kHz)")
                 onTextChanged: {
                     if (activeFocus) {
                         var v = Number(text)
@@ -618,7 +618,7 @@ ColumnLayout {
             spacing: 3
 
             Label {
-                text: rttBar.showDownChannel ? "Up Channel" : "RTT Channel"
+                text: rttBar.showDownChannel ? qsTr("Up Channel") : qsTr("RTT Channel")
                 font.pixelSize: 10
                 color: AppleTheme.textSecondary
             }
@@ -650,7 +650,7 @@ ColumnLayout {
             spacing: 3
 
             Label {
-                text: "Down Channel"
+                text: qsTr("Down Channel")
                 font.pixelSize: 10
                 color: AppleTheme.textSecondary
             }
@@ -681,7 +681,7 @@ ColumnLayout {
             spacing: 3
 
             Label {
-                text: "RTT Address"
+                text: qsTr("RTT Address")
                 font.pixelSize: 10
                 color: AppleTheme.textSecondary
             }
@@ -752,7 +752,7 @@ ColumnLayout {
                         RowLayout {
                             Layout.fillWidth: true
                             Label {
-                                text: "SEGGER RTT Channels"
+                                text: qsTr("SEGGER RTT Channels")
                                 font.family: AppleTheme.fontDisplay
                                 font.pixelSize: 13
                                 font.weight: Font.DemiBold
@@ -763,7 +763,7 @@ ColumnLayout {
                                 variant: "secondary"
                                 implicitHeight: 24
                                 font.pixelSize: 11
-                                text: "Refresh"
+                                text: qsTr("Refresh")
                                 onClicked: if (typeof jlinkHub !== "undefined" && jlinkHub) jlinkHub.refreshRttChannels()
                             }
                         }

@@ -28,8 +28,9 @@ ApplicationWindow {
     property var secondaryNames: []
     property var allToolsSnapshot: []
 
-    readonly property var activeToolInfo: toolRegistry ? toolRegistry.toolInfo(activeToolId) : ({})
-    readonly property var secondaryToolInfo: toolRegistry ? toolRegistry.toolInfo(secondaryToolId) : ({})
+    readonly property string _langRev: (typeof i18n !== "undefined" && i18n) ? i18n.effectiveLanguage : ""
+    readonly property var activeToolInfo: (toolRegistry && _langRev !== undefined) ? toolRegistry.toolInfo(activeToolId) : ({})
+    readonly property var secondaryToolInfo: (toolRegistry && _langRev !== undefined) ? toolRegistry.toolInfo(secondaryToolId) : ({})
 
     Settings {
         id: appUiSettings
@@ -527,7 +528,7 @@ ApplicationWindow {
                                 visible: splitEnabled
                                 spacing: 6
                                 Label {
-                                    text: "Side Pane"
+                                    text: qsTr("Side Pane")
                                     font.family: AppleTheme.fontSans
                                     font.pixelSize: 11
                                     color: AppleTheme.textSecondary
@@ -544,18 +545,28 @@ ApplicationWindow {
                             }
 
                             AppleButton {
+                                visible: typeof i18n !== "undefined" && i18n
+                                variant: "secondary"
+                                implicitWidth: 42
+                                text: (typeof i18n !== "undefined" && i18n) ? i18n.activeShortLabel : "EN"
+                                ToolTip.visible: hovered
+                                ToolTip.text: qsTr("Switch Language (English / 简体中文)")
+                                onClicked: if (typeof i18n !== "undefined" && i18n) i18n.toggleQuickLanguage()
+                            }
+
+                            AppleButton {
                                 variant: (typeof mcpServer !== "undefined" && mcpServer && mcpServer.running) ? "tinted" : "secondary"
                                 text: (typeof mcpServer !== "undefined" && mcpServer) ? mcpServer.statusText : "AI · OFF"
                                 ToolTip.visible: hovered
-                                ToolTip.text: "AI Automation / Local MCP Server (Click to enable, configure permissions, or copy MCP config)"
+                                ToolTip.text: qsTr("AI Automation / Local MCP Server (Click to enable, configure permissions, or copy MCP config)")
                                 onClicked: mcpPopup.open()
                             }
 
                             AppleButton {
                                 variant: splitEnabled ? "tinted" : "secondary"
-                                text: splitEnabled ? "Exit Split" : "Split View"
+                                text: splitEnabled ? qsTr("Exit Split") : qsTr("Split View")
                                 ToolTip.visible: hovered
-                                ToolTip.text: "View any two tools side-by-side (Ctrl+Tab or Ctrl+\\, or right-click any sidebar tool)"
+                                ToolTip.text: qsTr("View any two tools side-by-side (Ctrl+Tab or Ctrl+\\, or right-click any sidebar tool)")
                                 onClicked: toggleSplit()
                             }
                         }
@@ -738,7 +749,7 @@ ApplicationWindow {
                                             spacing: 10
 
                                             Label {
-                                                text: "Plugin Page Failed to Load"
+                                                text: qsTr("Plugin Page Failed to Load")
                                                 font.family: AppleTheme.fontDisplay
                                                 font.pixelSize: 16
                                                 font.weight: Font.DemiBold
@@ -750,19 +761,19 @@ ApplicationWindow {
                                                 font.family: AppleTheme.fontMono
                                                 font.pixelSize: 11
                                                 color: AppleTheme.textSecondary
-                                                text: "Tool: " + model.name + " (" + toolPane.tid + ")\nSource: " + model.qmlSource
+                                                text: qsTr("Tool") + ": " + model.name + " (" + toolPane.tid + ")\n" + qsTr("Source") + ": " + model.qmlSource
                                             }
                                             RowLayout {
                                                 spacing: 8
                                                 AppleButton {
                                                     variant: "primary"
-                                                    text: "Reload Plugin"
+                                                    text: qsTr("Reload Plugin")
                                                     visible: !toolPane.isBuiltin
                                                     onClicked: if (typeof pluginManager !== "undefined" && pluginManager) pluginManager.reloadPlugin(toolPane.tid)
                                                 }
                                                 AppleButton {
                                                     variant: "danger"
-                                                    text: "Uninstall"
+                                                    text: qsTr("Uninstall")
                                                     visible: !toolPane.isBuiltin
                                                     onClicked: if (typeof pluginManager !== "undefined" && pluginManager) pluginManager.uninstallPlugin(toolPane.tid)
                                                 }
@@ -931,8 +942,8 @@ ApplicationWindow {
             ToolTip.visible: sidebarPullMouse.containsMouse && !sidebarNav.dragging
             ToolTip.delay: 400
             ToolTip.text: sidebarNav.compactVisual
-                          ? "Click or drag right to expand sidebar"
-                          : "Click or drag left to collapse sidebar"
+                          ? qsTr("Click or drag right to expand sidebar")
+                          : qsTr("Click or drag left to collapse sidebar")
         }
     }
 
@@ -972,14 +983,14 @@ ApplicationWindow {
             ColumnLayout {
                 spacing: 2
                 Label {
-                    text: "Preferences"
+                    text: qsTr("Preferences")
                     font.family: AppleTheme.fontDisplay
                     font.pixelSize: 20
                     font.weight: Font.DemiBold
                     color: AppleTheme.textPrimary
                 }
                 Label {
-                    text: "Appearance, export naming rules, and device connection defaults."
+                    text: qsTr("Appearance, language, export naming rules, and device connection defaults.")
                     font.family: AppleTheme.fontSans
                     font.pixelSize: 12
                     color: AppleTheme.textSecondary
@@ -998,9 +1009,9 @@ ApplicationWindow {
                     width: parent.width - 8
                     spacing: 14
 
-                    // Appearance Section
+                    // Appearance & Language Section
                     Label {
-                        text: "APPEARANCE"
+                        text: qsTr("APPEARANCE & LANGUAGE")
                         font.pixelSize: 10
                         font.weight: Font.DemiBold
                         font.letterSpacing: 0.8
@@ -1008,7 +1019,39 @@ ApplicationWindow {
                     }
                     RowLayout {
                         Layout.fillWidth: true
-                        Label { text: "Dark Appearance"; color: AppleTheme.textPrimary; font.pixelSize: 13; Layout.fillWidth: true }
+                        spacing: 8
+                        Label { text: qsTr("Language"); color: AppleTheme.textPrimary; font.pixelSize: 13; Layout.fillWidth: true }
+                        AppleSegmentedControl {
+                            visible: typeof i18n !== "undefined" && i18n
+                            model: [qsTr("System"), "English", "简体中文"]
+                            currentIndex: {
+                                if (typeof i18n === "undefined" || !i18n) return 0
+                                if (i18n.language === "en_US") return 1
+                                if (i18n.language === "zh_CN") return 2
+                                return 0
+                            }
+                            onSelected: function(idx) {
+                                if (typeof i18n === "undefined" || !i18n) return
+                                if (idx === 1) i18n.setLanguage("en_US")
+                                else if (idx === 2) i18n.setLanguage("zh_CN")
+                                else i18n.setLanguage("auto")
+                            }
+                        }
+                        AppleButton {
+                            visible: typeof i18n !== "undefined" && i18n
+                            variant: "ghost"
+                            implicitHeight: 26
+                            font.pixelSize: 10
+                            text: qsTr("Reload Packs")
+                            ToolTip.visible: hovered
+                            ToolTip.text: qsTr("Rescan external JSON language packs in i18n/ folder: ")
+                                          + ((typeof i18n !== "undefined" && i18n) ? i18n.userPacksDir : "")
+                            onClicked: if (typeof i18n !== "undefined" && i18n) i18n.reloadPacks()
+                        }
+                    }
+                    RowLayout {
+                        Layout.fillWidth: true
+                        Label { text: qsTr("Dark Appearance"); color: AppleTheme.textPrimary; font.pixelSize: 13; Layout.fillWidth: true }
                         AppleSwitch {
                             checked: AppleTheme.dark
                             onToggled: {
@@ -1020,7 +1063,7 @@ ApplicationWindow {
                     }
                     RowLayout {
                         Layout.fillWidth: true
-                        Label { text: "Console Font Size"; color: AppleTheme.textPrimary; font.pixelSize: 13; Layout.fillWidth: true }
+                        Label { text: qsTr("Console Font Size"); color: AppleTheme.textPrimary; font.pixelSize: 13; Layout.fillWidth: true }
                         AppleSegmentedControl {
                             model: ["11", "12", "13", "14"]
                             currentIndex: Math.max(0, model.indexOf(String(AppleTheme.logFontSize)))
@@ -1036,7 +1079,7 @@ ApplicationWindow {
 
                     // Export Section
                     Label {
-                        text: "EXPORT & FILE NAMING"
+                        text: qsTr("EXPORT & FILE NAMING")
                         font.pixelSize: 10
                         font.weight: Font.DemiBold
                         font.letterSpacing: 0.8
@@ -1048,35 +1091,35 @@ ApplicationWindow {
                         columnSpacing: 14
                         rowSpacing: 10
 
-                        Label { text: "Default Folder"; color: AppleTheme.textSecondary; font.pixelSize: 12 }
+                        Label { text: qsTr("Default Folder"); color: AppleTheme.textSecondary; font.pixelSize: 12 }
                         RowLayout {
                             Layout.fillWidth: true
                             spacing: 6
                             AppleTextField {
                                 id: exportDirField
                                 Layout.fillWidth: true
-                                placeholderText: "Last used folder..."
+                                placeholderText: qsTr("Last used folder...")
                             }
                             AppleButton {
                                 variant: "secondary"
-                                text: "Browse"
+                                text: qsTr("Browse")
                                 onClicked: {
                                     if (typeof exportService !== "undefined" && exportService) {
-                                        var picked = exportService.pickDirectory("Choose Default Export Folder", exportDirField.text)
+                                        var picked = exportService.pickDirectory(qsTr("Choose Default Export Folder"), exportDirField.text)
                                         if (picked !== "") exportDirField.text = picked
                                     }
                                 }
                             }
                         }
 
-                        Label { text: "Default Format"; color: AppleTheme.textSecondary; font.pixelSize: 12 }
+                        Label { text: qsTr("Default Format"); color: AppleTheme.textSecondary; font.pixelSize: 12 }
                         AppleSegmentedControl {
                             id: exportFormatSeg
                             model: ["TXT", "CSV", "JSON"]
                             currentIndex: 0
                         }
 
-                        Label { text: "Filename Prefix"; color: AppleTheme.textSecondary; font.pixelSize: 12 }
+                        Label { text: qsTr("Filename Prefix"); color: AppleTheme.textSecondary; font.pixelSize: 12 }
                         AppleTextField {
                             id: exportPrefixField
                             Layout.fillWidth: true
@@ -1084,10 +1127,10 @@ ApplicationWindow {
                             placeholderText: "e.g. serial / uart / esp32"
                         }
 
-                        Label { text: "Include Port & Baud"; color: AppleTheme.textSecondary; font.pixelSize: 12 }
+                        Label { text: qsTr("Include Port & Baud"); color: AppleTheme.textSecondary; font.pixelSize: 12 }
                         AppleSwitch { id: exportIncludePortSwitch; checked: true }
 
-                        Label { text: "Include Timestamp"; color: AppleTheme.textSecondary; font.pixelSize: 12 }
+                        Label { text: qsTr("Include Timestamp"); color: AppleTheme.textSecondary; font.pixelSize: 12 }
                         AppleSwitch { id: exportIncludeTsSwitch; checked: true }
                     }
 
@@ -1103,7 +1146,7 @@ ApplicationWindow {
                             if (exportIncludePortSwitch.checked) parts.push("COM5_115200")
                             if (exportIncludeTsSwitch.checked) parts.push(Qt.formatDateTime(new Date(), "yyyyMMdd_HHmmss"))
                             var ext = ["txt", "csv", "json"][exportFormatSeg.currentIndex] || "txt"
-                            return "Preview: " + parts.join("_") + "." + ext
+                            return qsTr("Preview") + ": " + parts.join("_") + "." + ext
                         }
                     }
 
@@ -1111,7 +1154,7 @@ ApplicationWindow {
 
                     // Serial Section
                     Label {
-                        text: "SERIAL ENGINE"
+                        text: qsTr("SERIAL ENGINE")
                         font.pixelSize: 10
                         font.weight: Font.DemiBold
                         font.letterSpacing: 0.8
@@ -1123,7 +1166,7 @@ ApplicationWindow {
                         columnSpacing: 14
                         rowSpacing: 10
 
-                        Label { text: "RX Frame Idle Flush (ms)"; color: AppleTheme.textSecondary; font.pixelSize: 12 }
+                        Label { text: qsTr("RX Frame Idle Flush (ms)"); color: AppleTheme.textSecondary; font.pixelSize: 12 }
                         AppleTextField {
                             id: frameTimeoutField
                             Layout.fillWidth: true
@@ -1131,7 +1174,7 @@ ApplicationWindow {
                             validator: IntValidator { bottom: 5; top: 500 }
                         }
 
-                        Label { text: "UI Batch Flush Interval (ms)"; color: AppleTheme.textSecondary; font.pixelSize: 12 }
+                        Label { text: qsTr("UI Batch Flush Interval (ms)"); color: AppleTheme.textSecondary; font.pixelSize: 12 }
                         AppleTextField {
                             id: batchFlushField
                             Layout.fillWidth: true
@@ -1139,7 +1182,7 @@ ApplicationWindow {
                             validator: IntValidator { bottom: 16; top: 100 }
                         }
 
-                        Label { text: "Ring Buffer Capacity (rows)"; color: AppleTheme.textSecondary; font.pixelSize: 12 }
+                        Label { text: qsTr("Ring Buffer Capacity (rows)"); color: AppleTheme.textSecondary; font.pixelSize: 12 }
                         AppleTextField {
                             id: maxEntriesField
                             Layout.fillWidth: true
@@ -1152,7 +1195,7 @@ ApplicationWindow {
 
                     // BLE Section
                     Label {
-                        text: "BLUETOOTH LE"
+                        text: qsTr("BLUETOOTH LE")
                         font.pixelSize: 10
                         font.weight: Font.DemiBold
                         font.letterSpacing: 0.8
@@ -1164,13 +1207,13 @@ ApplicationWindow {
                         columnSpacing: 14
                         rowSpacing: 10
 
-                        Label { text: "Auto-Reconnect on Drop"; color: AppleTheme.textSecondary; font.pixelSize: 12 }
+                        Label { text: qsTr("Auto-Reconnect on Drop"); color: AppleTheme.textSecondary; font.pixelSize: 12 }
                         AppleSwitch {
                             id: bleAutoReconnectSwitch
                             checked: appUiSettings.bleAutoReconnect
                         }
 
-                        Label { text: "Connection Timeout (ms)"; color: AppleTheme.textSecondary; font.pixelSize: 12 }
+                        Label { text: qsTr("Connection Timeout (ms)"); color: AppleTheme.textSecondary; font.pixelSize: 12 }
                         AppleTextField {
                             id: bleTimeoutField
                             Layout.fillWidth: true
@@ -1178,7 +1221,7 @@ ApplicationWindow {
                             validator: IntValidator { bottom: 3000; top: 60000 }
                         }
 
-                        Label { text: "Reconnect Interval / Max Retries"; color: AppleTheme.textSecondary; font.pixelSize: 12 }
+                        Label { text: qsTr("Reconnect Interval / Max Retries"); color: AppleTheme.textSecondary; font.pixelSize: 12 }
                         RowLayout {
                             Layout.fillWidth: true
                             spacing: 8
@@ -1198,7 +1241,7 @@ ApplicationWindow {
                     }
 
                     Label {
-                        text: "Shortcuts: Ctrl+1..9 Switch Tools · Ctrl+Tab / Ctrl+\\ Split View · Ctrl+D Theme · Ctrl+, Settings · Enter Send"
+                        text: qsTr("Shortcuts: Ctrl+1..9 Switch Tools · Ctrl+Tab / Ctrl+\\ Split View · Ctrl+D Theme · Ctrl+, Settings · Enter Send")
                         font.pixelSize: 11
                         color: AppleTheme.textTertiary
                         wrapMode: Text.Wrap
@@ -1212,12 +1255,12 @@ ApplicationWindow {
                 Item { Layout.fillWidth: true }
                 AppleButton {
                     variant: "secondary"
-                    text: "Cancel"
+                    text: qsTr("Cancel")
                     onClicked: settingsPopup.close()
                 }
                 AppleButton {
                     variant: "primary"
-                    text: "Done"
+                    text: qsTr("Done")
                     onClicked: {
                         appUiSettings.serialFrameTimeoutMs = Math.max(5, Number(frameTimeoutField.text) || 25)
                         appUiSettings.serialBatchFlushMs = Math.max(16, Number(batchFlushField.text) || 25)
@@ -1281,14 +1324,14 @@ ApplicationWindow {
             }
 
             Label {
-                text: "Version " + (typeof appVersion !== "undefined" ? appVersion : "4.2.3")
+                text: qsTr("Version") + " " + (typeof appVersion !== "undefined" ? appVersion : "4.7.4")
                 font.pixelSize: 12
                 color: AppleTheme.textSecondary
                 Layout.alignment: Qt.AlignHCenter
             }
 
             Label {
-                text: "Embedded Workstation — Extensible desktop suite for BLE GATT, High-Throughput Serial, Firmware Diff, Protocol & Crypto Inspection."
+                text: qsTr("Embedded Workstation — Extensible desktop suite for BLE GATT, High-Throughput Serial, SSH/SFTP, Wave Scope, Firmware Diff, Protocol & Crypto Inspection.")
                 font.pixelSize: 12
                 color: AppleTheme.textSecondary
                 horizontalAlignment: Text.AlignHCenter
@@ -1299,7 +1342,7 @@ ApplicationWindow {
             Rectangle { Layout.fillWidth: true; height: 1; color: AppleTheme.hairline }
 
             Label {
-                text: "Build: " + (typeof buildStamp !== "undefined" ? buildStamp : "unknown") + "  ·  Qt " + (typeof qtVersion !== "undefined" ? qtVersion : "")
+                text: qsTr("Build") + ": " + (typeof buildStamp !== "undefined" ? buildStamp : "unknown") + "  ·  Qt " + (typeof qtVersion !== "undefined" ? qtVersion : "")
                 font.pixelSize: 11
                 color: AppleTheme.textTertiary
                 Layout.alignment: Qt.AlignHCenter
@@ -1307,7 +1350,7 @@ ApplicationWindow {
 
             AppleButton {
                 variant: "primary"
-                text: "Done"
+                text: qsTr("Done")
                 Layout.alignment: Qt.AlignHCenter
                 Layout.topMargin: 6
                 onClicked: aboutPopup.close()
@@ -1329,6 +1372,14 @@ ApplicationWindow {
             }
         }
         function onAllToolsChanged() {
+            window.refreshAllToolsSnapshot()
+        }
+    }
+
+    Connections {
+        target: typeof i18n !== "undefined" ? i18n : null
+        function onLanguageChanged() {
+            window.refreshSecondaryChoices()
             window.refreshAllToolsSnapshot()
         }
     }
@@ -1372,14 +1423,14 @@ ApplicationWindow {
                     spacing: 2
                     Layout.fillWidth: true
                     Label {
-                        text: "Tools, Plugins & Codecs"
+                        text: qsTr("Tools, Plugins & Codecs")
                         font.family: AppleTheme.fontDisplay
                         font.pixelSize: 19
                         font.weight: Font.DemiBold
                         color: AppleTheme.textPrimary
                     }
                     Label {
-                        text: "Toggle or reorder sidebar tools, mount external QML / C-ABI plugins, or load custom Wave Scope codecs."
+                        text: qsTr("Toggle or reorder sidebar tools, mount external QML / C-ABI plugins, or load custom Wave Scope codecs.")
                         font.pixelSize: 11
                         color: AppleTheme.textSecondary
                         wrapMode: Text.Wrap
@@ -1396,7 +1447,7 @@ ApplicationWindow {
 
             AppleSegmentedControl {
                 Layout.fillWidth: true
-                model: ["Sidebar Tools", "External Plugins", "Wave Scope Codecs"]
+                model: [qsTr("Sidebar Tools"), qsTr("External Plugins"), qsTr("Wave Scope Codecs")]
                 currentIndex: pluginPopup.activeTab
                 onSelected: function(idx) {
                     pluginPopup.activeTab = idx
@@ -1451,12 +1502,12 @@ ApplicationWindow {
                                         }
                                         AppleBadge {
                                             tone: t.builtin ? "neutral" : "accent"
-                                            text: t.builtin ? "Built-in" : ("Plugin v" + t.version)
+                                            text: t.builtin ? qsTr("Built-in") : (qsTr("Plugin") + " v" + t.version)
                                         }
                                         AppleBadge {
                                             visible: !!t.loaded
                                             tone: "success"
-                                            text: "Loaded"
+                                            text: qsTr("Loaded")
                                         }
                                     }
                                     Label {
@@ -1473,9 +1524,9 @@ ApplicationWindow {
                                     variant: "secondary"
                                     implicitHeight: 24
                                     font.pixelSize: 10
-                                    text: "Hibernate"
+                                    text: qsTr("Hibernate")
                                     ToolTip.visible: hovered
-                                    ToolTip.text: "Unload UI/backend to reclaim memory"
+                                    ToolTip.text: qsTr("Unload UI/backend to reclaim memory")
                                     onClicked: if (typeof pluginManager !== "undefined" && pluginManager) pluginManager.hibernateTool(t.toolId)
                                 }
 
@@ -1513,21 +1564,21 @@ ApplicationWindow {
                     spacing: 8
                     AppleButton {
                         variant: "primary"
-                        text: "+ Mount Plugin Folder (Dev)"
+                        text: qsTr("+ Mount Plugin Folder (Dev)")
                         ToolTip.visible: hovered
-                        ToolTip.text: "Mount a folder containing manifest.json (supports live QML hot-reload)"
+                        ToolTip.text: qsTr("Mount a folder containing manifest.json (supports live QML hot-reload)")
                         onClicked: if (typeof pluginManager !== "undefined" && pluginManager) pluginManager.pickAndMountPluginFolder(false)
                     }
                     AppleButton {
                         variant: "secondary"
-                        text: "Install Copy"
+                        text: qsTr("Install Copy")
                         ToolTip.visible: hovered
-                        ToolTip.text: "Copy plugin folder into EmbStation AppData plugins directory"
+                        ToolTip.text: qsTr("Copy plugin folder into EmbStation AppData plugins directory")
                         onClicked: if (typeof pluginManager !== "undefined" && pluginManager) pluginManager.pickAndMountPluginFolder(true)
                     }
                     AppleButton {
                         variant: "ghost"
-                        text: "Rescan"
+                        text: qsTr("Rescan")
                         onClicked: if (typeof pluginManager !== "undefined" && pluginManager) pluginManager.rescanPlugins()
                     }
                     Item { Layout.fillWidth: true }
@@ -1592,14 +1643,14 @@ ApplicationWindow {
                                         variant: "secondary"
                                         implicitHeight: 26
                                         font.pixelSize: 11
-                                        text: "Reload"
+                                        text: qsTr("Reload")
                                         onClicked: if (typeof pluginManager !== "undefined" && pluginManager) pluginManager.reloadPlugin(p.toolId)
                                     }
                                     AppleButton {
                                         variant: "danger"
                                         implicitHeight: 26
                                         font.pixelSize: 11
-                                        text: "Remove"
+                                        text: qsTr("Remove")
                                         onClicked: if (typeof pluginManager !== "undefined" && pluginManager) pluginManager.uninstallPlugin(p.toolId)
                                     }
                                 }
@@ -1613,7 +1664,7 @@ ApplicationWindow {
                             padding: 28
                             font.pixelSize: 12
                             color: AppleTheme.textTertiary
-                            text: "No external plugins installed yet. Click '+ Mount Plugin Folder' and pick sdk/examples/sample-qml-tool to test."
+                            text: qsTr("No external plugins installed yet. Click '+ Mount Plugin Folder (Dev)' and pick sdk/examples/sample-qml-tool to test.")
                         }
                     }
                 }
@@ -1631,7 +1682,7 @@ ApplicationWindow {
                     spacing: 8
                     AppleButton {
                         variant: "primary"
-                        text: "+ Load Codec (.json / .dll)"
+                        text: qsTr("+ Load Codec (.json / .dll)")
                         onClicked: if (typeof scopeapp !== "undefined" && scopeapp) scopeapp.pickAndLoadExternalCodec()
                     }
                     Item { Layout.fillWidth: true }
@@ -1695,7 +1746,7 @@ ApplicationWindow {
                                         variant: "danger"
                                         implicitHeight: 26
                                         font.pixelSize: 11
-                                        text: "Remove"
+                                        text: qsTr("Remove")
                                         onClicked: if (typeof scopeapp !== "undefined" && scopeapp) scopeapp.removeExternalCodec(c.id)
                                     }
                                 }
@@ -1709,7 +1760,7 @@ ApplicationWindow {
                             padding: 28
                             font.pixelSize: 12
                             color: AppleTheme.textTertiary
-                            text: "No external protocol codecs loaded yet. Built-in codecs: EmbPlot (Standard), CSV / Key:Val, JustFloat."
+                            text: qsTr("No external protocol codecs loaded yet. Built-in codecs: EmbPlot (Standard), CSV / Key:Val, JustFloat.")
                         }
                     }
                 }
@@ -1728,7 +1779,7 @@ ApplicationWindow {
                 }
                 AppleButton {
                     variant: "primary"
-                    text: "Done"
+                    text: qsTr("Done")
                     onClicked: pluginPopup.close()
                 }
             }
@@ -1768,7 +1819,7 @@ ApplicationWindow {
                     RowLayout {
                         spacing: 8
                         Label {
-                            text: "AI Automation Bridge (MCP)"
+                            text: qsTr("AI Automation Bridge (MCP)")
                             font.family: AppleTheme.fontDisplay
                             font.pixelSize: 17
                             font.weight: Font.DemiBold
@@ -1779,12 +1830,12 @@ ApplicationWindow {
                                   ? (mcpServer.allowHardwareWrite ? "warning" : "success")
                                   : "neutral"
                             text: (mcpServer && mcpServer.running)
-                                  ? (mcpServer.allowHardwareWrite ? "RUNNING · R/W" : "RUNNING · READ-ONLY")
-                                  : "STOPPED"
+                                  ? (mcpServer.allowHardwareWrite ? qsTr("RUNNING · R/W") : qsTr("RUNNING · READ-ONLY"))
+                                  : qsTr("STOPPED")
                         }
                     }
                     Label {
-                        text: "Localhost-only Model Context Protocol server (127.0.0.1) for Claude Code, Cursor, Antigravity & custom Agents."
+                        text: qsTr("Localhost-only Model Context Protocol server (127.0.0.1) for Claude Code, Cursor, Antigravity & custom Agents.")
                         font.pixelSize: 11
                         color: AppleTheme.textSecondary
                         wrapMode: Text.WordWrap
@@ -1817,14 +1868,14 @@ ApplicationWindow {
                         Layout.fillWidth: true
                         spacing: 10
                         Label {
-                            text: "Safety Policy"
+                            text: qsTr("Safety Policy")
                             font.pixelSize: 12
                             font.weight: Font.Medium
                             color: AppleTheme.textPrimary
                             Layout.preferredWidth: 96
                         }
                         AppleSegmentedControl {
-                            model: ["Read-Only (Safe)", "Read + Hardware Write"]
+                            model: [qsTr("Read-Only (Safe)"), qsTr("Read + Hardware Write")]
                             currentIndex: (mcpServer && mcpServer.allowHardwareWrite) ? 1 : 0
                             onCurrentIndexChanged: {
                                 if (mcpServer)
@@ -1833,7 +1884,7 @@ ApplicationWindow {
                         }
                         Item { Layout.fillWidth: true }
                         Label {
-                            text: "Port"
+                            text: qsTr("Port")
                             font.pixelSize: 11
                             color: AppleTheme.textSecondary
                         }
@@ -1855,7 +1906,7 @@ ApplicationWindow {
                         Layout.fillWidth: true
                         spacing: 10
                         Label {
-                            text: "Auto-Start"
+                            text: qsTr("Auto-Start")
                             font.pixelSize: 12
                             font.weight: Font.Medium
                             color: AppleTheme.textPrimary
@@ -1867,7 +1918,7 @@ ApplicationWindow {
                         }
                         Label {
                             Layout.fillWidth: true
-                            text: "Start automatically in Read-Only mode on app launch (auto-picks next free port if busy)"
+                            text: qsTr("Start automatically in Read-Only mode on app launch (auto-picks next free port if busy)")
                             font.pixelSize: 11
                             color: AppleTheme.textSecondary
                             elide: Text.ElideRight
@@ -1878,7 +1929,7 @@ ApplicationWindow {
                         Layout.fillWidth: true
                         spacing: 8
                         Label {
-                            text: "Endpoint"
+                            text: qsTr("Endpoint")
                             font.pixelSize: 12
                             font.weight: Font.Medium
                             color: AppleTheme.textPrimary
@@ -1896,13 +1947,13 @@ ApplicationWindow {
                             variant: "secondary"
                             implicitHeight: 26
                             font.pixelSize: 11
-                            text: "Copy STDIO Config"
+                            text: qsTr("Copy STDIO Config")
                             ToolTip.visible: hovered
-                            ToolTip.text: "Recommended: auto-reads local token via EmbStation.exe --mcp-stdio"
+                            ToolTip.text: qsTr("Recommended: auto-reads local token via EmbStation.exe --mcp-stdio")
                             onClicked: {
                                 if (mcpServer) {
                                     mcpServer.copyStdioConfig()
-                                    mcpPopup.copyToast = "Copied STDIO MCP config to clipboard"
+                                    mcpPopup.copyToast = qsTr("Copied STDIO MCP config to clipboard")
                                 }
                             }
                         }
@@ -1910,13 +1961,13 @@ ApplicationWindow {
                             variant: "secondary"
                             implicitHeight: 26
                             font.pixelSize: 11
-                            text: "Copy HTTP Config"
+                            text: qsTr("Copy HTTP Config")
                             ToolTip.visible: hovered
-                            ToolTip.text: "Copy Streamable HTTP MCP config with current Bearer token"
+                            ToolTip.text: qsTr("Copy Streamable HTTP MCP config with current Bearer token")
                             onClicked: {
                                 if (mcpServer) {
                                     mcpServer.copyHttpConfig()
-                                    mcpPopup.copyToast = "Copied Streamable HTTP MCP config to clipboard"
+                                    mcpPopup.copyToast = qsTr("Copied Streamable HTTP MCP config to clipboard")
                                 }
                             }
                         }
@@ -1926,7 +1977,7 @@ ApplicationWindow {
                         Layout.fillWidth: true
                         spacing: 8
                         Label {
-                            text: "Bearer Token"
+                            text: qsTr("Bearer Token")
                             font.pixelSize: 12
                             font.weight: Font.Medium
                             color: AppleTheme.textPrimary
@@ -1944,7 +1995,7 @@ ApplicationWindow {
                             variant: "ghost"
                             implicitHeight: 24
                             font.pixelSize: 10
-                            text: "Rotate Token"
+                            text: qsTr("Rotate Token")
                             onClicked: if (mcpServer) mcpServer.regenerateToken()
                         }
                     }
@@ -1955,7 +2006,7 @@ ApplicationWindow {
             RowLayout {
                 Layout.fillWidth: true
                 Label {
-                    text: "AI Audit Log (" + (mcpServer ? mcpServer.callCount : 0) + " calls)"
+                    text: qsTr("AI Audit Log") + " (" + (mcpServer ? mcpServer.callCount : 0) + " " + qsTr("calls") + ")"
                     font.pixelSize: 12
                     font.weight: Font.DemiBold
                     color: AppleTheme.textPrimary
@@ -1965,7 +2016,7 @@ ApplicationWindow {
                     variant: "ghost"
                     implicitHeight: 24
                     font.pixelSize: 10
-                    text: "Clear"
+                    text: qsTr("Clear")
                     onClicked: if (mcpServer) mcpServer.clearAuditLogs()
                 }
             }
@@ -2035,7 +2086,7 @@ ApplicationWindow {
                     Label {
                         anchors.centerIn: parent
                         visible: !mcpServer || mcpServer.auditLogs.length === 0
-                        text: "No AI tool calls yet. Enable the switch above and copy the MCP config into your AI client."
+                        text: qsTr("No AI tool calls yet. Copy the MCP config above into your AI client to connect.")
                         font.pixelSize: 11
                         color: AppleTheme.textTertiary
                     }
@@ -2054,7 +2105,7 @@ ApplicationWindow {
                 }
                 AppleButton {
                     variant: "primary"
-                    text: "Done"
+                    text: qsTr("Done")
                     onClicked: mcpPopup.close()
                 }
             }

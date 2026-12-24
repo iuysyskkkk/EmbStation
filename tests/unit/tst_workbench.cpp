@@ -14,6 +14,7 @@
 #include "app/plugin/PluginManager.h"
 #include "core/ClipboardHelper.h"
 #include "core/ExportService.h"
+#include "core/I18nManager.h"
 #include "core/ProtocolUtils.h"
 #include "tools/ble/BleAdvParser.h"
 #include "tools/ble/GattUuidRegistry.h"
@@ -66,6 +67,7 @@ private slots:
     void testWinRtBlePairingHelpers();
     void testWinRtBleLinkManagerHelpers();
     void testPluginBleClientV2Helpers();
+    void testI18nJsonLanguagePackAndLiveSwitch();
 };
 
 void TestWorkbench::testParseHexPayload()
@@ -2011,6 +2013,54 @@ void TestWorkbench::testFirmwareDiffEditSyncAndSerialize()
     QCOMPARE(reloadedS19.crc32(), imgB.crc32());
     QCOMPARE(reloadedS19.minAddress(), quint32(0x08000000u));
     QCOMPARE(reloadedS19.maxAddress(), quint32(0x0800002Fu));
+}
+
+void TestWorkbench::testI18nJsonLanguagePackAndLiveSwitch()
+{
+    // 1. Verify JsonTranslator loads real zh_CN.json pack cleanly and overrides isEmpty()
+    const QString zhPath = QDir(QStringLiteral(QT_TESTCASE_BUILDDIR)).filePath(QStringLiteral("../EmbStation/resources/i18n/zh_CN.json"));
+    JsonTranslator tr;
+    QString err;
+    QVERIFY2(tr.loadFromFile(zhPath, false, &err), qPrintable(err));
+    QVERIFY(!tr.isEmpty());
+    QVERIFY(tr.entryCount() >= 300);
+    QCOMPARE(tr.translate("main", "Preferences"), QStringLiteral("偏好设置"));
+    QCOMPARE(tr.translate("ToolRegistry", "Firmware Diff"), QStringLiteral("固件比对"));
+    QCOMPARE(tr.translate("main", "__nonexistent_key__"), QString());
+
+    // 2. Verify external merge + context-specific override precedence
+    const QByteArray overrideJson = R"({
+        "strings": { "Preferences": "自定义设置" },
+        "contextStrings": { "SpecialCtx": { "Preferences": "上下文专属设置" } }
+    })";
+    QVERIFY2(tr.loadFromJsonBytes(overrideJson, true, &err), qPrintable(err));
+    QCOMPARE(tr.translate("main", "Preferences"), QStringLiteral("自定义设置"));
+    QCOMPARE(tr.translate("SpecialCtx", "Preferences"), QStringLiteral("上下文专属设置"));
+
+    // 3. Verify ToolRegistry live retranslation when QTranslator is installed & removed
+    JsonTranslator zhLive;
+    QVERIFY2(zhLive.loadFromFile(zhPath, false, &err), qPrintable(err));
+
+    ToolRegistry reg;
+    reg.registerTool({ QStringLiteral("firmware-diff"), QStringLiteral("Firmware Diff"),
+                       QStringLiteral("MCU BIN / HEX / S19 Comparator"), QStringLiteral("Utilities"),
+                       QStringLiteral("BIN"), QStringLiteral("qrc:/fw.qml"),
+                       QStringLiteral("Drop files"), false });
+
+    QCOMPARE(reg.data(reg.index(0), ToolRegistry::NameRole).toString(), QStringLiteral("Firmware Diff"));
+    QCOMPARE(reg.data(reg.index(0), ToolRegistry::CategoryRole).toString(), QStringLiteral("Utilities"));
+
+    QVERIFY(QCoreApplication::installTranslator(&zhLive));
+    reg.retranslate();
+    QCOMPARE(reg.data(reg.index(0), ToolRegistry::NameRole).toString(), QStringLiteral("固件比对"));
+    QCOMPARE(reg.data(reg.index(0), ToolRegistry::CategoryRole).toString(), QStringLiteral("实用工具"));
+    QCOMPARE(reg.data(reg.index(0), ToolRegistry::StatusTextRole).toString(), QStringLiteral("拖入文件"));
+    QCOMPARE(reg.toolInfo(QStringLiteral("firmware-diff")).value(QStringLiteral("name")).toString(),
+             QStringLiteral("固件比对"));
+
+    QCoreApplication::removeTranslator(&zhLive);
+    reg.retranslate();
+    QCOMPARE(reg.data(reg.index(0), ToolRegistry::NameRole).toString(), QStringLiteral("Firmware Diff"));
 }
 
 QTEST_MAIN(TestWorkbench)

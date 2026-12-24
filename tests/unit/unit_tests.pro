@@ -18,6 +18,7 @@ SOURCES += \
     ../../EmbStation/src/tools/ble/WinRtBleAdvWatcher.cpp \
     ../../EmbStation/src/core/ClipboardHelper.cpp \
     ../../EmbStation/src/core/ExportService.cpp \
+    ../../EmbStation/src/core/I18nManager.cpp \
     ../../EmbStation/src/core/ProtocolUtils.cpp \
     ../../EmbStation/src/transport/StreamTransports.cpp \
     ../../EmbStation/src/transport/JLinkSessionHub.cpp \
@@ -49,6 +50,7 @@ HEADERS += \
     ../../EmbStation/src/tools/ble/WinRtBleAdvWatcher.h \
     ../../EmbStation/src/core/ClipboardHelper.h \
     ../../EmbStation/src/core/ExportService.h \
+    ../../EmbStation/src/core/I18nManager.h \
     ../../EmbStation/src/core/ProtocolUtils.h \
     ../../EmbStation/src/transport/ITransportSource.h \
     ../../EmbStation/src/transport/StreamTransports.h \

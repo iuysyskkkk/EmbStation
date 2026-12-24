@@ -9,6 +9,7 @@
 #include "plugin/PluginManager.h"
 #include "core/ClipboardHelper.h"
 #include "core/ExportService.h"
+#include "core/I18nManager.h"
 #include "core/WindowAppearanceHelper.h"
 #include "tools/ble/BleViewModel.h"
 #include "tools/scope/ScopeViewModel.h"
@@ -31,6 +32,7 @@ private:
     void registerTools();
     void bindToolStatuses();
 
+    I18nManager m_i18nManager;
     ExportService m_exportService;
     ClipboardHelper m_clipboard;
     WindowAppearanceHelper m_windowAppearance;

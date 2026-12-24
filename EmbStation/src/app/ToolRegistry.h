@@ -56,6 +56,7 @@ public:
     Q_INVOKABLE QVariantMap toolInfo(const QString &id) const;
     Q_INVOKABLE QVariantMap toolInfoAt(int index) const;
     Q_INVOKABLE QVariantList allTools() const;
+    void retranslate();
 
 signals:
     void countChanged();

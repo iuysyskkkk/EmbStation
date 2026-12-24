@@ -151,7 +151,7 @@ Page {
                     implicitWidth: 30
                     text: "←"
                     ToolTip.visible: hovered
-                    ToolTip.text: "Disconnect & back to BLE Scanner"
+                    ToolTip.text: qsTr("Disconnect & back to BLE Scanner")
                     onClicked: backRequested()
                 }
 
@@ -193,7 +193,7 @@ Page {
                                 }
                             }
                             ToolTip.visible: macCopyMouse.containsMouse && macLabel.text !== ""
-                            ToolTip.text: "Click to copy MAC address"
+                            ToolTip.text: qsTr("Click to copy MAC address")
                         }
                         Label {
                             visible: bleapp && bleapp.autoReconnect
@@ -258,7 +258,7 @@ Page {
                                 Layout.fillWidth: true
                                 spacing: 6
                                 Label {
-                                    text: "BLE Link & Security"
+                                    text: qsTr("BLE Link & Security")
                                     font.family: AppleTheme.fontDisplay
                                     font.pixelSize: 13
                                     font.weight: Font.DemiBold
@@ -269,10 +269,10 @@ Page {
                                     variant: "secondary"
                                     implicitHeight: 24
                                     font.pixelSize: 10
-                                    text: gattCacheRefreshing ? "Refreshing..." : "Refresh GATT"
+                                    text: gattCacheRefreshing ? qsTr("Refreshing...") : qsTr("Refresh GATT")
                                     enabled: isConnectedOrReady && !gattCacheRefreshing
                                     ToolTip.visible: hovered
-                                    ToolTip.text: "Bypass Windows GATT cache (Uncached) and re-discover all services/characteristics (nRF Connect Refresh Device Cache)"
+                                    ToolTip.text: qsTr("Bypass Windows GATT cache (Uncached) and re-discover all services and characteristics")
                                     onClicked: {
                                         if (typeof bleapp !== "undefined" && bleapp)
                                             bleapp.refreshGattCache()
@@ -285,7 +285,7 @@ Page {
                                     text: "↻"
                                     enabled: !isPairingBusy
                                     ToolTip.visible: hovered
-                                    ToolTip.text: "Re-read live Link Parameters, PHY & Bond status"
+                                    ToolTip.text: qsTr("Re-read live Link Parameters, PHY & Bond status")
                                     onClicked: {
                                         if (bleManager && bleManager.selectedDevice && bleManager.selectedDevice.address)
                                             bleManager.refreshBondStatus(bleManager.selectedDevice.address)
@@ -316,7 +316,7 @@ Page {
                                         Layout.fillWidth: true
                                         spacing: 6
                                         Label {
-                                            text: "LINK PARAMETERS"
+                                            text: qsTr("LINK PARAMETERS")
                                             font.pixelSize: 10
                                             font.weight: Font.DemiBold
                                             font.letterSpacing: 0.7
@@ -483,7 +483,7 @@ Page {
                                         RowLayout {
                                             Layout.fillWidth: true
                                             Label {
-                                                text: "Preferred Interval Preset"
+                                                text: qsTr("Preferred Interval Preset")
                                                 font.pixelSize: 10
                                                 font.weight: Font.DemiBold
                                                 color: AppleTheme.textPrimary
@@ -599,7 +599,7 @@ Page {
                                         Layout.fillWidth: true
                                         spacing: 6
                                         Label {
-                                            text: "SECURITY & BONDING (SMP)"
+                                            text: qsTr("SECURITY & BONDING (SMP)")
                                             font.pixelSize: 10
                                             font.weight: Font.DemiBold
                                             font.letterSpacing: 0.7
@@ -613,7 +613,7 @@ Page {
                                         }
                                         AppleBadge {
                                             tone: isBonded ? "success" : "neutral"
-                                            text: isBonded ? "Bonded" : "Not Bonded"
+                                            text: isBonded ? qsTr("Bonded") : qsTr("Not Bonded")
                                         }
                                     }
 
@@ -638,7 +638,7 @@ Page {
                                             Layout.fillWidth: true
                                             spacing: 6
                                             Label {
-                                                text: "Level"
+                                                text: qsTr("Level")
                                                 font.pixelSize: 10
                                                 font.weight: Font.DemiBold
                                                 color: AppleTheme.textSecondary
@@ -646,7 +646,7 @@ Page {
                                             AppleComboBox {
                                                 id: bondLevelCombo
                                                 Layout.fillWidth: true
-                                                model: ["Auto (Default)", "Encryption (Just Works)", "Encryption + MITM (Passkey)"]
+                                                model: [qsTr("Auto (Default)"), qsTr("Encryption (Just Works)"), qsTr("Encryption + MITM (Passkey)")]
                                                 currentIndex: bondSecurityLevel === "Encryption" ? 1
                                                             : (bondSecurityLevel === "EncryptionAndAuthentication" ? 2 : 0)
                                                 onActivated: {
@@ -662,13 +662,13 @@ Page {
                                             spacing: 6
                                             AppleCheckBox {
                                                 Layout.fillWidth: true
-                                                text: "Auto-accept Just Works"
+                                                text: qsTr("Auto-accept Just Works")
                                                 checked: autoAcceptJustWorks
                                                 onToggled: autoAcceptJustWorks = checked
                                             }
                                             AppleButton {
                                                 variant: "primary"
-                                                text: isPairingBusy ? "Bonding..." : "Bond Now"
+                                                text: isPairingBusy ? qsTr("Bonding...") : qsTr("Bond Now")
                                                 enabled: !isPairingBusy
                                                 onClicked: {
                                                     linkPopup.close()
@@ -691,11 +691,11 @@ Page {
                                             wrapMode: Text.WordWrap
                                             font.pixelSize: 10
                                             color: AppleTheme.textSecondary
-                                            text: "LTK stored in Windows. Delete bond if MCU firmware was reflashed."
+                                            text: qsTr("LTK stored in Windows. Delete bond if MCU firmware was reflashed.")
                                         }
                                         AppleButton {
                                             variant: "danger"
-                                            text: "Delete Bond"
+                                            text: qsTr("Delete Bond")
                                             enabled: !isPairingBusy
                                             onClicked: {
                                                 linkPopup.close()
@@ -714,7 +714,7 @@ Page {
                                 Layout.fillWidth: true
                                 spacing: 8
                                 Label {
-                                    text: "Auto-Reconnect on Link Loss"
+                                    text: qsTr("Auto-Reconnect on Link Loss")
                                     font.pixelSize: 11
                                     color: AppleTheme.textPrimary
                                     Layout.fillWidth: true
@@ -737,23 +737,23 @@ Page {
                     implicitWidth: 26
                     text: logHorizontal ? "⇅" : "⇄"
                     ToolTip.visible: hovered
-                    ToolTip.text: logHorizontal ? "Switch to Top/Bottom Layout" : "Switch to Left/Right Layout"
+                    ToolTip.text: logHorizontal ? qsTr("Switch to Top/Bottom Layout") : qsTr("Switch to Left/Right Layout")
                     onClicked: toggleLogOrientation()
                 }
 
                 AppleButton {
                     active: logVisible
                     text: logVisible
-                          ? "Log"
-                          : ("Log (" + (bleManager ? bleManager.sessionLogs.count : 0) + ")")
+                          ? qsTr("Log")
+                          : (qsTr("Log") + " (" + (bleManager ? bleManager.sessionLogs.count : 0) + ")")
                     ToolTip.visible: hovered
-                    ToolTip.text: logVisible ? "Collapse Session Log" : "Expand Session Log"
+                    ToolTip.text: logVisible ? qsTr("Collapse Session Log") : qsTr("Expand Session Log")
                     onClicked: setLogVisible(!logVisible)
                 }
 
                 AppleButton {
                     variant: (isConnectedOrReady || isBusy) ? "danger" : "primary"
-                    text: (isConnectedOrReady || isBusy) ? "Disconnect" : "Reconnect"
+                    text: (isConnectedOrReady || isBusy) ? qsTr("Disconnect") : qsTr("Reconnect")
                     onClicked: {
                         if (isConnectedOrReady || isBusy) bleManager.disconnectDevice()
                         else bleManager.reconnectDevice()

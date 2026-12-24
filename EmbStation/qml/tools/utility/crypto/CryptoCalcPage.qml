@@ -72,7 +72,7 @@ Page {
 
                 AppleSegmentedControl {
                     id: tabSeg
-                    model: ["Symmetric Cipher", "Hash & HMAC", "Base64 & Encoding"]
+                    model: [qsTr("Symmetric Cipher"), qsTr("Hash & HMAC"), qsTr("Base64 & Encoding")]
                     currentIndex: cryptoPage.activeTab
                     onCurrentIndexChanged: cryptoPage.activeTab = currentIndex
                 }
@@ -129,7 +129,7 @@ Page {
 
                             Row {
                                 spacing: 6
-                                Label { anchors.verticalCenter: parent.verticalCenter; text: "Algorithm"; font.pixelSize: 12; color: AppleTheme.textSecondary }
+                                Label { anchors.verticalCenter: parent.verticalCenter; text: qsTr("Algorithm"); font.pixelSize: 12; color: AppleTheme.textSecondary }
                                 AppleComboBox {
                                     id: algCombo
                                     width: 126
@@ -144,7 +144,7 @@ Page {
                             Row {
                                 visible: algCombo.currentText !== "AES-CMAC" && algCombo.currentText !== "XXTEA"
                                 spacing: 6
-                                Label { anchors.verticalCenter: parent.verticalCenter; text: "Mode"; font.pixelSize: 12; color: AppleTheme.textSecondary }
+                                Label { anchors.verticalCenter: parent.verticalCenter; text: qsTr("Mode"); font.pixelSize: 12; color: AppleTheme.textSecondary }
                                 AppleComboBox {
                                     id: modeCombo
                                     width: 86
@@ -155,7 +155,7 @@ Page {
                             Row {
                                 visible: algCombo.currentText !== "AES-CMAC" && algCombo.currentText !== "XXTEA" && modeCombo.currentText !== "CTR"
                                 spacing: 6
-                                Label { anchors.verticalCenter: parent.verticalCenter; text: "Padding"; font.pixelSize: 12; color: AppleTheme.textSecondary }
+                                Label { anchors.verticalCenter: parent.verticalCenter; text: qsTr("Padding"); font.pixelSize: 12; color: AppleTheme.textSecondary }
                                 AppleComboBox {
                                     id: padCombo
                                     width: 96
@@ -171,7 +171,7 @@ Page {
 
                             Label {
                                 Layout.preferredWidth: 58
-                                text: "Key"
+                                text: qsTr("Key")
                                 font.pixelSize: 12
                                 font.weight: Font.DemiBold
                                 color: AppleTheme.textSecondary
@@ -181,13 +181,13 @@ Page {
                                 Layout.fillWidth: true
                                 font.family: AppleTheme.fontMono
                                 text: "2B 7E 15 16 28 AE D2 A6 AB F7 15 88 09 CF 4F 3C"
-                                placeholderText: "Enter 16 / 24 / 32 byte key..."
+                                placeholderText: qsTr("Enter 16 / 24 / 32 byte key...")
                             }
                             AppleCheckBox { id: keyHexCheck; text: "HEX"; checked: true }
                             AppleButton {
                                 variant: "secondary"
                                 implicitHeight: 28
-                                text: "Random"
+                                text: qsTr("Random")
                                 onClicked: {
                                     if (!cryptoCalc) return
                                     var len = algCombo.currentText === "AES-256" ? 32 : (algCombo.currentText === "AES-192" ? 24 : 16)
@@ -222,13 +222,13 @@ Page {
                             AppleButton {
                                 variant: "secondary"
                                 implicitHeight: 28
-                                text: "Zero"
+                                text: qsTr("Zero")
                                 onClicked: { ivHexCheck.checked = true; ivField.text = "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00" }
                             }
                             AppleButton {
                                 variant: "secondary"
                                 implicitHeight: 28
-                                text: "Random"
+                                text: qsTr("Random")
                                 onClicked: { ivHexCheck.checked = true; ivField.text = cryptoCalc.generateRandomHex(16) }
                             }
                         }
@@ -240,8 +240,8 @@ Page {
 
                             Label {
                                 text: (cryptoCalc && cryptoCalc.cipherFileName !== "")
-                                      ? ("File: " + cryptoCalc.cipherFileName + "  (" + cryptoCalc.cipherFileSizeText + ")")
-                                      : "Input Data (or drag & drop a file here)"
+                                      ? (qsTr("File") + ": " + cryptoCalc.cipherFileName + "  (" + cryptoCalc.cipherFileSizeText + ")")
+                                      : qsTr("Input Data (or drag & drop a file here)")
                                 font.pixelSize: 12
                                 font.weight: Font.DemiBold
                                 color: (cryptoCalc && cryptoCalc.cipherFileName !== "") ? AppleTheme.accent : AppleTheme.textSecondary
@@ -252,14 +252,14 @@ Page {
                             AppleCheckBox {
                                 id: cipherInputHex
                                 visible: !cryptoCalc || cryptoCalc.cipherFileName === ""
-                                text: "HEX Input"
+                                text: qsTr("HEX Input")
                                 checked: true
                             }
 
                             AppleButton {
                                 variant: "secondary"
                                 implicitHeight: 28
-                                text: "Choose File..."
+                                text: qsTr("Choose File...")
                                 onClicked: if (cryptoCalc) cryptoCalc.pickCipherFile()
                             }
 
@@ -267,7 +267,7 @@ Page {
                                 visible: cryptoCalc && cryptoCalc.cipherFileName !== ""
                                 variant: "secondary"
                                 implicitHeight: 28
-                                text: "Back to Text"
+                                text: qsTr("Back to Text")
                                 onClicked: if (cryptoCalc) cryptoCalc.clearCipherFile()
                             }
                         }
@@ -288,14 +288,14 @@ Page {
 
                                 AppleSegmentedControl {
                                     id: cipherRangeSeg
-                                    model: ["Full File", "Byte Range"]
+                                    model: [qsTr("Full File"), qsTr("Byte Range")]
                                     currentIndex: 0
                                 }
 
                                 Row {
                                     visible: cipherRangeSeg.currentIndex === 1
                                     spacing: 6
-                                    Label { anchors.verticalCenter: parent.verticalCenter; text: "Start"; font.pixelSize: 11; color: AppleTheme.textSecondary }
+                                    Label { anchors.verticalCenter: parent.verticalCenter; text: qsTr("Start"); font.pixelSize: 11; color: AppleTheme.textSecondary }
                                     AppleTextField {
                                         id: cipherStartField
                                         width: 108
@@ -310,7 +310,7 @@ Page {
                                 AppleSegmentedControl {
                                     id: cipherEndModeSeg
                                     visible: cipherRangeSeg.currentIndex === 1
-                                    model: ["Length", "End (excl)"]
+                                    model: [qsTr("Length"), qsTr("End (excl)")]
                                     currentIndex: 0
                                 }
 
@@ -374,7 +374,7 @@ Page {
 
                             AppleButton {
                                 variant: "primary"
-                                text: algCombo.currentText === "AES-CMAC" ? "Compute CMAC" : "Encrypt"
+                                text: algCombo.currentText === "AES-CMAC" ? qsTr("Compute CMAC") : qsTr("Encrypt")
                                 onClicked: if (cryptoCalc) cryptoCalc.runCipher(
                                     true, algCombo.currentText, modeCombo.currentText, padCombo.currentText,
                                     cipherInputArea.text, cipherInputHex.checked,
@@ -387,7 +387,7 @@ Page {
                             AppleButton {
                                 visible: algCombo.currentText !== "AES-CMAC"
                                 variant: "tinted"
-                                text: "Decrypt"
+                                text: qsTr("Decrypt")
                                 onClicked: if (cryptoCalc) cryptoCalc.runCipher(
                                     false, algCombo.currentText, modeCombo.currentText, padCombo.currentText,
                                     cipherInputArea.text, cipherInputHex.checked,
@@ -399,7 +399,7 @@ Page {
                             }
                             AppleButton {
                                 variant: "secondary"
-                                text: "Output → Input"
+                                text: qsTr("Output → Input")
                                 enabled: cryptoCalc && cryptoCalc.cipherOutputHex !== "" && !cryptoCalc.cipherOutputTruncated
                                 onClicked: {
                                     cryptoCalc.clearCipherFile()
@@ -409,14 +409,14 @@ Page {
                             }
                             AppleButton {
                                 variant: "secondary"
-                                text: "Save File..."
+                                text: qsTr("Save File...")
                                 enabled: cryptoCalc && cryptoCalc.cipherOutputBytes > 0
                                 onClicked: if (cryptoCalc) cryptoCalc.saveCipherOutputToFile()
                             }
                             AppleBadge {
                                 visible: cryptoCalc && cryptoCalc.cipherOutputBytes > 0
                                 tone: "neutral"
-                                text: (cryptoCalc ? cryptoCalc.cipherOutputBytes : 0) + " bytes"
+                                text: (cryptoCalc ? cryptoCalc.cipherOutputBytes : 0) + " " + qsTr("bytes")
                             }
                         }
                     }
@@ -434,7 +434,7 @@ Page {
                         spacing: 10
 
                         Label {
-                            text: "RESULT"
+                            text: qsTr("RESULT")
                             font.pixelSize: 10
                             font.weight: Font.DemiBold
                             font.letterSpacing: 0.8
@@ -454,7 +454,7 @@ Page {
                             AppleButton {
                                 variant: "secondary"
                                 implicitHeight: 28
-                                text: "Copy"
+                                text: qsTr("Copy")
                                 enabled: cryptoCalc && cryptoCalc.cipherOutputHex !== ""
                                 onClicked: if (cryptoCalc) cryptoCalc.copyText(cryptoCalc.cipherOutputHex)
                             }
@@ -473,7 +473,7 @@ Page {
                             AppleButton {
                                 variant: "secondary"
                                 implicitHeight: 28
-                                text: "Copy"
+                                text: qsTr("Copy")
                                 enabled: cryptoCalc && cryptoCalc.cipherOutputBase64 !== ""
                                 onClicked: if (cryptoCalc) cryptoCalc.copyText(cryptoCalc.cipherOutputBase64)
                             }
@@ -492,7 +492,7 @@ Page {
                             AppleButton {
                                 variant: "secondary"
                                 implicitHeight: 28
-                                text: "Copy"
+                                text: qsTr("Copy")
                                 enabled: cryptoCalc && cryptoCalc.cipherOutputUtf8 !== ""
                                 onClicked: if (cryptoCalc) cryptoCalc.copyText(cryptoCalc.cipherOutputUtf8)
                             }
@@ -547,8 +547,8 @@ Page {
 
                             Label {
                                 text: (cryptoCalc && cryptoCalc.hashedFileName !== "")
-                                      ? ("File: " + cryptoCalc.hashedFileName + "  (" + cryptoCalc.hashedFileSizeText + ")")
-                                      : "Input Data (or drag & drop any file here)"
+                                      ? (qsTr("File") + ": " + cryptoCalc.hashedFileName + "  (" + cryptoCalc.hashedFileSizeText + ")")
+                                      : qsTr("Input Data (or drag & drop any file here)")
                                 font.pixelSize: 12
                                 font.weight: Font.DemiBold
                                 color: (cryptoCalc && cryptoCalc.hashedFileName !== "") ? AppleTheme.accent : AppleTheme.textSecondary
@@ -566,7 +566,7 @@ Page {
                             AppleButton {
                                 variant: "secondary"
                                 implicitHeight: 28
-                                text: "Choose File..."
+                                text: qsTr("Choose File...")
                                 onClicked: if (cryptoCalc) cryptoCalc.pickAndHashFile(
                                     hashRangeSeg.currentIndex === 1,
                                     hashStartField.text, hashEndOrLenField.text,
@@ -579,7 +579,7 @@ Page {
                                 visible: cryptoCalc && cryptoCalc.hashedFileName !== ""
                                 variant: "secondary"
                                 implicitHeight: 28
-                                text: "Back to Text"
+                                text: qsTr("Back to Text")
                                 onClicked: { if (cryptoCalc) cryptoCalc.clearFileHash(); refreshHashes() }
                             }
                         }
@@ -600,7 +600,7 @@ Page {
 
                                 AppleSegmentedControl {
                                     id: hashRangeSeg
-                                    model: ["Full File", "Byte Range"]
+                                    model: [qsTr("Full File"), qsTr("Byte Range")]
                                     currentIndex: 0
                                     onCurrentIndexChanged: refreshHashes()
                                 }
@@ -608,7 +608,7 @@ Page {
                                 Row {
                                     visible: hashRangeSeg.currentIndex === 1
                                     spacing: 6
-                                    Label { anchors.verticalCenter: parent.verticalCenter; text: "Start"; font.pixelSize: 11; color: AppleTheme.textSecondary }
+                                    Label { anchors.verticalCenter: parent.verticalCenter; text: qsTr("Start"); font.pixelSize: 11; color: AppleTheme.textSecondary }
                                     AppleTextField {
                                         id: hashStartField
                                         width: 108
@@ -625,7 +625,7 @@ Page {
                                 AppleSegmentedControl {
                                     id: hashEndModeSeg
                                     visible: hashRangeSeg.currentIndex === 1
-                                    model: ["Length", "End (excl)"]
+                                    model: [qsTr("Length"), qsTr("End (excl)")]
                                     currentIndex: 0
                                     onCurrentIndexChanged: refreshHashes()
                                 }
@@ -647,7 +647,7 @@ Page {
                                     visible: hashRangeSeg.currentIndex === 1
                                     variant: "primary"
                                     implicitHeight: 28
-                                    text: "Compute"
+                                    text: qsTr("Compute")
                                     onClicked: refreshHashes()
                                 }
 
@@ -695,12 +695,12 @@ Page {
                         RowLayout {
                             Layout.fillWidth: true
                             spacing: 8
-                            Label { Layout.preferredWidth: 74; text: "HMAC Key"; font.pixelSize: 12; color: AppleTheme.textSecondary }
+                            Label { Layout.preferredWidth: 74; text: qsTr("HMAC Key"); font.pixelSize: 12; color: AppleTheme.textSecondary }
                             AppleTextField {
                                 id: hmacKeyField
                                 Layout.fillWidth: true
                                 font.family: AppleTheme.fontMono
-                                placeholderText: "Optional secret key for HMAC-MD5 / SHA1 / SHA256 / SHA512..."
+                                placeholderText: qsTr("Optional secret key for HMAC-MD5 / SHA1 / SHA256 / SHA512...")
                                 onTextChanged: refreshHashes()
                             }
                             AppleCheckBox { id: hmacKeyHex; text: "HEX"; onToggled: refreshHashes() }
@@ -709,18 +709,18 @@ Page {
                         RowLayout {
                             Layout.fillWidth: true
                             spacing: 8
-                            Label { Layout.preferredWidth: 74; text: "Verify Hash"; font.pixelSize: 12; color: AppleTheme.textSecondary }
+                            Label { Layout.preferredWidth: 74; text: qsTr("Verify Hash"); font.pixelSize: 12; color: AppleTheme.textSecondary }
                             AppleTextField {
                                 id: verifyHashField
                                 Layout.fillWidth: true
                                 font.family: AppleTheme.fontMono
-                                placeholderText: "Paste expected digest to verify match..."
+                                placeholderText: qsTr("Paste expected digest to verify match...")
                             }
                             AppleBadge {
                                 readonly property int matchState: expectedHashMatches(cryptoCalc ? cryptoCalc.hashResults : null)
                                 visible: matchState !== 0
                                 tone: matchState === 1 ? "success" : "danger"
-                                text: matchState === 1 ? "✓ MATCH" : "✕ MISMATCH"
+                                text: matchState === 1 ? qsTr("✓ MATCH") : qsTr("✕ MISMATCH")
                             }
                         }
                     }
@@ -776,7 +776,7 @@ Page {
                                 AppleButton {
                                     variant: "secondary"
                                     implicitHeight: 26
-                                    text: "Copy"
+                                    text: qsTr("Copy")
                                     enabled: val !== ""
                                     onClicked: if (cryptoCalc) cryptoCalc.copyText(val)
                                 }
@@ -809,7 +809,7 @@ Page {
                         RowLayout {
                             Layout.fillWidth: true
                             spacing: 8
-                            Label { text: "Source Format"; font.pixelSize: 12; color: AppleTheme.textSecondary }
+                            Label { text: qsTr("Source Format"); font.pixelSize: 12; color: AppleTheme.textSecondary }
                             AppleComboBox {
                                 id: encSrcFormat
                                 Layout.preferredWidth: 120
@@ -819,7 +819,7 @@ Page {
                             Item { Layout.fillWidth: true }
                             AppleBadge {
                                 tone: encodingResult.ok ? "neutral" : "danger"
-                                text: encodingResult.ok ? ((encodingResult.byteCount || 0) + " bytes") : (encodingResult.error || "Invalid")
+                                text: encodingResult.ok ? ((encodingResult.byteCount || 0) + " " + qsTr("bytes")) : (encodingResult.error || qsTr("Invalid"))
                             }
                         }
 
@@ -870,7 +870,7 @@ Page {
                                 AppleButton {
                                     variant: "secondary"
                                     implicitHeight: 26
-                                    text: "Copy"
+                                    text: qsTr("Copy")
                                     enabled: !!(encodingResult && encodingResult[modelData.key])
                                     onClicked: if (cryptoCalc) cryptoCalc.copyText(String(encodingResult[modelData.key]))
                                 }

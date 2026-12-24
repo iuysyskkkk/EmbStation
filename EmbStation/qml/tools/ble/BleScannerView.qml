@@ -81,9 +81,9 @@ Item {
     readonly property string compactFilterLabel: {
         var parts = []
         if (localFilter.dataFilter !== "") parts.push("HEX")
-        if (localFilter.connectableOnly) parts.push("Conn")
-        if (localFilter.bondedOnly) parts.push("Bonded")
-        return parts.length > 0 ? ("Filter · " + parts.join(" ") + " ▾") : "Filter ▾"
+        if (localFilter.connectableOnly) parts.push(qsTr("Conn"))
+        if (localFilter.bondedOnly) parts.push(qsTr("Bonded"))
+        return parts.length > 0 ? (qsTr("Filter") + " · " + parts.join(" ") + " ▾") : qsTr("Filter ▾")
     }
 
     function applyFilter() {
@@ -180,7 +180,7 @@ Item {
                 AppleSegmentedControl {
                     id: bleMainTabs
                     visible: typeof bleapp !== "undefined" && bleapp && bleapp.pairingSupported
-                    model: ["Scanner", "Bonded (" + scannerView.bondedTotalCount + ")"]
+                    model: [qsTr("Scanner"), qsTr("Bonded") + " (" + scannerView.bondedTotalCount + ")"]
                     currentIndex: scannerView.activeTab
                     onSelected: function(idx) {
                         scannerView.activeTab = idx
@@ -200,12 +200,12 @@ Item {
                 // ── Shared Scan Control (works in both Scanner & Bonded tabs to check live RSSI/In-Range) ──
                 AppleButton {
                     variant: (bleManager && bleManager.isScanning) ? "danger" : "primary"
-                    text: (bleManager && bleManager.isScanning) ? "Stop Scan" : "Start Scan"
+                    text: (bleManager && bleManager.isScanning) ? qsTr("Stop Scan") : qsTr("Start Scan")
                     Layout.preferredWidth: 94
                     ToolTip.visible: hovered
                     ToolTip.text: scannerView.activeTab === 1
-                                  ? "Scan BLE advertisements to check which bonded devices are online & update live RSSI"
-                                  : "Start / Stop active WinRT BLE scanning"
+                                  ? qsTr("Scan BLE advertisements to check which bonded devices are online & update live RSSI")
+                                  : qsTr("Start / Stop active WinRT BLE scanning")
                     onClicked: bleManager.toggleScan()
                 }
 
@@ -221,7 +221,7 @@ Item {
                     visible: scannerView.activeTab === 0
                     Layout.fillWidth: true
                     Layout.minimumWidth: 120
-                    placeholderText: "Name, MAC, or vendor..."
+                    placeholderText: qsTr("Name, MAC, or vendor...")
                     text: localFilter.nameFilter
                     onTextChanged: {
                         localFilter = Object.assign({}, localFilter, { nameFilter: text })
@@ -271,7 +271,7 @@ Item {
                     font.pixelSize: 11
                     text: scannerView.compactFilterLabel
                     ToolTip.visible: hovered && !bleFilterPopup.visible
-                    ToolTip.text: "Raw Adv Data / UUID HEX filter & connectable/bonded toggles"
+                    ToolTip.text: qsTr("Raw Adv Data / UUID HEX filter & connectable/bonded toggles")
                     onClicked: bleFilterPopup.open()
 
                     Popup {
@@ -295,7 +295,7 @@ Item {
                             RowLayout {
                                 Layout.fillWidth: true
                                 Label {
-                                    text: "More Filters"
+                                    text: qsTr("More Filters")
                                     font.family: AppleTheme.fontDisplay
                                     font.pixelSize: 13
                                     font.weight: Font.DemiBold
@@ -307,7 +307,7 @@ Item {
                                     variant: "ghost"
                                     implicitHeight: 24
                                     font.pixelSize: 11
-                                    text: "Reset All"
+                                    text: qsTr("Reset All")
                                     onClicked: resetAllFilters()
                                 }
                             }
@@ -317,7 +317,7 @@ Item {
                                 id: quickDataField
                                 Layout.fillWidth: true
                                 font.family: AppleTheme.fontMono
-                                placeholderText: "Adv Data / UUID (HEX), e.g. FFFF or 180D..."
+                                placeholderText: qsTr("Adv Data / UUID (HEX), e.g. FFFF or 180D...")
                                 text: localFilter.dataFilter
                                 onTextChanged: {
                                     localFilter = Object.assign({}, localFilter, { dataFilter: text })
@@ -326,7 +326,7 @@ Item {
                             }
 
                             AppleCheckBox {
-                                text: "Connectable devices only"
+                                text: qsTr("Connectable devices only")
                                 checked: localFilter.connectableOnly
                                 onToggled: {
                                     localFilter = Object.assign({}, localFilter, { connectableOnly: checked })
@@ -335,7 +335,7 @@ Item {
                             }
 
                             AppleCheckBox {
-                                text: "Bonded devices only"
+                                text: qsTr("Bonded devices only")
                                 checked: localFilter.bondedOnly
                                 onToggled: {
                                     localFilter = Object.assign({}, localFilter, { bondedOnly: checked })
@@ -348,7 +348,7 @@ Item {
 
                 Label {
                     visible: scannerView.activeTab === 0
-                    text: "Sort"
+                    text: qsTr("Sort")
                     font.pixelSize: 11
                     color: AppleTheme.textSecondary
                 }
@@ -356,9 +356,9 @@ Item {
                 AppleComboBox {
                     visible: scannerView.activeTab === 0
                     Layout.preferredWidth: 128
-                    model: ["RSSI Strongest", "Name A–Z", "Interval"]
+                    model: [qsTr("RSSI Strongest"), qsTr("Name A–Z"), qsTr("Interval")]
                     ToolTip.visible: hovered && !popup.visible
-                    ToolTip.text: "Sort scanned BLE devices"
+                    ToolTip.text: qsTr("Sort scanned BLE devices")
                     onActivated: {
                         if (currentIndex === 0) sortMode = "RSSI_DESC"
                         else if (currentIndex === 1) sortMode = "NAME_ASC"
@@ -372,7 +372,7 @@ Item {
                     variant: "secondary"
                     implicitHeight: AppleTheme.controlHeight
                     font.pixelSize: 11
-                    text: "Export ▾"
+                    text: qsTr("Export ▾")
                     enabled: sortedDeviceModel.count > 0
                     onClicked: scanExpPopup.open()
 
@@ -393,8 +393,8 @@ Item {
                             spacing: 3
                             Repeater {
                                 model: [
-                                    { label: "Export CSV…", fmt: "CSV" },
-                                    { label: "Export JSON…", fmt: "JSON" }
+                                    { label: qsTr("Export CSV…"), fmt: "CSV" },
+                                    { label: qsTr("Export JSON…"), fmt: "JSON" }
                                 ]
                                 delegate: Rectangle {
                                     Layout.fillWidth: true
@@ -429,7 +429,7 @@ Item {
                 AppleTextField {
                     visible: scannerView.activeTab === 1
                     Layout.fillWidth: true
-                    placeholderText: "Filter bonded devices by name or MAC address..."
+                    placeholderText: qsTr("Filter bonded devices by name or MAC address...")
                     text: scannerView.bondedSearchText
                     onTextChanged: scannerView.bondedSearchText = text
                 }
@@ -437,10 +437,10 @@ Item {
                 AppleButton {
                     visible: scannerView.activeTab === 1
                     variant: "secondary"
-                    text: "Refresh Bonds"
+                    text: qsTr("Refresh Bonds")
                     enabled: !(typeof bleapp !== "undefined" && bleapp && bleapp.pairingBusy)
                     ToolTip.visible: hovered
-                    ToolTip.text: "Reload paired/bonded BLE devices stored in Windows OS"
+                    ToolTip.text: qsTr("Reload paired/bonded BLE devices stored in Windows OS")
                     onClicked: {
                         scannerView.confirmUnbondAddress = ""
                         if (bleManager) bleManager.refreshBondStatus("")
@@ -458,12 +458,12 @@ Item {
 
             Label {
                 text: scannerView.activeTab === 0
-                      ? (sortedDeviceModel.count + " device(s)"
+                      ? (sortedDeviceModel.count + " " + qsTr("device(s)")
                          + (bleManager && bleManager.allDevices.length !== sortedDeviceModel.count
-                            ? (" of " + bleManager.allDevices.length) : ""))
-                      : (scannerView.filteredBondedDevices.length + " bonded device(s)"
+                            ? (" / " + bleManager.allDevices.length) : ""))
+                      : (scannerView.filteredBondedDevices.length + " " + qsTr("bonded device(s)")
                          + (scannerView.bondedTotalCount !== scannerView.filteredBondedDevices.length
-                            ? (" of " + scannerView.bondedTotalCount) : ""))
+                            ? (" / " + scannerView.bondedTotalCount) : ""))
                 font.pixelSize: 12
                 font.weight: Font.DemiBold
                 color: AppleTheme.textSecondary
@@ -474,7 +474,7 @@ Item {
                 variant: "ghost"
                 implicitHeight: 22
                 font.pixelSize: 11
-                text: "Reset Filters"
+                text: qsTr("Reset Filters")
                 onClicked: resetAllFilters()
             }
 
@@ -483,7 +483,7 @@ Item {
                 variant: "ghost"
                 implicitHeight: 22
                 font.pixelSize: 11
-                text: "Clear Search"
+                text: qsTr("Clear Search")
                 onClicked: scannerView.bondedSearchText = ""
             }
 
@@ -555,8 +555,8 @@ Item {
                 Label {
                     Layout.alignment: Qt.AlignHCenter
                     text: (bleManager && bleManager.isScanning)
-                          ? "Scanning for peripherals..."
-                          : (hasActiveQuickFilter ? "No devices match current filters" : "No Bluetooth LE devices yet")
+                          ? qsTr("Scanning for peripherals...")
+                          : (hasActiveQuickFilter ? qsTr("No devices match current filters") : qsTr("No Bluetooth LE devices yet"))
                     font.family: AppleTheme.fontDisplay
                     font.pixelSize: 16
                     font.weight: Font.DemiBold
@@ -565,8 +565,8 @@ Item {
                 Label {
                     Layout.alignment: Qt.AlignHCenter
                     text: hasActiveQuickFilter
-                          ? "Try lowering the RSSI threshold or clearing search filters."
-                          : "Click Start Scan above to discover nearby BLE devices."
+                          ? qsTr("Try lowering the RSSI threshold or clearing search filters.")
+                          : qsTr("Click Start Scan above to discover nearby BLE devices.")
                     font.pixelSize: 12
                     color: AppleTheme.textSecondary
                 }
@@ -641,7 +641,7 @@ Item {
 
                             Label {
                                 readonly property bool isUnnamed: dev.name === "" || dev.name === "N/A"
-                                text: isUnnamed ? "Unnamed BLE Device" : dev.name
+                                text: isUnnamed ? qsTr("Unnamed BLE Device") : dev.name
                                 font.family: AppleTheme.fontDisplay
                                 font.pixelSize: 14
                                 font.weight: Font.DemiBold
@@ -651,7 +651,7 @@ Item {
 
                             AppleBadge {
                                 tone: "success"
-                                text: "Bonded"
+                                text: qsTr("Bonded")
                                 implicitHeight: 19
                             }
 
@@ -665,7 +665,7 @@ Item {
                             AppleBadge {
                                 visible: !!dev.inRange
                                 tone: "neutral"
-                                text: "In Range · " + dev.liveRssi + " dBm"
+                                text: qsTr("In Range") + " · " + dev.liveRssi + " dBm"
                                 implicitHeight: 19
                             }
 
@@ -684,7 +684,7 @@ Item {
                                 variant: "ghost"
                                 implicitHeight: 20
                                 font.pixelSize: 10
-                                text: "Copy"
+                                text: qsTr("Copy")
                                 onClicked: if (bleManager) bleManager.copyText(dev.address)
                             }
                         }
@@ -697,7 +697,7 @@ Item {
                         AppleButton {
                             visible: !isConfirmingDelete
                             variant: "primary"
-                            text: "Connect"
+                            text: qsTr("Connect")
                             enabled: !isPairingBusy
                             onClicked: scannerView.deviceConnectRequested({
                                 name: dev.name,
@@ -712,17 +712,17 @@ Item {
                         AppleButton {
                             visible: !isConfirmingDelete
                             variant: "secondary"
-                            text: "Delete Bond"
+                            text: qsTr("Delete Bond")
                             enabled: !isPairingBusy
                             ToolTip.visible: hovered
-                            ToolTip.text: "Unpair and remove LTK bond keys from Windows"
+                            ToolTip.text: qsTr("Unpair and remove LTK bond keys from Windows")
                             onClicked: scannerView.confirmUnbondAddress = dev.address
                         }
 
                         AppleButton {
                             visible: isConfirmingDelete
                             variant: "danger"
-                            text: "Confirm Delete"
+                            text: qsTr("Confirm Delete")
                             enabled: !isPairingBusy
                             onClicked: {
                                 scannerView.confirmUnbondAddress = ""
@@ -733,7 +733,7 @@ Item {
                         AppleButton {
                             visible: isConfirmingDelete
                             variant: "secondary"
-                            text: "Cancel"
+                            text: qsTr("Cancel")
                             onClicked: scannerView.confirmUnbondAddress = ""
                         }
                     }
@@ -747,8 +747,8 @@ Item {
                 Label {
                     Layout.alignment: Qt.AlignHCenter
                     text: scannerView.bondedSearchText !== ""
-                          ? "No bonded devices match your search"
-                          : "No bonded BLE devices in Windows"
+                          ? qsTr("No bonded devices match your search")
+                          : qsTr("No bonded BLE devices in Windows")
                     font.family: AppleTheme.fontDisplay
                     font.pixelSize: 16
                     font.weight: Font.DemiBold
@@ -757,8 +757,8 @@ Item {
                 Label {
                     Layout.alignment: Qt.AlignHCenter
                     text: scannerView.bondedSearchText !== ""
-                          ? "Try clearing the search box above."
-                          : "Switch to Scanner to bond with a BLE peripheral, or click Refresh."
+                          ? qsTr("Try clearing the search box above.")
+                          : qsTr("Switch to Scanner to bond with a BLE peripheral, or click Refresh.")
                     font.pixelSize: 12
                     color: AppleTheme.textSecondary
                 }

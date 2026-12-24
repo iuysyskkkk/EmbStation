@@ -152,14 +152,14 @@ AppleCard {
                         AppleBadge {
                             visible: bonded
                             tone: "success"
-                            text: "Bonded"
+                            text: qsTr("Bonded")
                             implicitHeight: 19
                         }
 
                         Item { Layout.fillWidth: true }
 
                         Label {
-                            text: expanded ? "Hide Adv ▴" : "Adv Details ▾"
+                            text: expanded ? qsTr("Hide Adv ▴") : qsTr("Adv Details ▾")
                             font.pixelSize: 10
                             font.weight: Font.Medium
                             color: expanded ? AppleTheme.accent : AppleTheme.textTertiary
@@ -182,7 +182,7 @@ AppleCard {
                             color: AppleTheme.textTertiary
                         }
                         Label {
-                            text: connectable ? "Connectable" : "Non-connectable"
+                            text: connectable ? qsTr("Connectable") : qsTr("Non-connectable")
                             font.pixelSize: 10
                             font.weight: Font.Medium
                             color: connectable ? AppleTheme.success : AppleTheme.textTertiary
@@ -231,19 +231,19 @@ AppleCard {
                 Layout.alignment: Qt.AlignVCenter
                 text: favorite ? "★" : "☆"
                 ToolTip.visible: hovered
-                ToolTip.text: favorite ? "Unpin device" : "Pin device to top"
+                ToolTip.text: favorite ? qsTr("Unpin device") : qsTr("Pin device to top")
                 onClicked: card.toggleFavoriteClicked()
             }
 
             AppleButton {
                 variant: "primary"
-                text: "Connect"
+                text: qsTr("Connect")
                 enabled: connectable
                 Layout.alignment: Qt.AlignVCenter
                 onClicked: card.connectClicked()
             }
 
-            // nRF Connect-style device overflow menu (Bond / Delete Bond / Copy MAC)
+            // Device overflow menu (Bond / Delete Bond / Copy MAC)
             AppleButton {
                 id: cardMoreBtn
                 visible: typeof bleapp !== "undefined" && bleapp && bleapp.pairingSupported
@@ -255,7 +255,7 @@ AppleCard {
                 text: "⋮"
                 font.pixelSize: 14
                 ToolTip.visible: hovered && !cardMorePopup.visible
-                ToolTip.text: "Bond / Unbond & device actions"
+                ToolTip.text: qsTr("Bond / Unbond & device actions")
                 onClicked: cardMorePopup.open()
 
                 Popup {
@@ -276,13 +276,13 @@ AppleCard {
                         Repeater {
                             model: card.bonded
                                    ? [
-                                       { key: "unbond", label: "Delete Bond (Unpair)", danger: true },
-                                       { key: "copy",   label: "Copy MAC Address",     danger: false }
+                                       { key: "unbond", label: qsTr("Delete Bond (Unpair)"), danger: true },
+                                       { key: "copy",   label: qsTr("Copy MAC Address"),     danger: false }
                                      ]
                                    : [
-                                       { key: "bond_auto", label: "Bond (Auto)",            danger: false },
-                                       { key: "bond_mitm", label: "Bond (MITM / Passkey)",  danger: false },
-                                       { key: "copy",      label: "Copy MAC Address",       danger: false }
+                                       { key: "bond_auto", label: qsTr("Bond (Auto)"),            danger: false },
+                                       { key: "bond_mitm", label: qsTr("Bond (MITM / Passkey)"),  danger: false },
+                                       { key: "copy",      label: qsTr("Copy MAC Address"),       danger: false }
                                      ]
                             delegate: Rectangle {
                                 Layout.fillWidth: true
@@ -341,7 +341,7 @@ AppleCard {
                     spacing: 8
 
                     Label {
-                        text: "Advertising Data (" + (card.adRecords ? card.adRecords.length : 0) + " AD records)"
+                        text: qsTr("Advertising Data") + " (" + (card.adRecords ? card.adRecords.length : 0) + " " + qsTr("AD records") + ")"
                               + (card.txPower !== "" ? ("  ·  Tx Power: " + card.txPower) : "")
                         font.family: AppleTheme.fontSans
                         font.pixelSize: 11
@@ -357,7 +357,7 @@ AppleCard {
                         active: card.showRawView
                         text: "RAW"
                         ToolTip.visible: hovered
-                        ToolTip.text: "Toggle raw BLE advertising bytes table (Len / Type / Value)"
+                        ToolTip.text: qsTr("Toggle raw BLE advertising bytes table (Len / Type / Value)")
                         onClicked: card.showRawView = !card.showRawView
                     }
 
@@ -365,7 +365,7 @@ AppleCard {
                         variant: "secondary"
                         implicitHeight: 24
                         font.pixelSize: 10
-                        text: "Copy RAW"
+                        text: qsTr("Copy RAW")
                         enabled: card.rawAdvHex !== ""
                         onClicked: card.copyRawClicked(card.rawAdvHex)
                     }
@@ -374,7 +374,7 @@ AppleCard {
                         variant: "ghost"
                         implicitHeight: 24
                         font.pixelSize: 10
-                        text: "Copy MAC"
+                        text: qsTr("Copy MAC")
                         onClicked: card.copyAddressClicked()
                     }
                 }
@@ -439,7 +439,7 @@ AppleCard {
                         visible: !card.adRecords || card.adRecords.length === 0
                         font.pixelSize: 11
                         color: AppleTheme.textTertiary
-                        text: "No advertising AD sections received yet (device may be broadcasting minimal/empty payload)."
+                        text: qsTr("No advertising AD sections received yet (device may be broadcasting minimal/empty payload).")
                     }
                 }
 

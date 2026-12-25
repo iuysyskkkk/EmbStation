@@ -53,6 +53,7 @@ class JLinkSessionHub : public QObject
     Q_PROPERTY(QVariantList upChannelsInfo READ upChannelsInfo NOTIFY rttChannelsChanged)
     Q_PROPERTY(QVariantList downChannelsInfo READ downChannelsInfo NOTIFY rttChannelsChanged)
     Q_PROPERTY(QString rttSummaryText READ rttSummaryText NOTIFY rttChannelsChanged)
+    Q_PROPERTY(bool autoReconnect READ autoReconnect WRITE setAutoReconnect NOTIFY autoReconnectChanged)
 public:
     struct SubscriptionCallbacks {
         std::function<void(const QByteArray &)> onBytes;
@@ -86,6 +87,7 @@ signals:
     void recentConfigsChanged();
     void sessionStateChanged();
     void rttChannelsChanged();
+    void autoReconnectChanged();
 
 public:
 
@@ -114,6 +116,9 @@ public:
     QVariantList downChannelsInfo() const;
     QString rttSummaryText() const;
     Q_INVOKABLE void refreshRttChannels();
+
+    bool autoReconnect() const { return m_autoReconnect.load(std::memory_order_acquire); }
+    void setAutoReconnect(bool enabled);
 
     // Test / loopback helper: routes bytes to all subscribers listening on upChannel
     void dispatchUpChannelBytes(int upChannel, const QByteArray &data);
@@ -159,6 +164,7 @@ private:
     std::atomic<bool> m_stop{ false };
     std::atomic<bool> m_connected{ false };
     std::atomic<bool> m_refreshChannelsRequested{ false };
+    std::atomic<bool> m_autoReconnect{ false };
     std::atomic<uint16_t> m_activeUpMask{ 0 };
     std::atomic<uint64_t> m_subVersion{ 0 };
     std::atomic<bool> m_txPending{ false };

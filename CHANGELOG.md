@@ -2,6 +2,13 @@
 
 All notable changes to **EmbStation (Embedded Workstation)** are documented in this file.
 
+## [v4.10.1] - 2026-12-25
+
+### Bug Fixes & Improvements
+- **Non-Preemptive J-Link RTT Disconnect (`JLinkSessionHub`, `JLinkRttConfigBar`)**:
+  - Made J-Link RTT auto-reattach opt-in via a persistent `Auto-Reconnect J-Link on disconnect` checkbox in the shared J-Link RTT config bar (**default OFF**).
+  - When OFF, any RTT read error / disconnect immediately stops RTT, calls `JLINKARM_Close()` to release the probe without calling `JLINKARM_Connect()`, and notifies the user — eliminating debugger/flasher preemption when switching to Ozone, Keil, or J-Flash.
+
 ## [v4.10.0] - 2026-12-25
 
 ### Large-File Utilities, Memory Ceilings & Runtime Hardening (Sprint 4)

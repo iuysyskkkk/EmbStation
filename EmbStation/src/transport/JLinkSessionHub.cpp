@@ -154,6 +154,21 @@ JLinkSessionHub::JLinkSessionHub(QObject *parent)
     : QObject(parent)
 {
     loadRecentConfigsFromSettings();
+    QSettings s;
+    s.beginGroup(QStringLiteral("JLinkHub"));
+    m_autoReconnect.store(s.value(QStringLiteral("autoReconnect"), false).toBool(), std::memory_order_release);
+    s.endGroup();
+}
+
+void JLinkSessionHub::setAutoReconnect(bool enabled)
+{
+    if (m_autoReconnect.exchange(enabled, std::memory_order_acq_rel) == enabled)
+        return;
+    QSettings s;
+    s.beginGroup(QStringLiteral("JLinkHub"));
+    s.setValue(QStringLiteral("autoReconnect"), enabled);
+    s.endGroup();
+    emit autoReconnectChanged();
 }
 
 JLinkSessionHub::~JLinkSessionHub()
@@ -1095,12 +1110,22 @@ void JLinkSessionHub::runWorker()
             }
         }
         if (readFailed) {
-            // Tolerate brief J-Link bus hiccups when Ozone attaches/detaches, downloads, or resets the MCU
+            if (!m_autoReconnect.load(std::memory_order_acquire)) {
+                // Safe non-preemptive default: release J-Link immediately and notify user instead
+                // of repeatedly calling JLINKARM_Connect() while another debugger/flasher uses the probe.
+                if (!m_stop.load()) {
+                    notifyAllError(QStringLiteral("J-Link RTT disconnected (code %1 on Ch%2) — probe released; click Connect to reconnect")
+                                       .arg(failedCode).arg(failedCh));
+                }
+                break;
+            }
+
+            // Opt-in auto-reattach: tolerate brief J-Link bus hiccups during target reset / attach
             notifyAllInfo(QStringLiteral("J-Link bus busy (debugger attach / target reset?), re-attaching RTT..."));
             bool recovered = false;
-            for (int attempt = 0; attempt < 40 && !m_stop.load(); ++attempt) {
+            for (int attempt = 0; attempt < 40 && !m_stop.load() && m_autoReconnect.load(std::memory_order_acquire); ++attempt) {
                 QThread::msleep(150);
-                if (m_stop.load())
+                if (m_stop.load() || !m_autoReconnect.load(std::memory_order_acquire))
                     break;
                 fnRttControl(kJLinkRttCmdStop, nullptr);
                 if (fnConnect() >= 0) {
@@ -1122,7 +1147,7 @@ void JLinkSessionHub::runWorker()
             }
             if (!recovered) {
                 if (!m_stop.load()) {
-                    notifyAllError(QStringLiteral("J-Link RTT read error (%1) on Ch%2 — probe or target disconnected")
+                    notifyAllError(QStringLiteral("J-Link RTT disconnected (%1 on Ch%2) — probe released; click Connect to reconnect")
                                        .arg(failedCode).arg(failedCh));
                 }
                 break;

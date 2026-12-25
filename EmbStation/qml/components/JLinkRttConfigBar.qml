@@ -913,4 +913,26 @@ ColumnLayout {
             }
         }
     }
+
+    // Row 3: Opt-in J-Link Auto-Reconnect toggle (default OFF so disconnect releases probe immediately)
+    RowLayout {
+        Layout.fillWidth: true
+        spacing: 8
+
+        AppleCheckBox {
+            text: qsTr("Auto-Reconnect J-Link on disconnect")
+            checked: typeof jlinkHub !== "undefined" && jlinkHub && jlinkHub.autoReconnect
+            onToggled: if (typeof jlinkHub !== "undefined" && jlinkHub) jlinkHub.autoReconnect = checked
+        }
+
+        Label {
+            Layout.fillWidth: true
+            text: (typeof jlinkHub !== "undefined" && jlinkHub && jlinkHub.autoReconnect)
+                  ? qsTr("Retries RTT attach for ~6s on bus hiccup")
+                  : qsTr("Releases probe immediately on disconnect (no debugger preemption)")
+            font.pixelSize: 10
+            color: AppleTheme.textTertiary
+            elide: Text.ElideRight
+        }
+    }
 }

@@ -60,7 +60,10 @@ ScopeViewModel::ScopeViewModel(ExportService *exportService,
     wireSource(&m_feederSource);
     wireSource(&m_simSource);
 
-    connect(&m_store, &ScopeDataStore::structureChanged, this, &ScopeViewModel::structureViewChanged);
+    connect(&m_store, &ScopeDataStore::structureChanged, this, [this]() {
+        m_latestTextsDirty = true;
+        emit structureViewChanged();
+    });
     connect(&m_store, &ScopeDataStore::commandsChanged, this, &ScopeViewModel::commandsViewChanged);
     connect(&m_store, &ScopeDataStore::markersChanged, this, &ScopeViewModel::metricsChanged);
     connect(&m_store, &ScopeDataStore::axesChanged, this, [this]() {
@@ -175,11 +178,11 @@ void ScopeViewModel::autoSaveCaptureIfNeeded(bool synchronous)
     const QString ts = QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd_HHmmss"));
     const QString fileName = QStringLiteral("Scope_%1_%2.embcap").arg(currentAutoSaveTag(), ts);
     const QString outPath = dir.filePath(fileName);
-    const QByteArray payload = m_store.buildCaptureArchive();
-    if (payload.isEmpty())
-        return;
 
     if (synchronous || !m_exportService) {
+        const QByteArray payload = m_store.buildCaptureArchive();
+        if (payload.isEmpty())
+            return;
         QFile f(outPath);
         if (f.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
             f.write(payload);
@@ -188,15 +191,18 @@ void ScopeViewModel::autoSaveCaptureIfNeeded(bool synchronous)
         return;
     }
 
+    // Snapshot buffers quickly on GUI thread; build binary .embcap archive on ExportService worker thread!
+    auto snap = std::make_shared<ScopeDataStore::CaptureSnapshot>(m_store.takeCaptureSnapshot());
     m_exportService->writeAsync(
         outPath,
-        [payload]() { return payload; },
+        [snap]() { return ScopeDataStore::buildCaptureArchiveFromSnapshot(*snap); },
         [this](bool ok, const QString &path, const QString &err) {
             setStatus(ok ? QStringLiteral("Auto-saved capture: %1 (%2 KB)")
                                .arg(QFileInfo(path).fileName())
                                .arg(QFileInfo(path).size() / 1024.0, 0, 'f', 1)
                          : QStringLiteral("Auto-save capture failed: %1").arg(err), !ok);
-        });
+        },
+        true);
 }
 
 void ScopeViewModel::loadSourceSettings()
@@ -1091,11 +1097,15 @@ void ScopeViewModel::onMetricsTimer()
     const quint64 nowFrames = totalFrames();
     const quint64 delta = (nowFrames >= m_lastMetricsFrames) ? (nowFrames - m_lastMetricsFrames) : 0;
     m_lastMetricsFrames = nowFrames;
-    m_sampleRateHz = m_connected ? (static_cast<double>(delta) * 4.0) : 0.0; // 250ms timer -> *4 = Hz
+    const double nextHz = m_connected ? (static_cast<double>(delta) * 4.0) : 0.0; // 250ms timer -> *4 = Hz
+    const bool hzChanged = (std::abs(nextHz - m_sampleRateHz) > 0.05);
+    m_sampleRateHz = nextHz;
 
-    emit metricsChanged();
+    if (m_connected || delta > 0 || hzChanged)
+        emit metricsChanged();
     // Emit liveValuesChanged instead of structureViewChanged so QML Repeaters are NEVER rebuilt during drag!
     if (m_connected && !m_paused && !m_store.channels().isEmpty()) {
+        m_latestTextsDirty = true;
         emit liveValuesChanged();
         if (m_autoGroupMode) {
             const int curCh = m_store.channels().size();
@@ -1119,18 +1129,15 @@ void ScopeViewModel::clearWaveforms()
     m_store.clearAnchor();
     m_clock.restart();
     m_lastMetricsFrames = totalFrames();
+    m_latestTextsDirty = true;
     setStatus(QStringLiteral("Waveforms cleared"), false);
     emit metricsChanged();
+    emit liveValuesChanged();
 }
 
 void ScopeViewModel::setAllChannelsVisible(bool visible, const QString &nameFilter)
 {
-    const QString q = nameFilter.trimmed().toLower();
-    const auto &chs = m_store.channels();
-    for (int i = 0; i < chs.size(); ++i) {
-        if (q.isEmpty() || chs.at(i).name.toLower().contains(q))
-            m_store.setChannelVisible(i, visible);
-    }
+    m_store.setAllChannelsVisible(visible, nameFilter);
 }
 
 QVariantMap ScopeViewModel::computeChannelFft(int channelIndex,
@@ -1249,6 +1256,9 @@ void ScopeViewModel::autoGroupByValueRange()
 
 QVariantMap ScopeViewModel::channelLatestTexts() const
 {
+    if (!m_latestTextsDirty)
+        return m_cachedLatestTexts;
+
     QVariantMap out;
     const auto &chs = m_store.channels();
     const bool usePlaybackPos = m_store.hasPlaybackLimit();
@@ -1257,7 +1267,9 @@ QVariantMap ScopeViewModel::channelLatestTexts() const
                    usePlaybackPos ? m_store.channelFormattedAtTime(i, m_replayPositionSec)
                                   : m_store.channelLatestFormatted(i));
     }
-    return out;
+    m_cachedLatestTexts = out;
+    m_latestTextsDirty = false;
+    return m_cachedLatestTexts;
 }
 
 QVariantList ScopeViewModel::groupsList() const
@@ -1597,10 +1609,10 @@ void ScopeViewModel::exportCsv()
     if (outPath.isEmpty())
         return;
 
-    const QByteArray csv = m_store.buildCsvExport();
+    auto snap = std::make_shared<ScopeDataStore::CaptureSnapshot>(m_store.takeCaptureSnapshot());
     m_exportService->writeAsync(
         outPath,
-        [csv]() { return csv; },
+        [snap]() { return ScopeDataStore::buildCsvExportFromSnapshot(*snap); },
         [this](bool ok, const QString &path, const QString &err) {
             setStatus(ok ? QStringLiteral("Exported CSV: %1").arg(QFileInfo(path).fileName())
                          : QStringLiteral("Export failed: %1").arg(err), !ok);
@@ -1620,10 +1632,13 @@ void ScopeViewModel::saveCapture()
         return;
 
     const bool asCsv = outPath.endsWith(QStringLiteral(".csv"), Qt::CaseInsensitive);
-    const QByteArray payload = asCsv ? m_store.buildCsvExport() : m_store.buildCaptureArchive();
+    auto snap = std::make_shared<ScopeDataStore::CaptureSnapshot>(m_store.takeCaptureSnapshot());
     m_exportService->writeAsync(
         outPath,
-        [payload]() { return payload; },
+        [snap, asCsv]() {
+            return asCsv ? ScopeDataStore::buildCsvExportFromSnapshot(*snap)
+                         : ScopeDataStore::buildCaptureArchiveFromSnapshot(*snap);
+        },
         [this](bool ok, const QString &path, const QString &err) {
             if (ok)
                 m_captureDirty = false;
@@ -1631,7 +1646,8 @@ void ScopeViewModel::saveCapture()
                                .arg(QFileInfo(path).fileName())
                                .arg(QFileInfo(path).size() / 1024.0, 0, 'f', 1)
                          : QStringLiteral("Save capture failed: %1").arg(err), !ok);
-        });
+        },
+        !asCsv);
 }
 
 void ScopeViewModel::loadCapture()
@@ -1690,6 +1706,7 @@ bool ScopeViewModel::loadCaptureFromUrl(const QString &pathOrUrl)
         m_replayEndSec = m_replayStartSec + 0.001;
     m_replayPositionSec = m_replayEndSec;
     m_store.setPlaybackLimit(false);
+    m_latestTextsDirty = true;
 
     emit replayChanged();
     emit metricsChanged();
@@ -1735,7 +1752,9 @@ void ScopeViewModel::toggleReplayPlay()
     m_store.setPlaybackLimit(true, m_replayPositionSec);
     m_replayPlaying = true;
     m_replayTickClock.restart();
+    m_replayValuesClock.restart();
     m_replayTimer.start();
+    m_latestTextsDirty = true;
     emit replayChanged();
     emit liveValuesChanged();
 }
@@ -1754,6 +1773,7 @@ void ScopeViewModel::seekReplay(double posSec)
         const double x1 = qMax(m_replayStartSec + win, clamped);
         m_store.setXRange(x1 - win, x1);
     }
+    m_latestTextsDirty = true;
     emit replayChanged();
     emit liveValuesChanged();
 }
@@ -1780,6 +1800,7 @@ void ScopeViewModel::closeReplay()
     m_replayLoaded = false;
     m_replayFileName.clear();
     m_store.setPlaybackLimit(false);
+    m_latestTextsDirty = true;
     emit replayChanged();
     emit liveValuesChanged();
 }
@@ -1798,6 +1819,7 @@ void ScopeViewModel::onReplayTick()
         m_replayPlaying = false;
         m_replayTimer.stop();
         m_store.setPlaybackLimit(true, m_replayEndSec);
+        m_latestTextsDirty = true;
         emit replayChanged();
         emit liveValuesChanged();
         return;
@@ -1813,7 +1835,12 @@ void ScopeViewModel::onReplayTick()
     }
 
     emit replayChanged();
-    emit liveValuesChanged();
+    // Throttle legend/sidebar numeric text refresh to ~12 Hz while playhead runs at 60 FPS
+    if (!m_replayValuesClock.isValid() || m_replayValuesClock.elapsed() >= 80) {
+        m_replayValuesClock.restart();
+        m_latestTextsDirty = true;
+        emit liveValuesChanged();
+    }
 }
 
 void ScopeViewModel::setStatus(const QString &msg, bool isError)

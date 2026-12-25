@@ -2,6 +2,26 @@
 
 All notable changes to **EmbStation (Embedded Workstation)** are documented in this file.
 
+## [v4.8.0] - 2026-12-25
+
+### Performance & Reliability Overhaul (Sprint 1 & Sprint 2)
+- **Correctness & Concurrency Fixes**:
+  - Fixed Windows binary `.embcap` capture corruption by passing `binaryMode = true` to `ExportService::writeAsync()` (`ScopeViewModel`).
+  - Eliminated GUI/render-thread data race on `WavePlotItem` auto-Y bounds by resolving Y-range strictly on the GUI thread inside `updatePolish()`.
+  - Eliminated potential Windows ConPTY read/write pipe deadlock in `SshTransport` & `SftpClient` by capturing `hRead` once before the reader loop (and passing `pendingEsc` in `SftpClient`).
+  - Fixed `BleService::connectToDevice()` leaking the previous `QLowEnergyController` when directly switching targets.
+- **Wave Scope 60 FPS GPU & Codec Pipeline (`WavePlotItem`, `ScopeDataStore`, `ScopeViewModel`, `TelemetryProtocol`)**:
+  - Replaced per-sample `QHash` + modulo lookups across `WavePlotItem` (`resolveYRange`, Analog/Logic GPU curves, State overlay) with direct raw ring-buffer pointer scans.
+  - Pooled `QSGGeometryNode`s & scratch vertex buffers in `PlotRootNode` (zero per-frame delete/new) and decoupled `m_curvesDirty` from `m_crosshairDirty` so mouse hover updates only cursor lines without rebuilding waveforms; skipped redundant 25 FPS full-canvas overlay repaints on static analog panes.
+  - Eliminated $O(C^2)$ `channelLatestTexts` rebuilds via C++ dirty-flag caching, page-root QML binding, and 12 Hz replay text throttling; batched `setAllChannelsVisible()` into a single signal; stopped idle 4 Hz `metricsChanged()` emissions.
+  - Coalesced consecutive `EmbPlot` frames per `streamId` within `EmbPlotCodec::feed()` and eliminated per-sample heap `QVector<double>` allocations; offloaded `.embcap` & direct-buffer CSV serialization onto `ExportService` worker thread with exact pre-allocation.
+- **Serial / RTT / SSH / Plugin Throughput & Zero-Stall I/O (`JLinkSessionHub`, `SerialWorker`, `SerialViewModel`, `SshViewModel`, `PluginManager`, `AsyncFileWriter`)**:
+  - Moved periodic COM hotplug enumeration off the GUI thread (adaptive 1s/3s async scan), eliminating the global 1 Hz SetupAPI UI stutter.
+  - Upgraded `JLinkSessionHub::runWorker()` to a lock-free active-channel bitmask + versioned callback cache with bounded TX queue, added coalesced 2 MB backpressure RX batching in `JLinkRttTelemetrySource`, and added 25 ms RTT batching in `SerialViewModel`.
+  - Replaced $O(N^2)$ `m_rxBuffer.remove(0, ...)` per-line memmove in `SerialWorker::handleRxBytes()` with single-pass cursor scanning, bounded `m_pendingEntries`, and 1 s capture flush throttling.
+  - Added dedicated background `AsyncFileWriter` for Serial/RTT and SSH auto-save logs (zero GUI-thread disk writes/flushes) and reused a persistent 64 KB buffer in `NativeToolBackend::invoke()` instead of allocating & zero-filling 1 MB per call.
+  - Cached `model.styledText` once per row in `SerialToolPage.qml`.
+
 ## [v4.7.6] - 2026-12-25
 
 ### Bug Fixes & Improvements

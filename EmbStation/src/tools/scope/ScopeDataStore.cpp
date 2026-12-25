@@ -695,6 +695,23 @@ void ScopeDataStore::setChannelVisible(int channelIndex, bool visible)
     emit dataUpdated();
 }
 
+void ScopeDataStore::setAllChannelsVisible(bool visible, const QString &nameFilter)
+{
+    const QString q = nameFilter.trimmed().toLower();
+    bool changed = false;
+    for (int i = 0; i < m_channels.size(); ++i) {
+        if ((q.isEmpty() || m_channels[i].name.toLower().contains(q))
+            && m_channels[i].visible != visible) {
+            m_channels[i].visible = visible;
+            changed = true;
+        }
+    }
+    if (changed) {
+        emit structureChanged();
+        emit dataUpdated();
+    }
+}
+
 void ScopeDataStore::setChannelName(int channelIndex, const QString &name)
 {
     if (channelIndex < 0 || channelIndex >= m_channels.size())
@@ -1241,43 +1258,117 @@ bool ScopeDataStore::loadProfileJson(const QJsonObject &root, QVariantMap *outTr
     return true;
 }
 
+ScopeDataStore::CaptureSnapshot ScopeDataStore::takeCaptureSnapshot() const
+{
+    CaptureSnapshot snap;
+    snap.groups = m_groups;
+    snap.channels = m_channels;
+    snap.streams = m_streams;
+    snap.markers = m_markers;
+    for (ScopeChannel &ch : snap.channels)
+        ch.buffer.detach();
+    for (auto it = snap.streams.begin(); it != snap.streams.end(); ++it)
+        it->timestamps.detach();
+    return snap;
+}
+
 QByteArray ScopeDataStore::buildCsvExport() const
 {
-    QStringList lines;
-    QStringList header;
-    header << QStringLiteral("Time_s");
-    for (const ScopeChannel &ch : m_channels)
-        header << ch.name;
-    lines << header.join(QLatin1Char(','));
+    return buildCsvExportFromSnapshot(takeCaptureSnapshot());
+}
 
-    // Export along primary stream timeline; secondary/event streams are zero-order held at each timestamp
-    const uint8_t pSid = primaryStreamId();
-    const int pCount = streamSampleCount(pSid);
-    for (int i = 0; i < pCount; ++i) {
-        const double t = streamTimestampAt(pSid, i);
-        QStringList row;
-        row << QString::number(t, 'f', 6);
-        for (int c = 0; c < m_channels.size(); ++c) {
-            const ScopeChannel &ch = m_channels.at(c);
-            int idx = (ch.streamId == pSid) ? i : streamFindHoldIndexForTimestamp(ch.streamId, t);
-            if (idx >= 0)
-                row << QString::number(channelValueAt(c, idx), 'g', 7);
-            else
-                row << QString();
-        }
-        lines << row.join(QLatin1Char(','));
+QByteArray ScopeDataStore::buildCsvExportFromSnapshot(const CaptureSnapshot &snap)
+{
+    auto physIdx = [](const ScopeStreamBuffer &sb, int logicalIndex) -> int {
+        const int oldest = (sb.count < sb.capacity) ? 0 : sb.head;
+        int idx = oldest + logicalIndex;
+        if (idx >= sb.capacity)
+            idx -= sb.capacity;
+        return idx;
+    };
+
+    uint8_t pSid = 0;
+    if (!snap.streams.contains(0) && !snap.streams.isEmpty())
+        pSid = snap.streams.constBegin().key();
+    const auto pIt = snap.streams.constFind(pSid);
+    const int pCount = (pIt != snap.streams.constEnd()) ? pIt->count : 0;
+
+    QByteArray out;
+    out.reserve(static_cast<qsizetype>(pCount + 1) * static_cast<qsizetype>(snap.channels.size() + 1) * 12);
+
+    out.append("Time_s");
+    for (const ScopeChannel &ch : snap.channels) {
+        out.append(',');
+        out.append(ch.name.toUtf8());
     }
-    return lines.join(QLatin1Char('\n')).toUtf8();
+    out.append('\n');
+
+    if (pCount <= 0)
+        return out;
+
+    const ScopeStreamBuffer &pSb = pIt.value();
+    const int nCh = snap.channels.size();
+    QVector<const ScopeStreamBuffer *> chStreams(nCh, nullptr);
+    QVector<int> holdCursors(nCh, 0);
+    for (int c = 0; c < nCh; ++c) {
+        const auto sIt = snap.streams.constFind(snap.channels.at(c).streamId);
+        if (sIt != snap.streams.constEnd())
+            chStreams[c] = &sIt.value();
+    }
+
+    for (int i = 0; i < pCount; ++i) {
+        const double t = pSb.timestamps.at(physIdx(pSb, i));
+        out.append(QByteArray::number(t, 'f', 6));
+        for (int c = 0; c < nCh; ++c) {
+            out.append(',');
+            const ScopeStreamBuffer *sb = chStreams[c];
+            if (!sb || sb->count <= 0)
+                continue;
+            const ScopeChannel &ch = snap.channels.at(c);
+            int idx = -1;
+            if (ch.streamId == pSid) {
+                idx = i;
+            } else {
+                int &cur = holdCursors[c];
+                if (sb->timestamps.at(physIdx(*sb, 0)) <= t) {
+                    while (cur + 1 < sb->count && sb->timestamps.at(physIdx(*sb, cur + 1)) <= t)
+                        ++cur;
+                    idx = cur;
+                }
+            }
+            if (idx >= 0) {
+                const int phys = physIdx(*sb, idx);
+                const double raw = (phys < ch.buffer.size()) ? ch.buffer.at(phys) : 0.0;
+                const double val = (ch.kind == ScopeChannelKind::Analog) ? (raw * ch.scale + ch.offset) : raw;
+                out.append(QByteArray::number(val, 'g', 7));
+            }
+        }
+        out.append('\n');
+    }
+    return out;
 }
 
 QByteArray ScopeDataStore::buildCaptureArchive() const
 {
+    return buildCaptureArchiveFromSnapshot(takeCaptureSnapshot());
+}
+
+QByteArray ScopeDataStore::buildCaptureArchiveFromSnapshot(const CaptureSnapshot &snap)
+{
     // Format: "EMBCAP01" (8B) + uint32_le metaJsonLen + metaJson (UTF-8) + raw double LE arrays per stream
+    auto physIdx = [](const ScopeStreamBuffer &sb, int logicalIndex) -> int {
+        const int oldest = (sb.count < sb.capacity) ? 0 : sb.head;
+        int idx = oldest + logicalIndex;
+        if (idx >= sb.capacity)
+            idx -= sb.capacity;
+        return idx;
+    };
+
     QJsonObject meta;
     meta.insert(QStringLiteral("version"), 1);
 
     QJsonArray groupsArr;
-    for (const ScopeGroup &g : m_groups) {
+    for (const ScopeGroup &g : snap.groups) {
         QJsonObject go;
         go.insert(QStringLiteral("id"), g.id);
         go.insert(QStringLiteral("name"), g.name);
@@ -1291,7 +1382,7 @@ QByteArray ScopeDataStore::buildCaptureArchive() const
     meta.insert(QStringLiteral("groups"), groupsArr);
 
     QJsonArray chArr;
-    for (const ScopeChannel &ch : m_channels) {
+    for (const ScopeChannel &ch : snap.channels) {
         QJsonObject co;
         co.insert(QStringLiteral("index"), ch.index);
         co.insert(QStringLiteral("streamId"), static_cast<int>(ch.streamId));
@@ -1318,7 +1409,7 @@ QByteArray ScopeDataStore::buildCaptureArchive() const
     meta.insert(QStringLiteral("channels"), chArr);
 
     QJsonArray markersArr;
-    for (const ScopeEventMarker &mk : m_markers) {
+    for (const ScopeEventMarker &mk : snap.markers) {
         QJsonObject mo;
         mo.insert(QStringLiteral("t"), mk.timestampSec);
         mo.insert(QStringLiteral("level"), static_cast<int>(mk.level));
@@ -1327,12 +1418,16 @@ QByteArray ScopeDataStore::buildCaptureArchive() const
     }
     meta.insert(QStringLiteral("markers"), markersArr);
 
-    QList<uint8_t> sids = m_streams.keys();
+    QList<uint8_t> sids = snap.streams.keys();
     std::sort(sids.begin(), sids.end());
 
+    qsizetype dataBytes = 0;
     QJsonArray streamsArr;
     for (uint8_t sid : sids) {
-        const ScopeStreamBuffer &sb = m_streams.value(sid);
+        const ScopeStreamBuffer &sb = snap.streams.value(sid);
+        dataBytes += static_cast<qsizetype>(sb.count)
+                     * static_cast<qsizetype>(1 + sb.channelIndices.size())
+                     * static_cast<qsizetype>(sizeof(double));
         QJsonObject so;
         so.insert(QStringLiteral("streamId"), static_cast<int>(sid));
         so.insert(QStringLiteral("name"), sb.name);
@@ -1351,7 +1446,7 @@ QByteArray ScopeDataStore::buildCaptureArchive() const
     const quint32 metaLen = static_cast<quint32>(metaBytes.size());
 
     QByteArray out;
-    out.reserve(12 + metaBytes.size() + totalSampleCount() * 16);
+    out.reserve(12 + metaBytes.size() + dataBytes);
     out.append("EMBCAP01", 8);
     char lenBuf[4] = {
         static_cast<char>(metaLen & 0xFFu),
@@ -1363,21 +1458,21 @@ QByteArray ScopeDataStore::buildCaptureArchive() const
     out.append(metaBytes);
 
     for (uint8_t sid : sids) {
-        const ScopeStreamBuffer &sb = m_streams.value(sid);
+        const ScopeStreamBuffer &sb = snap.streams.value(sid);
         const int n = sb.count;
         if (n <= 0)
             continue;
         QVector<double> linearTs(n);
         for (int i = 0; i < n; ++i)
-            linearTs[i] = sb.timestamps.at(physicalIndex(sb, i));
+            linearTs[i] = sb.timestamps.at(physIdx(sb, i));
         out.append(reinterpret_cast<const char *>(linearTs.constData()), n * static_cast<int>(sizeof(double)));
 
         for (int ci : sb.channelIndices) {
             QVector<double> linearVals(n, 0.0);
-            if (ci >= 0 && ci < m_channels.size()) {
-                const QVector<double> &buf = m_channels.at(ci).buffer;
+            if (ci >= 0 && ci < snap.channels.size()) {
+                const QVector<double> &buf = snap.channels.at(ci).buffer;
                 for (int i = 0; i < n; ++i) {
-                    const int phys = physicalIndex(sb, i);
+                    const int phys = physIdx(sb, i);
                     linearVals[i] = (phys < buf.size()) ? buf.at(phys) : 0.0;
                 }
             }

@@ -1,7 +1,7 @@
 QT += quick quickcontrols2 bluetooth serialport network
 
 TARGET = EmbStation
-VERSION = 4.7.6
+VERSION = 4.8.0
 QMAKE_TARGET_PRODUCT = EmbStation
 QMAKE_TARGET_DESCRIPTION = EmbStation Embedded Workstation
 CONFIG += c++17
@@ -72,6 +72,7 @@ HEADERS += \
     src/app/plugin/PluginTransportClients.h \
     src/app/plugin/PluginManager.h \
     src/core/ProtocolUtils.h \
+    src/core/AsyncFileWriter.h \
     src/core/ExportService.h \
     src/core/I18nManager.h \
     src/core/ClipboardHelper.h \

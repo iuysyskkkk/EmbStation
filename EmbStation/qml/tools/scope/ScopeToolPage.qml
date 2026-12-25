@@ -21,6 +21,8 @@ Page {
         property int gridColumns: 1
     }
 
+    readonly property var latestTextMap: scopeapp ? scopeapp.channelLatestTexts : ({})
+
     readonly property int lastExpandedGroupId: {
         if (!scopeapp || !scopeapp.groupsList) return -1
         var list = scopeapp.groupsList
@@ -510,10 +512,8 @@ Page {
                                                         color: modelData.color
                                                     }
                                                     Label {
-                                                        text: modelData.name + " "
-                                                              + ((scopeapp && scopeapp.channelLatestTexts[String(modelData.index)] !== undefined)
-                                                                 ? scopeapp.channelLatestTexts[String(modelData.index)]
-                                                                 : modelData.latestText)
+                                                        readonly property string liveVal: scopePage.latestTextMap[String(modelData.index)] || ""
+                                                        text: modelData.name + " " + (liveVal !== "" ? liveVal : modelData.latestText)
                                                         font.family: AppleTheme.fontMono
                                                         font.pixelSize: 10
                                                         color: AppleTheme.textSecondary

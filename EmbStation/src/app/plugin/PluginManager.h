@@ -130,6 +130,7 @@ private:
     std::unique_ptr<PluginSerialClient> m_serialClient;
     std::unique_ptr<PluginJLinkClient> m_jlinkClient;
     std::unique_ptr<PluginSshClient> m_sshClient;
+    QByteArray m_invokeBuf;
 };
 
 // ── 3. PluginManager (manifest scanner, lazy lifecycle, install/uninstall/hibernate) ──

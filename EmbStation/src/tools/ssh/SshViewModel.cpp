@@ -683,7 +683,7 @@ void SshViewModel::setAutoSaveEnabled(bool enabled)
     m_autoSaveEnabled = enabled;
     saveSettings();
     if (m_autoSaveEnabled) {
-        if (m_connected && !m_autoSaveFile.isOpen())
+        if (m_connected && !m_autoSaveWriter.isOpen())
             startAutoSaveSession(m_sessionTag.isEmpty() ? QStringLiteral("SSH") : m_sessionTag);
     } else {
         stopAutoSaveSession();
@@ -745,28 +745,24 @@ void SshViewModel::startAutoSaveSession(const QString &sessionTag)
     const QString stamp = QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd_HHmmss"));
     const QString fullPath = dir.filePath(QStringLiteral("%1_%2.log").arg(safeTag, stamp));
 
-    m_autoSaveFile.setFileName(fullPath);
-    if (!m_autoSaveFile.open(QIODevice::WriteOnly | QIODevice::Append | QIODevice::Text))
+    const QString header = QStringLiteral("# EmbStation SSH Log — %1 (%2)\n")
+                               .arg(m_activeHostLabel, QDateTime::currentDateTime().toString(Qt::ISODate));
+    if (!m_autoSaveWriter.open(fullPath, header.toUtf8(), true))
         return;
 
     m_autoSaveFilePath = QDir::toNativeSeparators(fullPath);
-    m_autoSaveDirty = false;
     emit autoSaveChanged();
-
-    const QString header = QStringLiteral("# EmbStation SSH Log — %1 (%2)\n")
-                               .arg(m_activeHostLabel, QDateTime::currentDateTime().toString(Qt::ISODate));
-    m_autoSaveFile.write(header.toUtf8());
-    m_autoSaveFile.flush();
 }
 
 void SshViewModel::stopAutoSaveSession()
 {
     const bool hadPath = !m_autoSaveFilePath.isEmpty();
-    if (m_autoSaveFile.isOpen()) {
-        m_autoSaveFile.flush();
-        m_autoSaveFile.close();
+    if (!m_pendingAutoSaveBuf.isEmpty()) {
+        if (m_autoSaveWriter.isOpen())
+            m_autoSaveWriter.write(m_pendingAutoSaveBuf);
+        m_pendingAutoSaveBuf.clear();
     }
-    m_autoSaveDirty = false;
+    m_autoSaveWriter.close();
     m_autoSaveFilePath.clear();
     if (hadPath)
         emit autoSaveChanged();
@@ -774,14 +770,13 @@ void SshViewModel::stopAutoSaveSession()
 
 void SshViewModel::writeAutoSaveEntry(const SerialLogEntry &entry)
 {
-    if (!m_autoSaveFile.isOpen())
+    if (!m_autoSaveWriter.isOpen())
         return;
     const QString line = SerialLogModel::formatFullLine(entry, QStringLiteral("ASCII"), true) + QLatin1Char('\n');
     m_pendingAutoSaveBuf.append(line.toUtf8());
     if (m_pendingAutoSaveBuf.size() >= 65536) {
-        m_autoSaveFile.write(m_pendingAutoSaveBuf);
+        m_autoSaveWriter.write(m_pendingAutoSaveBuf);
         m_pendingAutoSaveBuf.clear();
-        m_autoSaveDirty = true;
     }
 }
 
@@ -790,10 +785,9 @@ void SshViewModel::recordLogEntry(const SerialLogEntry &entry)
     flushPendingBatch();
     m_consecutiveBlankLines = 0;
     m_logModel.appendEntry(entry);
-    if (m_autoSaveFile.isOpen()) {
+    if (m_autoSaveWriter.isOpen()) {
         const QString line = SerialLogModel::formatFullLine(entry, QStringLiteral("ASCII"), true) + QLatin1Char('\n');
-        m_autoSaveFile.write(line.toUtf8());
-        m_autoSaveDirty = true;
+        m_autoSaveWriter.write(line.toUtf8());
     }
 }
 
@@ -1026,10 +1020,9 @@ void SshViewModel::flushPendingBatch()
         }
     }
 
-    if (!m_pendingAutoSaveBuf.isEmpty() && m_autoSaveFile.isOpen()) {
-        m_autoSaveFile.write(m_pendingAutoSaveBuf);
+    if (!m_pendingAutoSaveBuf.isEmpty() && m_autoSaveWriter.isOpen()) {
+        m_autoSaveWriter.write(m_pendingAutoSaveBuf);
         m_pendingAutoSaveBuf.clear();
-        m_autoSaveDirty = true;
     }
 
     if (m_statsDirty) {
@@ -1087,23 +1080,17 @@ void SshViewModel::flushOpenLine()
         m_currentLine.clear();
         m_lineOpen = false;
     }
-    if (!m_pendingAutoSaveBuf.isEmpty() && m_autoSaveFile.isOpen()) {
-        m_autoSaveFile.write(m_pendingAutoSaveBuf);
+    if (!m_pendingAutoSaveBuf.isEmpty() && m_autoSaveWriter.isOpen()) {
+        m_autoSaveWriter.write(m_pendingAutoSaveBuf);
         m_pendingAutoSaveBuf.clear();
-        m_autoSaveDirty = true;
     }
 }
 
 void SshViewModel::onRateTick()
 {
-    if (!m_pendingAutoSaveBuf.isEmpty() && m_autoSaveFile.isOpen()) {
-        m_autoSaveFile.write(m_pendingAutoSaveBuf);
+    if (!m_pendingAutoSaveBuf.isEmpty() && m_autoSaveWriter.isOpen()) {
+        m_autoSaveWriter.write(m_pendingAutoSaveBuf);
         m_pendingAutoSaveBuf.clear();
-        m_autoSaveDirty = true;
-    }
-    if (m_autoSaveFile.isOpen() && m_autoSaveDirty) {
-        m_autoSaveFile.flush();
-        m_autoSaveDirty = false;
     }
     const QString nextRx = ProtocolUtils::formatByteRate(static_cast<double>(m_rxWindowBytes));
     const QString nextTx = ProtocolUtils::formatByteRate(static_cast<double>(m_txWindowBytes));

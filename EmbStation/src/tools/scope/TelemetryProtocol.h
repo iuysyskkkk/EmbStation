@@ -130,8 +130,10 @@ private:
 
     double resolveTimestampSec(uint8_t streamId, bool hasTs, bool ts64, uint64_t rawUs, double hostNowSec);
     void handleSchemaFrame(const char *payload, int len, IScopeDataSink &sink);
-    void handleUniformDataFrame(const char *payload, int len, uint8_t flags, double hostNowSec, IScopeDataSink &sink);
-    void handleMixedDataFrame(const char *payload, int len, uint8_t flags, double hostNowSec, IScopeDataSink &sink);
+    void handleUniformDataFrame(const char *payload, int len, uint8_t flags, double hostNowSec,
+                                IScopeDataSink &sink, ScopeSampleBatch &pendingBatch);
+    void handleMixedDataFrame(const char *payload, int len, uint8_t flags, double hostNowSec,
+                              IScopeDataSink &sink, ScopeSampleBatch &pendingBatch);
     void handleMarkerFrame(const char *payload, int len, uint8_t flags, double hostNowSec, IScopeDataSink &sink);
 
     static double readTypedValue(const char *ptr, EmbPlotDType dt);

@@ -247,19 +247,35 @@ QString NativeToolBackend::invoke(const QString &method, const QString &argsJson
 
     const QByteArray mUtf8 = method.toUtf8();
     const QByteArray aUtf8 = argsJson.toUtf8();
-    QByteArray outBuf(1024 * 1024, '\0');
+    constexpr int kBaseBufBytes = 64 * 1024;
+    if (m_invokeBuf.size() < kBaseBufBytes)
+        m_invokeBuf.resize(kBaseBufBytes);
+    m_invokeBuf[0] = '\0';
+
     int32_t written = m_plugin->invoke(
-        m_handle, mUtf8.constData(), aUtf8.constData(), outBuf.data(), static_cast<size_t>(outBuf.size()));
+        m_handle, mUtf8.constData(), aUtf8.constData(), m_invokeBuf.data(), static_cast<size_t>(m_invokeBuf.size()));
     if (written < 0)
         return QStringLiteral("{\"error\":\"invoke failed\",\"code\":%1}").arg(written);
-    if (written > outBuf.size() && written <= 32 * 1024 * 1024) {
-        outBuf.resize(written + 16);
+    if (written > m_invokeBuf.size() && written <= 32 * 1024 * 1024) {
+        m_invokeBuf.resize(written + 16);
+        m_invokeBuf[0] = '\0';
         written = m_plugin->invoke(
-            m_handle, mUtf8.constData(), aUtf8.constData(), outBuf.data(), static_cast<size_t>(outBuf.size()));
-        if (written < 0)
+            m_handle, mUtf8.constData(), aUtf8.constData(), m_invokeBuf.data(), static_cast<size_t>(m_invokeBuf.size()));
+        if (written < 0) {
+            if (m_invokeBuf.size() > 1024 * 1024) {
+                m_invokeBuf.resize(kBaseBufBytes);
+                m_invokeBuf.squeeze();
+            }
             return QStringLiteral("{\"error\":\"invoke failed\",\"code\":%1}").arg(written);
+        }
     }
-    return QString::fromUtf8(outBuf.constData(), qMin<int>(written, outBuf.size()));
+    const QString result = QString::fromUtf8(m_invokeBuf.constData(), qMin<int>(written, m_invokeBuf.size()));
+    // Release transient multi-MB growth after a large one-off payload (e.g. log dump)
+    if (m_invokeBuf.size() > 1024 * 1024) {
+        m_invokeBuf.resize(kBaseBufBytes);
+        m_invokeBuf.squeeze();
+    }
+    return result;
 }
 
 void NativeToolBackend::notifyActivated()

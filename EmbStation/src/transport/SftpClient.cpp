@@ -838,24 +838,28 @@ void SftpClient::readerLoop(QString initialPassword)
     char buf[4096];
     bool passwordSubmitted = initialPassword.isEmpty();
     int lastRow = 1;
+    bool lineHasContent = false;
+    QByteArray pendingEsc;
     QString streamBuf;
 
-    while (!m_closing.load()) {
-        HANDLE hRead = nullptr;
-        {
-            QMutexLocker lock(&m_writeMutex);
-            hRead = static_cast<HANDLE>(m_hPipeOutRead);
-        }
-        if (!hRead)
-            break;
+    // Capture pipe read handle once before loop so ReadFile never competes with
+    // blocking WriteFile holding m_writeMutex (prevents ConPTY pipe deadlock).
+    HANDLE hRead = nullptr;
+    {
+        QMutexLocker lock(&m_writeMutex);
+        hRead = static_cast<HANDLE>(m_hPipeOutRead);
+    }
+    if (!hRead)
+        return;
 
+    while (!m_closing.load()) {
         DWORD bytesRead = 0;
         const BOOL ok = ReadFile(hRead, buf, sizeof(buf), &bytesRead, nullptr);
         if (!ok || bytesRead == 0)
             break;
 
         const QByteArray norm = SshPtyTelemetrySource::normalizeConPtyChunk(
-            QByteArray(buf, static_cast<int>(bytesRead)), &lastRow);
+            QByteArray(buf, static_cast<int>(bytesRead)), &lastRow, &pendingEsc, &lineHasContent);
         const QString plain = ProtocolUtils::formatTerminalPlainText(norm);
         if (plain.isEmpty())
             continue;

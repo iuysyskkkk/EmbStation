@@ -543,6 +543,7 @@ int JLinkSessionHub::subscribe(const JLinkSessionConfig &cfg,
         sub.downChannel = qBound(0, downChannel, 15);
         sub.cb = std::move(callbacks);
         m_subscribers.insert(subId, sub);
+        rebuildActiveUpMaskLocked();
 
         if (needStart) {
             m_config = cleanCfg;
@@ -550,6 +551,7 @@ int JLinkSessionHub::subscribe(const JLinkSessionConfig &cfg,
             {
                 QMutexLocker txLk(&m_txMutex);
                 m_txQueue.clear();
+                m_txPending.store(false, std::memory_order_release);
             }
             if (dryRunLoopback) {
                 m_connected.store(true);
@@ -590,7 +592,17 @@ bool JLinkSessionHub::updateSubscriptionChannels(int subscriberId, int upChannel
         return false;
     it->upChannel = qBound(0, upChannel, 15);
     it->downChannel = qBound(0, downChannel, 15);
+    rebuildActiveUpMaskLocked();
     return true;
+}
+
+void JLinkSessionHub::rebuildActiveUpMaskLocked()
+{
+    uint16_t mask = 0;
+    for (auto it = m_subscribers.constBegin(); it != m_subscribers.constEnd(); ++it)
+        mask |= static_cast<uint16_t>(1u << static_cast<unsigned>(it->upChannel & 15));
+    m_activeUpMask.store(mask, std::memory_order_release);
+    m_subVersion.fetch_add(1, std::memory_order_acq_rel);
 }
 
 void JLinkSessionHub::unsubscribe(int subscriberId)
@@ -602,6 +614,7 @@ void JLinkSessionHub::unsubscribe(int subscriberId)
     {
         QMutexLocker lk(&m_mutex);
         m_subscribers.remove(subscriberId);
+        rebuildActiveUpMaskLocked();
         if (m_subscribers.isEmpty()) {
             m_stop.store(true);
             toJoin = m_worker;
@@ -683,7 +696,14 @@ bool JLinkSessionHub::writeDownChannel(int downChannel, const QByteArray &data, 
         return true;
 
     QMutexLocker lk(&m_txMutex);
+    constexpr int kMaxTxChunks = 4096;
+    if (m_txQueue.size() >= kMaxTxChunks) {
+        if (errorOut)
+            *errorOut = QStringLiteral("J-Link RTT TX queue full (target halted?)");
+        return false;
+    }
     m_txQueue.enqueue(qMakePair(qBound(0, downChannel, 15), data));
+    m_txPending.store(true, std::memory_order_release);
     return true;
 }
 
@@ -999,52 +1019,74 @@ void JLinkSessionHub::runWorker()
     }, Qt::QueuedConnection);
 
     QByteArray readBuf(16384, Qt::Uninitialized);
+    uint64_t cachedSubVer = 0;
+    QVector<std::function<void(const QByteArray &)>> cachedUpCallbacks[16];
+    auto refreshCallbacksIfNeeded = [&]() {
+        const uint64_t ver = m_subVersion.load(std::memory_order_acquire);
+        if (ver == cachedSubVer)
+            return;
+        for (int c = 0; c < 16; ++c)
+            cachedUpCallbacks[c].clear();
+        {
+            QMutexLocker lk(&m_mutex);
+            for (auto it = m_subscribers.constBegin(); it != m_subscribers.constEnd(); ++it) {
+                if (it->cb.onBytes)
+                    cachedUpCallbacks[it->upChannel & 15].push_back(it->cb.onBytes);
+            }
+        }
+        cachedSubVer = ver;
+    };
+
     while (!m_stop.load()) {
         // 0. Re-probe RTT channel descriptors on user request
         if (m_refreshChannelsRequested.exchange(false)) {
             if (!probeRttDescriptors(true))
                 notifyAllInfo(QStringLiteral("RTT Control Block not reachable right now"));
         }
-        // 1. Drain outbound TX queue across all Down channels
-        for (;;) {
-            QPair<int, QByteArray> tx;
-            {
-                QMutexLocker lk(&m_txMutex);
-                if (m_txQueue.isEmpty())
-                    break;
-                tx = m_txQueue.dequeue();
-            }
-            if (!tx.second.isEmpty()) {
-                fnRttWrite(static_cast<quint32>(tx.first),
-                           tx.second.constData(),
-                           static_cast<quint32>(tx.second.size()));
+        // 1. Drain outbound TX queue across all Down channels (lock-free skip when idle)
+        if (m_txPending.load(std::memory_order_acquire)) {
+            for (;;) {
+                QPair<int, QByteArray> tx;
+                {
+                    QMutexLocker lk(&m_txMutex);
+                    if (m_txQueue.isEmpty()) {
+                        m_txPending.store(false, std::memory_order_release);
+                        break;
+                    }
+                    tx = m_txQueue.dequeue();
+                    if (m_txQueue.isEmpty())
+                        m_txPending.store(false, std::memory_order_release);
+                }
+                if (!tx.second.isEmpty()) {
+                    fnRttWrite(static_cast<quint32>(tx.first),
+                               tx.second.constData(),
+                               static_cast<quint32>(tx.second.size()));
+                }
             }
         }
 
-        // 2. Snapshot active Up channels so multiple tools (e.g. Ch0 Console + Ch1 Scope) share 1 probe!
-        QList<int> activeUpChannels;
-        {
-            QMutexLocker lk(&m_mutex);
-            QSet<int> chSet;
-            for (auto it = m_subscribers.constBegin(); it != m_subscribers.constEnd(); ++it)
-                chSet.insert(it->upChannel);
-            activeUpChannels = chSet.values();
-        }
-
-        if (activeUpChannels.isEmpty())
+        // 2. Lock-free active Up-channel bitmask + versioned callback cache (zero per-iter heap allocs!)
+        const uint16_t activeMask = m_activeUpMask.load(std::memory_order_acquire);
+        if (activeMask == 0)
             break;
+        refreshCallbacksIfNeeded();
 
         bool gotAnyData = false;
         bool readFailed = false;
         int failedCh = -1;
         int failedCode = 0;
-        for (int ch : activeUpChannels) {
+        for (int ch = 0; ch < 16; ++ch) {
+            if ((activeMask & (1u << static_cast<unsigned>(ch))) == 0)
+                continue;
             const int n = fnRttRead(static_cast<quint32>(ch),
                                     readBuf.data(),
                                     static_cast<quint32>(readBuf.size()));
             if (n > 0) {
                 gotAnyData = true;
-                dispatchUpChannelBytes(ch, QByteArray(readBuf.constData(), n));
+                const QByteArray payload(readBuf.constData(), n);
+                const auto &targets = cachedUpCallbacks[ch];
+                for (const auto &fn : targets)
+                    fn(payload);
             } else if (n < 0) {
                 failedCh = ch;
                 failedCode = n;
@@ -1147,12 +1189,33 @@ bool JLinkRttTelemetrySource::open(const QVariantMap &params, QString *errorOut)
     m_downChannel = qBound(0, params.value(QStringLiteral("downChannel"), 0).toInt(), 15);
     const bool dryRun = params.value(QStringLiteral("dryRunLoopback"), false).toBool();
 
+    {
+        QMutexLocker rxLk(&m_rxMutex);
+        m_pendingRx.clear();
+    }
+    m_rxScheduled.store(false, std::memory_order_release);
+
     JLinkSessionHub::SubscriptionCallbacks cbs;
     cbs.onBytes = [this](const QByteArray &chunk) {
-        QMetaObject::invokeMethod(this, [this, chunk]() {
-            if (m_subId > 0)
-                emit bytesReceived(chunk);
-        }, Qt::QueuedConnection);
+        if (chunk.isEmpty())
+            return;
+        bool scheduleNow = false;
+        {
+            QMutexLocker rxLk(&m_rxMutex);
+            constexpr qsizetype kMaxPendingRxBytes = 2 * 1024 * 1024;
+            if (m_pendingRx.size() + chunk.size() > kMaxPendingRxBytes) {
+                const qsizetype drop = (m_pendingRx.size() + chunk.size()) - kMaxPendingRxBytes;
+                if (drop >= m_pendingRx.size())
+                    m_pendingRx.clear();
+                else
+                    m_pendingRx.remove(0, drop);
+            }
+            m_pendingRx.append(chunk);
+            if (!m_rxScheduled.exchange(true, std::memory_order_acq_rel))
+                scheduleNow = true;
+        }
+        if (scheduleNow)
+            QMetaObject::invokeMethod(this, &JLinkRttTelemetrySource::dispatchPendingRx, Qt::QueuedConnection);
     };
     cbs.onConnectedChanged = [this](bool conn) {
         QMetaObject::invokeMethod(this, [this, conn]() {
@@ -1189,6 +1252,18 @@ void JLinkRttTelemetrySource::setChannels(int upChannel, int downChannel)
         JLinkSessionHub::instance().updateSubscriptionChannels(m_subId, m_upChannel, m_downChannel);
 }
 
+void JLinkRttTelemetrySource::dispatchPendingRx()
+{
+    QByteArray batch;
+    {
+        QMutexLocker rxLk(&m_rxMutex);
+        batch.swap(m_pendingRx);
+        m_rxScheduled.store(false, std::memory_order_release);
+    }
+    if (m_subId > 0 && !batch.isEmpty())
+        emit bytesReceived(batch);
+}
+
 void JLinkRttTelemetrySource::close()
 {
     if (m_subId > 0) {
@@ -1196,6 +1271,11 @@ void JLinkRttTelemetrySource::close()
         m_subId = 0;
         JLinkSessionHub::instance().unsubscribe(oldId);
     }
+    {
+        QMutexLocker rxLk(&m_rxMutex);
+        m_pendingRx.clear();
+    }
+    m_rxScheduled.store(false, std::memory_order_release);
     if (m_connected.exchange(false))
         emit connectedChanged(false);
 }

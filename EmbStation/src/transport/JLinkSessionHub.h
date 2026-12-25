@@ -132,6 +132,7 @@ private:
 
     void runWorker();
     void stopWorkerLocked();
+    void rebuildActiveUpMaskLocked();
     void notifyAllConnected(bool connected);
     void notifyAllError(const QString &err);
     void notifyAllInfo(const QString &info);
@@ -158,6 +159,9 @@ private:
     std::atomic<bool> m_stop{ false };
     std::atomic<bool> m_connected{ false };
     std::atomic<bool> m_refreshChannelsRequested{ false };
+    std::atomic<uint16_t> m_activeUpMask{ 0 };
+    std::atomic<uint64_t> m_subVersion{ 0 };
+    std::atomic<bool> m_txPending{ false };
 
     QMutex m_txMutex;
     QQueue<QPair<int, QByteArray>> m_txQueue; // (downChannel, payload)
@@ -188,8 +192,13 @@ signals:
     void infoMessage(const QString &message);
 
 private:
+    void dispatchPendingRx();
+
     int m_subId = 0;
     std::atomic<bool> m_connected{ false };
+    QMutex m_rxMutex;
+    QByteArray m_pendingRx;
+    std::atomic<bool> m_rxScheduled{ false };
     QString m_device;
     QString m_interface = QStringLiteral("SWD");
     int m_speedKhz = 4000;

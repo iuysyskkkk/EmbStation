@@ -552,25 +552,37 @@ void SerialWorker::handleRxBytes(const QByteArray &data)
     m_rxBuffer.append(data);
 
     const QString ts = nowTimestamp();
-    qsizetype idx = 0;
-    while ((idx = m_rxBuffer.indexOf('\n')) >= 0) {
-        QByteArray line = m_rxBuffer.left(idx);
-        m_rxBuffer.remove(0, idx + 1);
-        if (line.endsWith('\r'))
-            line.chop(1);
-        if (line.isEmpty())
-            continue;
+    const qsizetype total = m_rxBuffer.size();
+    qsizetype pos = 0;
 
-        SerialLogEntry entry{ ts, QStringLiteral("RX"), line, {}, true };
+    // Single-pass cursor scan eliminates O(N^2) memmove per line
+    while (pos < total) {
+        const qsizetype nl = m_rxBuffer.indexOf('\n', pos);
+        if (nl < 0)
+            break;
+        qsizetype lineLen = nl - pos;
+        if (lineLen > 0 && m_rxBuffer.at(pos + lineLen - 1) == '\r')
+            --lineLen;
+        if (lineLen > 0) {
+            QByteArray line(m_rxBuffer.constData() + pos, lineLen);
+            SerialLogEntry entry{ ts, QStringLiteral("RX"), line, {}, true };
+            queueEntry(entry);
+        }
+        pos = nl + 1;
+    }
+
+    // Flush oversized continuous binary streams in 1KB chunks without shifting per chunk
+    while (total - pos >= 1024) {
+        QByteArray chunk(m_rxBuffer.constData() + pos, 1024);
+        pos += 1024;
+        SerialLogEntry entry{ ts, QStringLiteral("RX"), chunk, {}, true };
         queueEntry(entry);
     }
 
-    // Flush oversized continuous binary streams in 1KB chunks
-    while (m_rxBuffer.size() >= 1024) {
-        const QByteArray chunk = m_rxBuffer.left(1024);
-        m_rxBuffer.remove(0, 1024);
-        SerialLogEntry entry{ ts, QStringLiteral("RX"), chunk, {}, true };
-        queueEntry(entry);
+    if (pos >= total) {
+        m_rxBuffer.clear();
+    } else if (pos > 0) {
+        m_rxBuffer.remove(0, pos);
     }
 
     if (!m_rxBuffer.isEmpty()) {
@@ -601,6 +613,11 @@ void SerialWorker::flushRxBuffer()
 
 void SerialWorker::queueEntry(const SerialLogEntry &entry, qint64 rxAdd, qint64 txAdd)
 {
+    constexpr int kMaxPendingEntries = 16384;
+    if (m_pendingEntries.size() >= kMaxPendingEntries) {
+        m_pendingEntries.erase(m_pendingEntries.begin(),
+                               m_pendingEntries.begin() + (m_pendingEntries.size() - kMaxPendingEntries / 2));
+    }
     m_pendingEntries.push_back(entry);
     m_pendingRxDelta += rxAdd;
     m_pendingTxDelta += txAdd;
@@ -617,6 +634,7 @@ void SerialWorker::writeCaptureEntry(const SerialLogEntry &entry)
 
     const QString line = SerialLogModel::formatFullLine(entry, QStringLiteral("BOTH"), true) + QLatin1Char('\n');
     m_captureFile.write(line.toUtf8());
+    m_captureDirty = true;
 }
 
 void SerialWorker::onBatchFlush()
@@ -631,8 +649,13 @@ void SerialWorker::onBatchFlush()
     m_pendingRxDelta = 0;
     m_pendingTxDelta = 0;
 
-    if (m_captureFile.isOpen())
-        m_captureFile.flush();
+    if (m_captureFile.isOpen() && m_captureDirty) {
+        if (!m_captureFlushClock.isValid() || m_captureFlushClock.elapsed() >= 1000) {
+            m_captureFile.flush();
+            m_captureFlushClock.restart();
+            m_captureDirty = false;
+        }
+    }
 
     emit entriesReady(batch, rxDelta, txDelta);
 }

@@ -694,15 +694,17 @@ void SshPtyTelemetrySource::readerLoop(QString initialPassword)
     QByteArray pendingEsc;
     QString recentPromptTail;
 
-    while (!m_closing.load()) {
-        HANDLE hRead = nullptr;
-        {
-            QMutexLocker lock(&m_writeMutex);
-            hRead = static_cast<HANDLE>(m_hPipeOutRead);
-        }
-        if (!hRead)
-            break;
+    // Capture pipe read handle once before the loop so ReadFile never competes with
+    // blocking WriteFile calls holding m_writeMutex (prevents ConPTY pipe deadlock).
+    HANDLE hRead = nullptr;
+    {
+        QMutexLocker lock(&m_writeMutex);
+        hRead = static_cast<HANDLE>(m_hPipeOutRead);
+    }
+    if (!hRead)
+        return;
 
+    while (!m_closing.load()) {
         // Gentle backpressure if GUI thread falls behind during extreme flood (> 1 MB queued)
         while (!m_closing.load()) {
             int pendingSize = 0;

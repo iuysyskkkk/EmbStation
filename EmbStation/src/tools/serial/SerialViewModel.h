@@ -4,12 +4,15 @@
 #include <QFile>
 #include <QHash>
 #include <QObject>
+#include <QPointer>
 #include <QStringList>
 #include <QThread>
 #include <QTimer>
+#include <atomic>
 
 #include "SerialLogModel.h"
 #include "SerialWorker.h"
+#include "core/AsyncFileWriter.h"
 #include "transport/JLinkSessionHub.h"
 #include "transport/TerminalSessionStore.h"
 
@@ -176,6 +179,7 @@ private slots:
     void onRttError(const QString &message);
     void onRttInfo(const QString &message);
     void onRttFlushTick();
+    void onRttBatchFlush();
     void onRateTick();
     void onHotplugTick();
     void onReconnectDelayTimeout();
@@ -183,6 +187,13 @@ private slots:
 private:
     void setLastError(const QString &error);
     void setConnectionState(const QString &state);
+    void refreshPortsAsync(bool triggerHotplugChecks = false);
+    void applyEnumeratedPorts(const QStringList &nextPorts,
+                              const QStringList &nextDisplay,
+                              const QHash<QString, QString> &nextHints,
+                              const QHash<QString, QString> &nextDescriptions,
+                              bool triggerHotplugChecks);
+    void updateHotplugInterval();
     QString currentAutoSaveTag() const;
     void loadAutoSaveSettings();
     void saveAutoSaveSettings() const;
@@ -238,13 +249,13 @@ private:
     bool m_autoSaveEnabled = true;
     QString m_autoSaveDir;
     QString m_autoSaveFilePath;
-    QFile m_autoSaveFile;
-    bool m_autoSaveDirty = false;
+    AsyncFileWriter m_autoSaveWriter;
     bool m_exporting = false;
     QString m_lastError;
 
     QTimer m_rateTimer;
     QTimer m_hotplugTimer;
+    std::atomic<bool> m_portScanRunning{false};
 
     // Native SEGGER J-Link RTT Viewer backend (replaces standalone RTT Viewer)
     QString m_transportMode = QStringLiteral("Serial");
@@ -255,7 +266,10 @@ private:
     bool m_rttActive = false;
     JLinkRttTelemetrySource m_rttSource;
     QByteArray m_rttRxBuffer;
+    QVector<SerialLogEntry> m_rttPendingEntries;
     QTimer m_rttFlushTimer;
+    QTimer m_rttBatchTimer;
+    bool m_rttStatsDirty = false;
     QFile m_rttCaptureFile;
 
     // Saved & recent devices for Serial / J-Link RTT

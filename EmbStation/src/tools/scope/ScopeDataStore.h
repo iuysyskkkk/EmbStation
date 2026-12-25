@@ -136,6 +136,7 @@ public:
 
     void moveChannelToGroup(int channelIndex, int targetGroupId);
     void setChannelVisible(int channelIndex, bool visible);
+    void setAllChannelsVisible(bool visible, const QString &nameFilter = QString());
     void setChannelName(int channelIndex, const QString &name);
     void setChannelColor(int channelIndex, const QString &hexColor);
     void setChannelScaleOffset(int channelIndex, double scale, double offset);
@@ -180,7 +181,17 @@ public:
     QJsonObject toProfileJson(const QVariantMap &transportMeta) const;
     bool loadProfileJson(const QJsonObject &root, QVariantMap *outTransportMeta, QString *errorOut);
 
+    struct CaptureSnapshot {
+        QVector<ScopeGroup> groups;
+        QVector<ScopeChannel> channels;
+        QHash<uint8_t, ScopeStreamBuffer> streams;
+        QVector<ScopeEventMarker> markers;
+    };
+
     // Lossless multi-stream capture archive (.embcap) + CSV export/import for offline replay
+    CaptureSnapshot takeCaptureSnapshot() const;
+    static QByteArray buildCaptureArchiveFromSnapshot(const CaptureSnapshot &snap);
+    static QByteArray buildCsvExportFromSnapshot(const CaptureSnapshot &snap);
     QByteArray buildCaptureArchive() const;
     bool loadCaptureArchive(const QByteArray &rawBytes, QString *errorOut = nullptr);
     QByteArray buildCsvExport() const;

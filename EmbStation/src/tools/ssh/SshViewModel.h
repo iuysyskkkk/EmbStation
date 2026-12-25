@@ -8,6 +8,7 @@
 #include <QVariantList>
 #include <QVariantMap>
 
+#include "core/AsyncFileWriter.h"
 #include "tools/serial/SerialLogModel.h"
 #include "transport/SftpClient.h"
 #include "transport/SshTransport.h"
@@ -235,8 +236,7 @@ private:
     bool m_autoSaveEnabled = true;
     QString m_autoSaveDir;
     QString m_autoSaveFilePath;
-    QFile m_autoSaveFile;
-    bool m_autoSaveDirty = false;
+    AsyncFileWriter m_autoSaveWriter;
     bool m_exporting = false;
     QString m_lastError;
 

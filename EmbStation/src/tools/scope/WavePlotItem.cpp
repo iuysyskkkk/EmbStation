@@ -18,16 +18,6 @@
 
 namespace {
 
-void clearChildNodes(QSGNode *parent)
-{
-    if (!parent)
-        return;
-    while (QSGNode *child = parent->firstChild()) {
-        parent->removeChildNode(child);
-        delete child;
-    }
-}
-
 QSGGeometryNode *createLineNode(unsigned int drawingMode, const QColor &color, float lineWidth = 1.0f)
 {
     auto *node = new QSGGeometryNode();
@@ -83,6 +73,30 @@ struct PlotRootNode : public QSGNode
     QSGClipNode *plotClipNode = nullptr;
     QSGNode *markersContainer = nullptr;
 
+    // Pooled GPU nodes — zero per-frame delete/new churn
+    std::vector<QSGGeometryNode *> curveNodes;
+    std::vector<QSGGeometryNode *> fillNodes;
+    QSGGeometryNode *dropMarkerNode = nullptr;
+    QSGGeometryNode *infoMarkerNode = nullptr;
+    QSGGeometryNode *warnMarkerNode = nullptr;
+    QSGGeometryNode *errMarkerNode = nullptr;
+
+    QSGGeometryNode *playbackLimitNode = nullptr;
+    QSGGeometryNode *anchorNode = nullptr;
+    QSGGeometryNode *crosshairNode = nullptr;
+
+    // Reusable scratch geometry buffers (zero per-frame heap allocs once warmed up)
+    std::vector<QPointF> borderPts;
+    std::vector<QPointF> gridPts;
+    std::vector<QPointF> zeroPts;
+    std::vector<QPointF> curvePts;
+    std::vector<QPointF> fillPts;
+    std::vector<QPointF> mDropPts;
+    std::vector<QPointF> mInfoPts;
+    std::vector<QPointF> mWarnPts;
+    std::vector<QPointF> mErrPts;
+    std::vector<QPointF> cursorPts;
+
     PlotRootNode()
     {
         bgNode = new QSGSimpleRectNode();
@@ -101,13 +115,63 @@ struct PlotRootNode : public QSGNode
         waveClipNode->setIsRectangular(true);
         curvesContainer = new QSGNode();
         waveClipNode->appendChildNode(curvesContainer);
+        dropMarkerNode = createLineNode(QSGGeometry::DrawLines, QColor(255, 105, 97, 85), 1.0f);
+        infoMarkerNode = createLineNode(QSGGeometry::DrawLines, QColor("#0071E3"), 1.1f);
+        warnMarkerNode = createLineNode(QSGGeometry::DrawLines, QColor("#FF9F0A"), 1.1f);
+        errMarkerNode = createLineNode(QSGGeometry::DrawLines, QColor("#FF453A"), 1.1f);
+        waveClipNode->appendChildNode(dropMarkerNode);
+        waveClipNode->appendChildNode(infoMarkerNode);
+        waveClipNode->appendChildNode(warnMarkerNode);
+        waveClipNode->appendChildNode(errMarkerNode);
         appendChildNode(waveClipNode);
 
         plotClipNode = new QSGClipNode();
         plotClipNode->setIsRectangular(true);
         markersContainer = new QSGNode();
+        playbackLimitNode = createLineNode(QSGGeometry::DrawLines, QColor("#0071E3"), 1.6f);
+        anchorNode = createLineNode(QSGGeometry::DrawLines, QColor("#FF9F0A"), 1.6f);
+        crosshairNode = createLineNode(QSGGeometry::DrawLines, Qt::transparent, 1.0f);
+        markersContainer->appendChildNode(playbackLimitNode);
+        markersContainer->appendChildNode(anchorNode);
+        markersContainer->appendChildNode(crosshairNode);
         plotClipNode->appendChildNode(markersContainer);
         appendChildNode(plotClipNode);
+    }
+
+    QSGGeometryNode *acquireCurveNode(size_t index, float lineWidth)
+    {
+        while (curveNodes.size() <= index) {
+            auto *n = createLineNode(QSGGeometry::DrawLineStrip, Qt::transparent, lineWidth);
+            curvesContainer->appendChildNode(n);
+            curveNodes.push_back(n);
+        }
+        auto *n = curveNodes[index];
+        if (n->geometry()->lineWidth() != lineWidth)
+            n->geometry()->setLineWidth(lineWidth);
+        return n;
+    }
+
+    QSGGeometryNode *acquireFillNode(size_t index)
+    {
+        while (fillNodes.size() <= index) {
+            auto *n = createLineNode(QSGGeometry::DrawTriangles, Qt::transparent, 1.0f);
+            curvesContainer->prependChildNode(n);
+            fillNodes.push_back(n);
+        }
+        return fillNodes[index];
+    }
+
+    void hideUnusedPooledNodes(size_t usedCurves, size_t usedFills)
+    {
+        static const std::vector<QPointF> kEmpty;
+        for (size_t i = usedCurves; i < curveNodes.size(); ++i) {
+            if (curveNodes[i]->geometry()->vertexCount() != 0)
+                setLineNodePoints(curveNodes[i], kEmpty, Qt::transparent);
+        }
+        for (size_t i = usedFills; i < fillNodes.size(); ++i) {
+            if (fillNodes[i]->geometry()->vertexCount() != 0)
+                setLineNodePoints(fillNodes[i], kEmpty, Qt::transparent);
+        }
     }
 };
 
@@ -154,8 +218,10 @@ WavePlotItem::WavePlotItem(QQuickItem *parent)
     m_repaintTimer.setInterval(16);
     connect(&m_repaintTimer, &QTimer::timeout, this, [this]() {
         m_repaintPending = false;
-        if (isVisible())
+        if (isVisible()) {
+            polish();
             update();
+        }
     });
 
     // Sparse text/HUD overlay coalescing (25 FPS during live data, 60 FPS on interaction)
@@ -168,15 +234,54 @@ WavePlotItem::WavePlotItem(QQuickItem *parent)
     });
 }
 
-void WavePlotItem::scheduleRepaint(bool immediateOverlay)
+void WavePlotItem::updatePolish()
+{
+    if (!m_store || width() <= 1.0 || height() <= 1.0)
+        return;
+
+    // Resolve Auto-Y strictly on the GUI thread before Qt Quick render-thread sync,
+    // eliminating any GUI/render data race on m_autoYStableMin/Max & m_lastResolvedYMin/Max.
+    if (m_curvesDirty && !isLogicGroup()) {
+        double yMin = -10.0;
+        double yMax = 10.0;
+        resolveYRange(m_store->xMin(), m_store->xMax(), &yMin, &yMax, true);
+        const bool yChanged = !m_overlayHasPainted
+                              || std::abs(yMin - m_overlayLastYMin) > 1e-9
+                              || std::abs(yMax - m_overlayLastYMax) > 1e-9;
+        m_lastResolvedYMin = yMin;
+        m_lastResolvedYMax = yMax;
+        m_yRangeResolved = true;
+        if (yChanged && m_overlay && !m_overlayPending) {
+            m_overlayPending = true;
+            m_overlayTimer.setInterval(40);
+            m_overlayTimer.start();
+        }
+    }
+}
+
+void WavePlotItem::scheduleRepaint(bool immediateOverlay, bool curvesChanged)
 {
     if (!isVisible())
         return;
+
+    if (curvesChanged)
+        m_curvesDirty = true;
+    m_crosshairDirty = true;
 
     if (!m_repaintPending) {
         m_repaintPending = true;
         m_repaintTimer.start();
     }
+
+    // Skip redundant 25 FPS full-canvas QImage overlay rasterization during live data when
+    // an Analog pane has no X axis, no active crosshair, no markers, and Y-axis hasn't changed.
+    const bool needOverlay = immediateOverlay
+                             || !m_overlayHasPainted
+                             || m_showXAxis
+                             || isLogicGroup()
+                             || (m_store && (m_store->crosshairActive() || !m_store->markers().isEmpty()));
+    if (!needOverlay)
+        return;
 
     const int targetInterval = immediateOverlay ? 16 : 40;
     if (!m_overlayPending) {
@@ -191,12 +296,17 @@ void WavePlotItem::scheduleRepaint(bool immediateOverlay)
 
 void WavePlotItem::scheduleDataRepaint()
 {
-    scheduleRepaint(false);
+    scheduleRepaint(false, true);
 }
 
 void WavePlotItem::scheduleInteractiveRepaint()
 {
-    scheduleRepaint(true);
+    scheduleRepaint(true, true);
+}
+
+void WavePlotItem::scheduleCrosshairRepaint()
+{
+    scheduleRepaint(true, false);
 }
 
 void WavePlotItem::geometryChange(const QRectF &newGeometry, const QRectF &oldGeometry)
@@ -231,11 +341,12 @@ void WavePlotItem::setStore(QObject *storeObj)
             scheduleInteractiveRepaint();
         });
         connect(m_store, &ScopeDataStore::axesChanged, this, &WavePlotItem::scheduleInteractiveRepaint);
-        connect(m_store, &ScopeDataStore::crosshairChanged, this, &WavePlotItem::scheduleInteractiveRepaint);
+        connect(m_store, &ScopeDataStore::crosshairChanged, this, &WavePlotItem::scheduleCrosshairRepaint);
         connect(m_store, &ScopeDataStore::markersChanged, this, &WavePlotItem::scheduleInteractiveRepaint);
     }
     m_autoYInitialized = false;
     m_yRangeResolved = false;
+    m_overlayHasPainted = false;
     emit storeChanged();
     scheduleRepaint(true);
 }
@@ -360,26 +471,42 @@ void WavePlotItem::resolveYRange(double xMin, double xMax, double *outYMin, doub
         const ScopeChannel &ch = channels.at(c);
         if (!ch.visible || ch.groupId != m_groupId)
             continue;
-        const int sCount = m_store->streamSampleCount(ch.streamId);
-        if (sCount <= 0)
+        const ScopeStreamBuffer *sb = m_store->stream(ch.streamId);
+        if (!sb || sb->count <= 0 || ch.buffer.size() < sb->capacity)
             continue;
+        const int sCount = sb->count;
+        const int cap = sb->capacity;
+        const int oldest = (sCount < cap) ? 0 : sb->head;
         const int iStart = qMax(0, m_store->streamFindIndexForTimestamp(ch.streamId, xMin) - 1);
         const int iEnd = qMin(sCount - 1, m_store->streamFindIndexForTimestamp(ch.streamId, xMax) + 1);
         const int span = iEnd - iStart + 1;
         // Scan every sample up to 16k points to eliminate stride parity jitter on noisy signals
         const int stride = (span > 16000) ? qMax(1, span / 8000) : 1;
-        const int alignedStart = (stride > 1) ? (iStart - (iStart % stride)) : iStart;
-        for (int i = qMax(0, alignedStart); i <= iEnd; i += stride) {
-            const double v = m_store->channelValueAt(c, i);
-            if (!std::isfinite(v))
-                continue;
-            if (!hasAny) {
-                lo = hi = v;
-                hasAny = true;
-            } else {
-                if (v < lo) lo = v;
-                if (v > hi) hi = v;
+        const int alignedStart = qMax(0, (stride > 1) ? (iStart - (iStart % stride)) : iStart);
+
+        const double *valData = ch.buffer.constData();
+        const bool isAnalog = (ch.kind == ScopeChannelKind::Analog);
+        const double chScale = ch.scale;
+        const double chOffset = ch.offset;
+
+        int phys = oldest + alignedStart;
+        if (phys >= cap)
+            phys -= cap;
+        for (int i = alignedStart; i <= iEnd; i += stride) {
+            const double raw = valData[phys];
+            const double v = isAnalog ? (raw * chScale + chOffset) : raw;
+            if (std::isfinite(v)) {
+                if (!hasAny) {
+                    lo = hi = v;
+                    hasAny = true;
+                } else {
+                    if (v < lo) lo = v;
+                    if (v > hi) hi = v;
+                }
             }
+            phys += stride;
+            if (phys >= cap)
+                phys %= cap;
         }
     }
 
@@ -462,27 +589,36 @@ double WavePlotItem::pixelToY(double py, const QRectF &pr, double yMin, double y
 // ══════════════════════════════════════════════════════════════════════════════
 QSGNode *WavePlotItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *)
 {
+    const bool isNewRoot = (oldNode == nullptr);
     auto *root = static_cast<PlotRootNode *>(oldNode);
     if (!root)
         root = new PlotRootNode();
+
+    const bool rebuildCurves = isNewRoot || m_curvesDirty;
+    m_curvesDirty = false;
+    m_crosshairDirty = false;
 
     const QRectF bounds(0.0, 0.0, width(), height());
     const QColor bgColor = m_darkTheme ? QColor("#0F0F12") : QColor("#FAFAFC");
     const QColor gridColor = m_darkTheme ? QColor(255, 255, 255, 18) : QColor(0, 0, 0, 16);
     const QColor zeroLineColor = m_darkTheme ? QColor(255, 255, 255, 42) : QColor(0, 0, 0, 38);
     const QColor borderColor = m_darkTheme ? QColor("#2C2C2E") : QColor("#E5E5EA");
-
-    root->bgNode->setRect(bounds);
-    root->bgNode->setColor(bgColor);
-
-    clearChildNodes(root->curvesContainer);
-    clearChildNodes(root->markersContainer);
+    static const std::vector<QPointF> kEmptyPts;
 
     if (!m_store || width() <= 1.0 || height() <= 1.0) {
-        std::vector<QPointF> empty;
-        setLineNodePoints(root->gridNode, empty, gridColor);
-        setLineNodePoints(root->zeroNode, empty, zeroLineColor);
-        setLineNodePoints(root->borderNode, empty, borderColor);
+        root->bgNode->setRect(bounds);
+        root->bgNode->setColor(bgColor);
+        setLineNodePoints(root->gridNode, kEmptyPts, gridColor);
+        setLineNodePoints(root->zeroNode, kEmptyPts, zeroLineColor);
+        setLineNodePoints(root->borderNode, kEmptyPts, borderColor);
+        root->hideUnusedPooledNodes(0, 0);
+        setLineNodePoints(root->dropMarkerNode, kEmptyPts, Qt::transparent);
+        setLineNodePoints(root->infoMarkerNode, kEmptyPts, Qt::transparent);
+        setLineNodePoints(root->warnMarkerNode, kEmptyPts, Qt::transparent);
+        setLineNodePoints(root->errMarkerNode, kEmptyPts, Qt::transparent);
+        setLineNodePoints(root->playbackLimitNode, kEmptyPts, Qt::transparent);
+        setLineNodePoints(root->anchorNode, kEmptyPts, Qt::transparent);
+        setLineNodePoints(root->crosshairNode, kEmptyPts, Qt::transparent);
         root->waveClipNode->setClipRect(QRectF());
         root->plotClipNode->setClipRect(QRectF());
         return root;
@@ -492,342 +628,373 @@ QSGNode *WavePlotItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *)
     const double xMin = m_store->xMin();
     const double xMax = m_store->xMax();
     const double xSpan = qMax(1e-6, xMax - xMin);
-    const bool logicMode = isLogicGroup();
-
-    auto mapX = [&](double x) -> double {
-        return pr.left() + ((x - xMin) / xSpan) * pr.width();
-    };
-
-    // 1. Border (4 line segments)
-    std::vector<QPointF> borderPts;
-    borderPts.reserve(8);
-    borderPts.emplace_back(pr.left(), pr.top());
-    borderPts.emplace_back(pr.right(), pr.top());
-    borderPts.emplace_back(pr.right(), pr.top());
-    borderPts.emplace_back(pr.right(), pr.bottom());
-    borderPts.emplace_back(pr.right(), pr.bottom());
-    borderPts.emplace_back(pr.left(), pr.bottom());
-    borderPts.emplace_back(pr.left(), pr.bottom());
-    borderPts.emplace_back(pr.left(), pr.top());
-    setLineNodePoints(root->borderNode, borderPts, borderColor);
-
-    // 2. Grid lines (Vertical + Horizontal or Logic Track Dividers)
-    std::vector<QPointF> gridPts;
-    std::vector<QPointF> zeroPts;
-    gridPts.reserve(48);
-
-    const int targetXTicks = qBound(4, static_cast<int>(pr.width() / 95.0), 12);
-    const double xStep = niceStep(xSpan, targetXTicks);
-    const double xFirst = std::ceil(xMin / xStep) * xStep;
-    for (double xv = xFirst; xv <= xMax + xStep * 0.001; xv += xStep) {
-        const double px = mapX(xv);
-        if (px < pr.left() - 1.0 || px > pr.right() + 1.0)
-            continue;
-        gridPts.emplace_back(px, pr.top());
-        gridPts.emplace_back(px, pr.bottom());
-    }
-
-    // 3. Waveforms clip rect
+    const double invXSpanW = pr.width() / xSpan;
     const bool hasLimit = m_store->hasPlaybackLimit();
     const double limitX = hasLimit ? m_store->playbackLimitSec() : xMax;
-    QRectF waveClip = pr;
-    if (hasLimit)
-        waveClip.setRight(qBound(pr.left(), mapX(limitX), pr.right()));
-    root->waveClipNode->setClipRect(waveClip);
-    root->plotClipNode->setClipRect(pr);
 
-    const auto &channels = m_store->channels();
+    auto mapX = [&](double x) -> double {
+        return pr.left() + (x - xMin) * invXSpanW;
+    };
 
-    if (!logicMode) {
-        double yMin = -10.0;
-        double yMax = 10.0;
-        resolveYRange(xMin, xMax, &yMin, &yMax, true);
-        const double ySpan = qMax(1e-9, yMax - yMin);
-        m_lastResolvedYMin = yMin;
-        m_lastResolvedYMax = yMax;
-        m_yRangeResolved = true;
+    if (rebuildCurves) {
+        root->bgNode->setRect(bounds);
+        root->bgNode->setColor(bgColor);
 
-        auto mapY = [&](double y) -> double {
-            return pr.bottom() - ((y - yMin) / ySpan) * pr.height();
-        };
+        const bool logicMode = isLogicGroup();
 
-        const int targetYTicks = qBound(3, static_cast<int>(pr.height() / 36.0), 8);
-        const double yStep = niceStep(ySpan, targetYTicks);
-        const double yFirst = std::ceil(yMin / yStep) * yStep;
-        for (double yv = yFirst; yv <= yMax + yStep * 0.001; yv += yStep) {
-            const double py = mapY(yv);
-            if (py < pr.top() - 1.0 || py > pr.bottom() + 1.0)
+        // 1. Border (4 line segments)
+        auto &borderPts = root->borderPts;
+        borderPts.clear();
+        borderPts.reserve(8);
+        borderPts.emplace_back(pr.left(), pr.top());
+        borderPts.emplace_back(pr.right(), pr.top());
+        borderPts.emplace_back(pr.right(), pr.top());
+        borderPts.emplace_back(pr.right(), pr.bottom());
+        borderPts.emplace_back(pr.right(), pr.bottom());
+        borderPts.emplace_back(pr.left(), pr.bottom());
+        borderPts.emplace_back(pr.left(), pr.bottom());
+        borderPts.emplace_back(pr.left(), pr.top());
+        setLineNodePoints(root->borderNode, borderPts, borderColor);
+
+        // 2. Grid lines (Vertical + Horizontal or Logic Track Dividers)
+        auto &gridPts = root->gridPts;
+        auto &zeroPts = root->zeroPts;
+        gridPts.clear();
+        zeroPts.clear();
+        gridPts.reserve(48);
+
+        const int targetXTicks = qBound(4, static_cast<int>(pr.width() / 95.0), 12);
+        const double xStep = niceStep(xSpan, targetXTicks);
+        const double xFirst = std::ceil(xMin / xStep) * xStep;
+        for (double xv = xFirst; xv <= xMax + xStep * 0.001; xv += xStep) {
+            const double px = mapX(xv);
+            if (px < pr.left() - 1.0 || px > pr.right() + 1.0)
                 continue;
-            const bool isZero = (std::abs(yv) < yStep * 1e-4);
-            if (isZero) {
-                zeroPts.emplace_back(pr.left(), py);
-                zeroPts.emplace_back(pr.right(), py);
-            } else {
-                gridPts.emplace_back(pr.left(), py);
-                gridPts.emplace_back(pr.right(), py);
-            }
+            gridPts.emplace_back(px, pr.top());
+            gridPts.emplace_back(px, pr.bottom());
         }
 
-        // GPU Analog Waveforms (Min-Max Per-Pixel Decimated DrawLineStrip)
-        const int pixelCols = qMax(1, static_cast<int>(pr.width()));
-        std::vector<QPointF> pts;
+        // 3. Waveforms clip rect
+        QRectF waveClip = pr;
+        if (hasLimit)
+            waveClip.setRight(qBound(pr.left(), mapX(limitX), pr.right()));
+        root->waveClipNode->setClipRect(waveClip);
+        root->plotClipNode->setClipRect(pr);
 
-        for (int c = 0; c < channels.size(); ++c) {
-            const ScopeChannel &ch = channels.at(c);
-            if (!ch.visible || ch.groupId != m_groupId)
-                continue;
+        const auto &channels = m_store->channels();
+        size_t usedCurves = 0;
+        size_t usedFills = 0;
 
-            const int sCount = m_store->streamSampleCount(ch.streamId);
-            if (sCount <= 0)
-                continue;
+        if (!logicMode) {
+            // Read GUI-thread polished Y-range snapshot (zero render-thread mutation!)
+            const double yMin = m_yRangeResolved ? m_lastResolvedYMin : -10.0;
+            const double yMax = m_yRangeResolved ? m_lastResolvedYMax : 10.0;
+            const double ySpan = qMax(1e-9, yMax - yMin);
+            const double invYSpanH = pr.height() / ySpan;
 
-            const int iStart = qMax(0, m_store->streamFindIndexForTimestamp(ch.streamId, xMin) - 1);
-            const int iEnd = qMin(sCount - 1, m_store->streamFindIndexForTimestamp(ch.streamId, xMax) + 1);
-            const int visiblePoints = iEnd - iStart + 1;
-            const bool decimate = (visiblePoints > pixelCols * 2);
+            auto mapY = [&](double y) -> double {
+                return pr.bottom() - (y - yMin) * invYSpanH;
+            };
 
-            pts.clear();
-            if (!decimate) {
-                pts.reserve(static_cast<size_t>(visiblePoints) * (ch.kind != ScopeChannelKind::Analog ? 2 : 1));
-                for (int i = iStart; i <= iEnd; ++i) {
-                    const double px = mapX(m_store->streamTimestampAt(ch.streamId, i));
-                    const double py = mapY(m_store->channelValueAt(c, i));
-                    if (!pts.empty() && ch.kind != ScopeChannelKind::Analog)
-                        pts.emplace_back(px, pts.back().y());
-                    pts.emplace_back(px, py);
+            const int targetYTicks = qBound(3, static_cast<int>(pr.height() / 36.0), 8);
+            const double yStep = niceStep(ySpan, targetYTicks);
+            const double yFirst = std::ceil(yMin / yStep) * yStep;
+            for (double yv = yFirst; yv <= yMax + yStep * 0.001; yv += yStep) {
+                const double py = mapY(yv);
+                if (py < pr.top() - 1.0 || py > pr.bottom() + 1.0)
+                    continue;
+                const bool isZero = (std::abs(yv) < yStep * 1e-4);
+                if (isZero) {
+                    zeroPts.emplace_back(pr.left(), py);
+                    zeroPts.emplace_back(pr.right(), py);
+                } else {
+                    gridPts.emplace_back(pr.left(), py);
+                    gridPts.emplace_back(pr.right(), py);
                 }
-            } else {
-                pts.reserve(static_cast<size_t>(pixelCols) * 4);
-                int curCol = -1;
-                double colMinY = 0.0;
-                double colMaxY = 0.0;
-                double colFirstY = 0.0;
-                double colLastY = 0.0;
-
-                auto flushCol = [&](int col) {
-                    if (col < 0)
-                        return;
-                    const double xPx = pr.left() + static_cast<double>(col) + 0.5;
-                    pts.emplace_back(xPx, colFirstY);
-                    if (std::abs(colMaxY - colMinY) > 0.5) {
-                        pts.emplace_back(xPx, colMinY);
-                        pts.emplace_back(xPx, colMaxY);
-                    }
-                    pts.emplace_back(xPx, colLastY);
-                };
-
-                for (int i = iStart; i <= iEnd; ++i) {
-                    const double px = mapX(m_store->streamTimestampAt(ch.streamId, i));
-                    const double py = mapY(m_store->channelValueAt(c, i));
-                    const int col = static_cast<int>(std::floor(px - pr.left()));
-                    if (col != curCol) {
-                        flushCol(curCol);
-                        curCol = col;
-                        colFirstY = colLastY = colMinY = colMaxY = py;
-                    } else {
-                        if (py < colMinY) colMinY = py;
-                        if (py > colMaxY) colMaxY = py;
-                        colLastY = py;
-                    }
-                }
-                flushCol(curCol);
             }
 
-            if (pts.size() >= 2) {
-                auto *curveNode = createLineNode(QSGGeometry::DrawLineStrip, ch.color, 1.75f);
-                setLineNodePoints(curveNode, pts, ch.color);
-                root->curvesContainer->appendChildNode(curveNode);
-            }
-        }
-    } else {
-        // Logic / State Track Dividers + GPU Digital Step-Hold Waveforms
-        QVector<int> trackChIndices;
-        for (int c = 0; c < channels.size(); ++c) {
-            if (channels.at(c).visible && channels.at(c).groupId == m_groupId)
-                trackChIndices.push_back(c);
-        }
+            // GPU Analog Waveforms (Direct ring-buffer pointer scan, zero QHash / modulo in inner loop)
+            const int pixelCols = qMax(1, static_cast<int>(pr.width()));
+            auto &pts = root->curvePts;
 
-        const int nTracks = trackChIndices.size();
-        if (nTracks > 0) {
-            const double rowH = pr.height() / static_cast<double>(nTracks);
-            const double liveEndX = m_store->hasAnySamples()
-                                        ? qMin(qMin(xMax, limitX), m_store->latestTimeSec())
-                                        : qMin(xMax, limitX);
-
-            for (int r = 1; r < nTracks; ++r) {
-                const double yTop = pr.top() + r * rowH;
-                gridPts.emplace_back(pr.left(), yTop);
-                gridPts.emplace_back(pr.right(), yTop);
-            }
-
-            std::vector<QPointF> stepPts;
-            std::vector<QPointF> fillTris;
-
-            for (int r = 0; r < nTracks; ++r) {
-                const int c = trackChIndices.at(r);
+            for (int c = 0; c < channels.size(); ++c) {
                 const ScopeChannel &ch = channels.at(c);
-                if (ch.kind == ScopeChannelKind::State)
-                    continue; // State rounded pills with text are rendered in overlay
-
-                const int sCount = m_store->streamSampleCount(ch.streamId);
-                if (sCount <= 0)
+                if (!ch.visible || ch.groupId != m_groupId)
                     continue;
 
-                const double yTop = pr.top() + r * rowH;
-                const double pad = qBound(3.0, rowH * 0.16, 8.0);
-                const double barH = qMin(qMax(6.0, rowH - 2.0 * pad), 26.0);
-                const double yMid = yTop + rowH * 0.5;
-                const double yHigh = yMid - barH * 0.5;
-                const double yLow = yMid + barH * 0.5;
+                const ScopeStreamBuffer *sb = m_store->stream(ch.streamId);
+                if (!sb || sb->count <= 0 || ch.buffer.size() < sb->capacity)
+                    continue;
 
-                int iStart = m_store->streamFindHoldIndexForTimestamp(ch.streamId, xMin);
-                if (iStart < 0)
-                    iStart = 0;
-                const int iEnd = qMin(sCount - 1, m_store->streamFindIndexForTimestamp(ch.streamId, xMax));
+                const int sCount = sb->count;
+                const int cap = sb->capacity;
+                const int oldest = (sCount < cap) ? 0 : sb->head;
+                const double *tsData = sb->timestamps.constData();
+                const double *valData = ch.buffer.constData();
+                const bool isAnalog = (ch.kind == ScopeChannelKind::Analog);
+                const double chScale = ch.scale;
+                const double chOffset = ch.offset;
 
-                stepPts.clear();
-                fillTris.clear();
+                const int iStart = qMax(0, m_store->streamFindIndexForTimestamp(ch.streamId, xMin) - 1);
+                const int iEnd = qMin(sCount - 1, m_store->streamFindIndexForTimestamp(ch.streamId, xMax) + 1);
+                const int visiblePoints = iEnd - iStart + 1;
+                const bool decimate = (visiblePoints > pixelCols * 2);
 
-                bool curHigh = (m_store->channelValueAt(c, iStart) >= 0.5);
-                double prevT = qMax(xMin, m_store->streamTimestampAt(ch.streamId, iStart));
-                double prevX = qMax(pr.left(), mapX(prevT));
-                double prevY = curHigh ? yHigh : yLow;
-                stepPts.emplace_back(prevX, prevY);
+                int phys = oldest + iStart;
+                if (phys >= cap)
+                    phys -= cap;
 
-                auto addHighRect = [&](double x0, double x1) {
-                    if (x1 <= x0)
-                        return;
-                    fillTris.emplace_back(x0, yHigh);
-                    fillTris.emplace_back(x1, yHigh);
-                    fillTris.emplace_back(x1, yLow);
-                    fillTris.emplace_back(x0, yHigh);
-                    fillTris.emplace_back(x1, yLow);
-                    fillTris.emplace_back(x0, yLow);
-                };
+                pts.clear();
+                if (!decimate) {
+                    pts.reserve(static_cast<size_t>(visiblePoints) * (isAnalog ? 1 : 2));
+                    for (int i = iStart; i <= iEnd; ++i) {
+                        const double px = pr.left() + (tsData[phys] - xMin) * invXSpanW;
+                        const double raw = valData[phys];
+                        const double val = isAnalog ? (raw * chScale + chOffset) : raw;
+                        const double py = pr.bottom() - (val - yMin) * invYSpanH;
+                        if (!pts.empty() && !isAnalog)
+                            pts.emplace_back(px, pts.back().y());
+                        pts.emplace_back(px, py);
+                        if (++phys == cap)
+                            phys = 0;
+                    }
+                } else {
+                    pts.reserve(static_cast<size_t>(pixelCols) * 4);
+                    int curCol = -1;
+                    double colMinY = 0.0;
+                    double colMaxY = 0.0;
+                    double colFirstY = 0.0;
+                    double colLastY = 0.0;
 
-                int lastToggleCol = -999;
-                int togglesInCol = 0;
+                    auto flushCol = [&](int col) {
+                        if (col < 0)
+                            return;
+                        const double xPx = pr.left() + static_cast<double>(col) + 0.5;
+                        pts.emplace_back(xPx, colFirstY);
+                        if (std::abs(colMaxY - colMinY) > 0.5) {
+                            pts.emplace_back(xPx, colMinY);
+                            pts.emplace_back(xPx, colMaxY);
+                        }
+                        pts.emplace_back(xPx, colLastY);
+                    };
 
-                for (int i = iStart + 1; i <= iEnd; ++i) {
-                    const double ti = m_store->streamTimestampAt(ch.streamId, i);
-                    if (ti > xMax)
-                        break;
-                    const bool nextHigh = (m_store->channelValueAt(c, i) >= 0.5);
-                    const double nextX = mapX(ti);
-                    const int col = static_cast<int>(std::floor(nextX));
+                    for (int i = iStart; i <= iEnd; ++i) {
+                        const double px = pr.left() + (tsData[phys] - xMin) * invXSpanW;
+                        const double raw = valData[phys];
+                        const double val = isAnalog ? (raw * chScale + chOffset) : raw;
+                        const double py = pr.bottom() - (val - yMin) * invYSpanH;
+                        const int col = static_cast<int>(std::floor(px - pr.left()));
+                        if (col != curCol) {
+                            flushCol(curCol);
+                            curCol = col;
+                            colFirstY = colLastY = colMinY = colMaxY = py;
+                        } else {
+                            if (py < colMinY) colMinY = py;
+                            if (py > colMaxY) colMaxY = py;
+                            colLastY = py;
+                        }
+                        if (++phys == cap)
+                            phys = 0;
+                    }
+                    flushCol(curCol);
+                }
 
-                    if (nextHigh != curHigh) {
-                        if (curHigh)
-                            addHighRect(prevX, nextX);
+                if (pts.size() >= 2) {
+                    auto *curveNode = root->acquireCurveNode(usedCurves++, 1.75f);
+                    setLineNodePoints(curveNode, pts, ch.color);
+                }
+            }
+        } else {
+            // Logic / State Track Dividers + GPU Digital Step-Hold Waveforms
+            QVector<int> trackChIndices;
+            for (int c = 0; c < channels.size(); ++c) {
+                if (channels.at(c).visible && channels.at(c).groupId == m_groupId)
+                    trackChIndices.push_back(c);
+            }
 
-                        if (col == lastToggleCol) {
-                            ++togglesInCol;
-                            if (togglesInCol <= 2) {
+            const int nTracks = trackChIndices.size();
+            if (nTracks > 0) {
+                const double rowH = pr.height() / static_cast<double>(nTracks);
+                const double liveEndX = m_store->hasAnySamples()
+                                            ? qMin(qMin(xMax, limitX), m_store->latestTimeSec())
+                                            : qMin(xMax, limitX);
+
+                for (int r = 1; r < nTracks; ++r) {
+                    const double yTop = pr.top() + r * rowH;
+                    gridPts.emplace_back(pr.left(), yTop);
+                    gridPts.emplace_back(pr.right(), yTop);
+                }
+
+                auto &stepPts = root->curvePts;
+                auto &fillTris = root->fillPts;
+
+                for (int r = 0; r < nTracks; ++r) {
+                    const int c = trackChIndices.at(r);
+                    const ScopeChannel &ch = channels.at(c);
+                    if (ch.kind == ScopeChannelKind::State)
+                        continue; // State rounded pills with text are rendered in overlay
+
+                    const ScopeStreamBuffer *sb = m_store->stream(ch.streamId);
+                    if (!sb || sb->count <= 0 || ch.buffer.size() < sb->capacity)
+                        continue;
+
+                    const int sCount = sb->count;
+                    const int cap = sb->capacity;
+                    const int oldest = (sCount < cap) ? 0 : sb->head;
+                    const double *tsData = sb->timestamps.constData();
+                    const double *valData = ch.buffer.constData();
+
+                    const double yTop = pr.top() + r * rowH;
+                    const double pad = qBound(3.0, rowH * 0.16, 8.0);
+                    const double barH = qMin(qMax(6.0, rowH - 2.0 * pad), 26.0);
+                    const double yMid = yTop + rowH * 0.5;
+                    const double yHigh = yMid - barH * 0.5;
+                    const double yLow = yMid + barH * 0.5;
+
+                    int iStart = m_store->streamFindHoldIndexForTimestamp(ch.streamId, xMin);
+                    if (iStart < 0)
+                        iStart = 0;
+                    const int iEnd = qMin(sCount - 1, m_store->streamFindIndexForTimestamp(ch.streamId, xMax));
+
+                    stepPts.clear();
+                    fillTris.clear();
+
+                    int phys = oldest + iStart;
+                    if (phys >= cap)
+                        phys -= cap;
+                    bool curHigh = (valData[phys] >= 0.5);
+                    double prevT = qMax(xMin, tsData[phys]);
+                    double prevX = qMax(pr.left(), mapX(prevT));
+                    double prevY = curHigh ? yHigh : yLow;
+                    stepPts.emplace_back(prevX, prevY);
+
+                    auto addHighRect = [&](double x0, double x1) {
+                        if (x1 <= x0)
+                            return;
+                        fillTris.emplace_back(x0, yHigh);
+                        fillTris.emplace_back(x1, yHigh);
+                        fillTris.emplace_back(x1, yLow);
+                        fillTris.emplace_back(x0, yHigh);
+                        fillTris.emplace_back(x1, yLow);
+                        fillTris.emplace_back(x0, yLow);
+                    };
+
+                    int lastToggleCol = -999;
+                    int togglesInCol = 0;
+
+                    if (++phys == cap)
+                        phys = 0;
+                    for (int i = iStart + 1; i <= iEnd; ++i) {
+                        const double ti = tsData[phys];
+                        if (ti > xMax)
+                            break;
+                        const bool nextHigh = (valData[phys] >= 0.5);
+                        if (++phys == cap)
+                            phys = 0;
+                        if (nextHigh != curHigh) {
+                            const double nextX = pr.left() + (ti - xMin) * invXSpanW;
+                            const int col = static_cast<int>(std::floor(nextX));
+                            if (curHigh)
+                                addHighRect(prevX, nextX);
+
+                            if (col == lastToggleCol) {
+                                ++togglesInCol;
+                                if (togglesInCol <= 2) {
+                                    stepPts.emplace_back(nextX, prevY);
+                                    stepPts.emplace_back(nextX, nextHigh ? yHigh : yLow);
+                                }
+                            } else {
+                                lastToggleCol = col;
+                                togglesInCol = 1;
                                 stepPts.emplace_back(nextX, prevY);
                                 stepPts.emplace_back(nextX, nextHigh ? yHigh : yLow);
                             }
-                        } else {
-                            lastToggleCol = col;
-                            togglesInCol = 1;
-                            stepPts.emplace_back(nextX, prevY);
-                            stepPts.emplace_back(nextX, nextHigh ? yHigh : yLow);
+
+                            curHigh = nextHigh;
+                            prevX = nextX;
+                            prevY = curHigh ? yHigh : yLow;
                         }
-
-                        curHigh = nextHigh;
-                        prevX = nextX;
-                        prevY = curHigh ? yHigh : yLow;
                     }
-                }
 
-                const double endX = qMin(pr.right(), mapX(qMax(prevT, liveEndX)));
-                if (endX > prevX) {
-                    if (curHigh)
-                        addHighRect(prevX, endX);
-                    stepPts.emplace_back(endX, prevY);
-                }
+                    const double endX = qMin(pr.right(), mapX(qMax(prevT, liveEndX)));
+                    if (endX > prevX) {
+                        if (curHigh)
+                            addHighRect(prevX, endX);
+                        stepPts.emplace_back(endX, prevY);
+                    }
 
-                if (!fillTris.empty()) {
-                    QColor highFill = ch.color;
-                    highFill.setAlpha(m_darkTheme ? 48 : 34);
-                    auto *fillNode = createLineNode(QSGGeometry::DrawTriangles, highFill, 1.0f);
-                    setLineNodePoints(fillNode, fillTris, highFill);
-                    root->curvesContainer->appendChildNode(fillNode);
-                }
-                if (stepPts.size() >= 2) {
-                    auto *lineNode = createLineNode(QSGGeometry::DrawLineStrip, ch.color, 1.6f);
-                    setLineNodePoints(lineNode, stepPts, ch.color);
-                    root->curvesContainer->appendChildNode(lineNode);
+                    if (!fillTris.empty()) {
+                        QColor highFill = ch.color;
+                        highFill.setAlpha(m_darkTheme ? 48 : 34);
+                        auto *fillNode = root->acquireFillNode(usedFills++);
+                        setLineNodePoints(fillNode, fillTris, highFill);
+                    }
+                    if (stepPts.size() >= 2) {
+                        auto *lineNode = root->acquireCurveNode(usedCurves++, 1.6f);
+                        setLineNodePoints(lineNode, stepPts, ch.color);
+                    }
                 }
             }
         }
-    }
 
-    setLineNodePoints(root->gridNode, gridPts, gridColor);
-    setLineNodePoints(root->zeroNode, zeroPts, zeroLineColor);
+        root->hideUnusedPooledNodes(usedCurves, usedFills);
+        setLineNodePoints(root->gridNode, gridPts, gridColor);
+        setLineNodePoints(root->zeroNode, zeroPts, zeroLineColor);
 
-    // 4. Event Marker Dashed Vertical Lines (Clipped to waveClip)
-    const double markerMaxX = hasLimit ? qMin(xMax, limitX) : xMax;
-    const auto &markers = m_store->markers();
-    if (!markers.isEmpty()) {
-        std::vector<QPointF> mInfoPts, mWarnPts, mErrPts, mDropPts;
+        // 4. Event Marker Dashed Vertical Lines (Clipped to waveClip)
+        const double markerMaxX = hasLimit ? qMin(xMax, limitX) : xMax;
+        const auto &markers = m_store->markers();
+        root->mDropPts.clear();
+        root->mInfoPts.clear();
+        root->mWarnPts.clear();
+        root->mErrPts.clear();
         for (const ScopeEventMarker &m : markers) {
             if (m.timestampSec < xMin || m.timestampSec > markerMaxX)
                 continue;
             const double px = mapX(m.timestampSec);
             if (m.level == 3)
-                appendDashedVLine(mDropPts, px, pr.top(), pr.bottom(), 3.0, 4.0);
+                appendDashedVLine(root->mDropPts, px, pr.top(), pr.bottom(), 3.0, 4.0);
             else if (m.level == 2)
-                appendDashedVLine(mErrPts, px, pr.top(), pr.bottom());
+                appendDashedVLine(root->mErrPts, px, pr.top(), pr.bottom());
             else if (m.level == 1)
-                appendDashedVLine(mWarnPts, px, pr.top(), pr.bottom());
+                appendDashedVLine(root->mWarnPts, px, pr.top(), pr.bottom());
             else
-                appendDashedVLine(mInfoPts, px, pr.top(), pr.bottom());
+                appendDashedVLine(root->mInfoPts, px, pr.top(), pr.bottom());
         }
-        auto addMarkerLines = [&](const std::vector<QPointF> &lpts, const QColor &col, float w = 1.1f) {
-            if (lpts.empty())
-                return;
-            auto *n = createLineNode(QSGGeometry::DrawLines, col, w);
-            setLineNodePoints(n, lpts, col);
-            root->curvesContainer->appendChildNode(n);
-        };
-        addMarkerLines(mDropPts, QColor(255, 105, 97, 85), 1.0f);
-        addMarkerLines(mInfoPts, QColor("#0071E3"));
-        addMarkerLines(mWarnPts, QColor("#FF9F0A"));
-        addMarkerLines(mErrPts, QColor("#FF453A"));
+        setLineNodePoints(root->dropMarkerNode, root->mDropPts, QColor(255, 105, 97, 85));
+        setLineNodePoints(root->infoMarkerNode, root->mInfoPts, QColor("#0071E3"));
+        setLineNodePoints(root->warnMarkerNode, root->mWarnPts, QColor("#FF9F0A"));
+        setLineNodePoints(root->errMarkerNode, root->mErrPts, QColor("#FF453A"));
     }
 
-    // 5. Playback Limit Line, Reference Cursor A Line, Hover Crosshair Line (Clipped to pr)
+    // 5. Playback Limit Line, Reference Cursor A Line, Hover Crosshair Line (Lightweight hover-only path)
+    auto &cPts = root->cursorPts;
+    cPts.clear();
     if (hasLimit && limitX >= xMin && limitX <= xMax) {
         const double px = mapX(limitX);
-        std::vector<QPointF> limPts = { QPointF(px, pr.top()), QPointF(px, pr.bottom()) };
-        auto *n = createLineNode(QSGGeometry::DrawLines, QColor("#0071E3"), 1.6f);
-        setLineNodePoints(n, limPts, QColor("#0071E3"));
-        root->markersContainer->appendChildNode(n);
+        cPts.emplace_back(px, pr.top());
+        cPts.emplace_back(px, pr.bottom());
     }
+    setLineNodePoints(root->playbackLimitNode, cPts, QColor("#0071E3"));
 
-    if (m_store->hasAnySamples()) {
-        if (m_store->anchorActive()) {
-            const double apx = mapX(m_store->anchorX());
-            if (apx >= pr.left() && apx <= pr.right()) {
-                std::vector<QPointF> aPts = { QPointF(apx, pr.top()), QPointF(apx, pr.bottom()) };
-                auto *n = createLineNode(QSGGeometry::DrawLines, QColor("#FF9F0A"), 1.6f);
-                setLineNodePoints(n, aPts, QColor("#FF9F0A"));
-                root->markersContainer->appendChildNode(n);
-            }
-        }
-
-        if (m_store->crosshairActive()) {
-            const double px = mapX(m_store->crosshairX());
-            if (px >= pr.left() && px <= pr.right()) {
-                const QColor crossColor = m_darkTheme ? QColor(255, 255, 255, 110) : QColor(0, 113, 227, 130);
-                std::vector<QPointF> cPts;
-                appendDashedVLine(cPts, px, pr.top(), pr.bottom(), 5.0, 4.0);
-                auto *n = createLineNode(QSGGeometry::DrawLines, crossColor, 1.0f);
-                setLineNodePoints(n, cPts, crossColor);
-                root->markersContainer->appendChildNode(n);
-            }
+    cPts.clear();
+    if (m_store->hasAnySamples() && m_store->anchorActive()) {
+        const double apx = mapX(m_store->anchorX());
+        if (apx >= pr.left() && apx <= pr.right()) {
+            cPts.emplace_back(apx, pr.top());
+            cPts.emplace_back(apx, pr.bottom());
         }
     }
+    setLineNodePoints(root->anchorNode, cPts, QColor("#FF9F0A"));
+
+    cPts.clear();
+    const QColor crossColor = m_darkTheme ? QColor(255, 255, 255, 110) : QColor(0, 113, 227, 130);
+    if (m_store->hasAnySamples() && m_store->crosshairActive()) {
+        const double px = mapX(m_store->crosshairX());
+        if (px >= pr.left() && px <= pr.right())
+            appendDashedVLine(cPts, px, pr.top(), pr.bottom(), 5.0, 4.0);
+    }
+    setLineNodePoints(root->crosshairNode, cPts, crossColor);
 
     return root;
 }
@@ -862,10 +1029,18 @@ void WavePlotItem::paintAnalogOverlay(QPainter *painter, const QRectF &pr, doubl
 
     double yMin = -10.0;
     double yMax = 10.0;
-    resolveYRange(xMin, xMax, &yMin, &yMax, false);
+    if (m_yRangeResolved) {
+        yMin = m_lastResolvedYMin;
+        yMax = m_lastResolvedYMax;
+    } else {
+        resolveYRange(xMin, xMax, &yMin, &yMax, false);
+        m_lastResolvedYMin = yMin;
+        m_lastResolvedYMax = yMax;
+    }
     const double ySpan = qMax(1e-9, yMax - yMin);
-    m_lastResolvedYMin = yMin;
-    m_lastResolvedYMax = yMax;
+    m_overlayLastYMin = yMin;
+    m_overlayLastYMax = yMax;
+    m_overlayHasPainted = true;
 
     auto mapX = [&](double x) -> double {
         return pr.left() + ((x - xMin) / xSpan) * pr.width();
@@ -1025,9 +1200,15 @@ void WavePlotItem::paintLogicOverlay(QPainter *painter, const QRectF &pr, double
         if (ch.kind != ScopeChannelKind::State)
             continue;
 
-        const int sCount = m_store->streamSampleCount(ch.streamId);
-        if (sCount <= 0)
+        const ScopeStreamBuffer *sb = m_store->stream(ch.streamId);
+        if (!sb || sb->count <= 0 || ch.buffer.size() < sb->capacity)
             continue;
+
+        const int sCount = sb->count;
+        const int cap = sb->capacity;
+        const int oldest = (sCount < cap) ? 0 : sb->head;
+        const double *tsData = sb->timestamps.constData();
+        const double *valData = ch.buffer.constData();
 
         const double yTop = pr.top() + r * rowH;
         const double pad = qBound(3.0, rowH * 0.16, 8.0);
@@ -1041,9 +1222,12 @@ void WavePlotItem::paintLogicOverlay(QPainter *painter, const QRectF &pr, double
             iStart = 0;
         const int iEnd = qMin(sCount - 1, m_store->streamFindIndexForTimestamp(ch.streamId, xMax));
 
+        int phys = oldest + iStart;
+        if (phys >= cap)
+            phys -= cap;
         painter->setFont(stateFont);
-        int curState = static_cast<int>(std::llround(m_store->channelValueAt(c, iStart)));
-        double segStartT = qMax(xMin, m_store->streamTimestampAt(ch.streamId, iStart));
+        int curState = static_cast<int>(std::llround(valData[phys]));
+        double segStartT = qMax(xMin, tsData[phys]);
 
         auto drawStateSeg = [&](double t0, double t1, int stVal) {
             const double x0 = qMax(pr.left(), mapX(t0));
@@ -1066,11 +1250,15 @@ void WavePlotItem::paintLogicOverlay(QPainter *painter, const QRectF &pr, double
             }
         };
 
+        if (++phys == cap)
+            phys = 0;
         for (int i = iStart + 1; i <= iEnd; ++i) {
-            const double ti = m_store->streamTimestampAt(ch.streamId, i);
+            const double ti = tsData[phys];
             if (ti > xMax)
                 break;
-            const int nextState = static_cast<int>(std::llround(m_store->channelValueAt(c, i)));
+            const int nextState = static_cast<int>(std::llround(valData[phys]));
+            if (++phys == cap)
+                phys = 0;
             if (nextState != curState) {
                 drawStateSeg(segStartT, ti, curState);
                 curState = nextState;
@@ -1080,6 +1268,7 @@ void WavePlotItem::paintLogicOverlay(QPainter *painter, const QRectF &pr, double
         const double endT = qMax(segStartT, liveEndX);
         if (endT > segStartT)
             drawStateSeg(segStartT, endT, curState);
+        m_overlayHasPainted = true;
     }
 
     paintMarkerTags(painter, pr, xMin, hasLimit ? qMin(xMax, limitX) : xMax);

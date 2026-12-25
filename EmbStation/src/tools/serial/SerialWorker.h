@@ -2,6 +2,7 @@
 #define SERIALWORKER_H
 
 #include <QByteArray>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QObject>
 #include <QSerialPort>
@@ -82,6 +83,8 @@ private:
 
     QFile m_captureFile;
     QString m_capturePath;
+    QElapsedTimer m_captureFlushClock;
+    bool m_captureDirty = false;
 
 #ifdef Q_OS_WIN
     HANDLE m_winHandle = INVALID_HANDLE_VALUE;

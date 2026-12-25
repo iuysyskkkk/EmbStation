@@ -525,6 +525,14 @@ void BleService::connectToDevice(const QString &address)
     }
     const QString canonicalAddress = deviceDisplayAddress(info);
 
+    if (!m_activeAddress.isEmpty() && m_activeAddress != canonicalAddress && m_controllers.contains(m_activeAddress)) {
+        auto *prev = m_controllers.take(m_activeAddress);
+        clearServicesForAddress(m_activeAddress);
+        prev->disconnect(this);
+        prev->disconnectFromDevice();
+        prev->deleteLater();
+    }
+
     if (m_controllers.contains(canonicalAddress)) {
         auto *existing = m_controllers.take(canonicalAddress);
         clearServicesForAddress(canonicalAddress);

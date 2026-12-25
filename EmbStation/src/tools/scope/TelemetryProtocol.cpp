@@ -5,6 +5,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QVarLengthArray>
 #include <cmath>
 #include <cstring>
 
@@ -253,6 +254,13 @@ void EmbPlotCodec::feed(const QByteArray &chunk, double hostNowSec, IScopeDataSi
 
     int pos = 0;
     const int n = m_buffer.size();
+    ScopeSampleBatch pendingBatch;
+    auto flushPendingBatch = [&]() {
+        if (pendingBatch.frameCount > 0) {
+            sink.pushBatch(std::move(pendingBatch));
+            pendingBatch = ScopeSampleBatch{};
+        }
+    };
 
     while (pos + EmbPlotProto::kHeaderSize <= n) {
         if (static_cast<uint8_t>(m_buffer[pos]) != EmbPlotProto::kMagicByte0
@@ -295,6 +303,7 @@ void EmbPlotCodec::feed(const QByteArray &chunk, double hostNowSec, IScopeDataSi
         if (m_hasLastSeq) {
             const uint16_t delta = static_cast<uint16_t>(seq - m_lastSeq);
             if (delta > 1 && delta < 32768u) {
+                flushPendingBatch();
                 const uint32_t dropped = static_cast<uint32_t>(delta - 1u);
                 m_droppedFrames += dropped;
                 const uint8_t sid = (payLen > 0) ? static_cast<uint8_t>(m_buffer[pos + EmbPlotProto::kHeaderSize]) : 0;
@@ -307,18 +316,21 @@ void EmbPlotCodec::feed(const QByteArray &chunk, double hostNowSec, IScopeDataSi
         const char *payloadPtr = m_buffer.constData() + pos + EmbPlotProto::kHeaderSize;
         switch (msgType) {
         case EmbPlotProto::MsgSchema:
+            flushPendingBatch();
             handleSchemaFrame(payloadPtr, static_cast<int>(payLen), sink);
             break;
         case EmbPlotProto::MsgDataUniform:
-            handleUniformDataFrame(payloadPtr, static_cast<int>(payLen), flags, hostNowSec, sink);
+            handleUniformDataFrame(payloadPtr, static_cast<int>(payLen), flags, hostNowSec, sink, pendingBatch);
             break;
         case EmbPlotProto::MsgDataMixed:
-            handleMixedDataFrame(payloadPtr, static_cast<int>(payLen), flags, hostNowSec, sink);
+            handleMixedDataFrame(payloadPtr, static_cast<int>(payLen), flags, hostNowSec, sink, pendingBatch);
             break;
         case EmbPlotProto::MsgMarker:
+            flushPendingBatch();
             handleMarkerFrame(payloadPtr, static_cast<int>(payLen), flags, hostNowSec, sink);
             break;
         case EmbPlotProto::MsgSync:
+            flushPendingBatch();
             if (payLen >= 1 && static_cast<uint8_t>(payloadPtr[0]) == EmbPlotProto::SyncResetTimeBase) {
                 m_hasGlobalBaseUs = false;
                 m_globalBaseUs = 0;
@@ -331,6 +343,8 @@ void EmbPlotCodec::feed(const QByteArray &chunk, double hostNowSec, IScopeDataSi
 
         pos += totalFrameLen;
     }
+
+    flushPendingBatch();
 
     if (pos > 0)
         m_buffer.remove(0, pos);
@@ -411,7 +425,8 @@ void EmbPlotCodec::handleSchemaFrame(const char *payload, int len, IScopeDataSin
     }
 }
 
-void EmbPlotCodec::handleUniformDataFrame(const char *payload, int len, uint8_t flags, double hostNowSec, IScopeDataSink &sink)
+void EmbPlotCodec::handleUniformDataFrame(const char *payload, int len, uint8_t flags, double hostNowSec,
+                                          IScopeDataSink &sink, ScopeSampleBatch &batch)
 {
     if (len < 4)
         return;
@@ -433,11 +448,17 @@ void EmbPlotCodec::handleUniformDataFrame(const char *payload, int len, uint8_t 
     int offset = 4;
     const int rowBytes = static_cast<int>(chCount) * elemSize;
 
-    ScopeSampleBatch batch;
-    batch.streamId = streamId;
-    batch.channelCount = chCount;
-    batch.timestampsSec.reserve(sampleCount);
-    batch.values.reserve(static_cast<int>(sampleCount) * static_cast<int>(chCount));
+    // Coalesce consecutive frames for the same (streamId, channelCount) within feed()
+    if (batch.frameCount > 0 && (batch.streamId != streamId || batch.channelCount != chCount)) {
+        sink.pushBatch(std::move(batch));
+        batch = ScopeSampleBatch{};
+    }
+    if (batch.frameCount == 0) {
+        batch.streamId = streamId;
+        batch.channelCount = chCount;
+    }
+    batch.timestampsSec.reserve(batch.timestampsSec.size() + sampleCount);
+    batch.values.reserve(batch.values.size() + static_cast<int>(sampleCount) * static_cast<int>(chCount));
 
     if (!perSampleTs) {
         uint64_t t0Us = 0;
@@ -516,31 +537,28 @@ void EmbPlotCodec::handleUniformDataFrame(const char *payload, int len, uint8_t 
 
             const char *rowPtr = entryPtr + tsBytes;
             bool rowValid = true;
-            QVector<double> rowVals;
-            rowVals.reserve(chCount);
+            double rowVals[64];
             for (int c = 0; c < chCount; ++c) {
                 const double v = readTypedValue(rowPtr + c * elemSize, dtype);
                 if (!std::isfinite(v)) {
                     rowValid = false;
                     break;
                 }
-                rowVals.push_back(v);
+                rowVals[c] = v;
             }
             if (rowValid) {
                 batch.timestampsSec.push_back(tSec);
-                for (double v : rowVals)
-                    batch.values.push_back(v);
+                for (int c = 0; c < chCount; ++c)
+                    batch.values.push_back(rowVals[c]);
                 ++batch.frameCount;
                 ++m_decodedFrames;
             }
         }
     }
-
-    if (batch.frameCount > 0)
-        sink.pushBatch(std::move(batch));
 }
 
-void EmbPlotCodec::handleMixedDataFrame(const char *payload, int len, uint8_t flags, double hostNowSec, IScopeDataSink &sink)
+void EmbPlotCodec::handleMixedDataFrame(const char *payload, int len, uint8_t flags, double hostNowSec,
+                                        IScopeDataSink &sink, ScopeSampleBatch &batch)
 {
     if (len < 4)
         return;
@@ -565,11 +583,16 @@ void EmbPlotCodec::handleMixedDataFrame(const char *payload, int len, uint8_t fl
 
     int offset = 4;
 
-    ScopeSampleBatch batch;
-    batch.streamId = streamId;
-    batch.channelCount = static_cast<uint16_t>(chCount);
-    batch.timestampsSec.reserve(sampleCount);
-    batch.values.reserve(static_cast<int>(sampleCount) * chCount);
+    if (batch.frameCount > 0 && (batch.streamId != streamId || batch.channelCount != static_cast<uint16_t>(chCount))) {
+        sink.pushBatch(std::move(batch));
+        batch = ScopeSampleBatch{};
+    }
+    if (batch.frameCount == 0) {
+        batch.streamId = streamId;
+        batch.channelCount = static_cast<uint16_t>(chCount);
+    }
+    batch.timestampsSec.reserve(batch.timestampsSec.size() + sampleCount);
+    batch.values.reserve(batch.values.size() + static_cast<int>(sampleCount) * chCount);
 
     if (!perSampleTs) {
         uint64_t t0Us = 0;
@@ -607,8 +630,8 @@ void EmbPlotCodec::handleMixedDataFrame(const char *payload, int len, uint8_t fl
 
             const char *recPtr = payload + offset + s * static_cast<int>(recordSize);
             bool rowValid = true;
-            QVector<double> rowVals;
-            rowVals.reserve(chCount);
+            QVarLengthArray<double, 64> rowVals;
+            rowVals.resize(chCount);
             for (int c = 0; c < chCount; ++c) {
                 bool ok = false;
                 const double v = extractChannelValue(recPtr, static_cast<int>(recordSize), schema.channels.at(c), &ok);
@@ -616,12 +639,12 @@ void EmbPlotCodec::handleMixedDataFrame(const char *payload, int len, uint8_t fl
                     rowValid = false;
                     break;
                 }
-                rowVals.push_back(v);
+                rowVals[c] = v;
             }
             if (rowValid) {
                 batch.timestampsSec.push_back(tSec);
-                for (double v : rowVals)
-                    batch.values.push_back(v);
+                for (int c = 0; c < chCount; ++c)
+                    batch.values.push_back(rowVals[c]);
                 ++batch.frameCount;
                 ++m_decodedFrames;
             }
@@ -640,8 +663,8 @@ void EmbPlotCodec::handleMixedDataFrame(const char *payload, int len, uint8_t fl
 
             const char *recPtr = entryPtr + tsBytes;
             bool rowValid = true;
-            QVector<double> rowVals;
-            rowVals.reserve(chCount);
+            QVarLengthArray<double, 64> rowVals;
+            rowVals.resize(chCount);
             for (int c = 0; c < chCount; ++c) {
                 bool ok = false;
                 const double v = extractChannelValue(recPtr, static_cast<int>(recordSize), schema.channels.at(c), &ok);
@@ -649,20 +672,17 @@ void EmbPlotCodec::handleMixedDataFrame(const char *payload, int len, uint8_t fl
                     rowValid = false;
                     break;
                 }
-                rowVals.push_back(v);
+                rowVals[c] = v;
             }
             if (rowValid) {
                 batch.timestampsSec.push_back(tSec);
-                for (double v : rowVals)
-                    batch.values.push_back(v);
+                for (int c = 0; c < chCount; ++c)
+                    batch.values.push_back(rowVals[c]);
                 ++batch.frameCount;
                 ++m_decodedFrames;
             }
         }
     }
-
-    if (batch.frameCount > 0)
-        sink.pushBatch(std::move(batch));
 }
 
 void EmbPlotCodec::handleMarkerFrame(const char *payload, int len, uint8_t flags, double hostNowSec, IScopeDataSink &sink)

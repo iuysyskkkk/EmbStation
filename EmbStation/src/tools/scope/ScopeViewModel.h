@@ -399,6 +399,8 @@ private:
     QTimer m_metricsTimer;
     quint64 m_lastMetricsFrames = 0;
     double m_sampleRateHz = 0.0;
+    mutable QVariantMap m_cachedLatestTexts;
+    mutable bool m_latestTextsDirty = true;
 
     // Replay state
     bool m_replayLoaded = false;
@@ -410,6 +412,7 @@ private:
     double m_replaySpeed = 1.0;
     QTimer m_replayTimer;
     QElapsedTimer m_replayTickClock;
+    QElapsedTimer m_replayValuesClock;
 };
 
 #endif // SCOPEVIEWMODEL_H

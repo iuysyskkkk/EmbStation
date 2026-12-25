@@ -56,13 +56,16 @@ SerialViewModel::SerialViewModel(ExportService *exportService,
     m_rttFlushTimer.setSingleShot(true);
     connect(&m_rttFlushTimer, &QTimer::timeout, this, &SerialViewModel::onRttFlushTick);
 
+    m_rttBatchTimer.setSingleShot(true);
+    connect(&m_rttBatchTimer, &QTimer::timeout, this, &SerialViewModel::onRttBatchFlush);
+
     m_sessionStore.load();
 
     m_rateTimer.setInterval(1000);
     connect(&m_rateTimer, &QTimer::timeout, this, &SerialViewModel::onRateTick);
     m_rateTimer.start();
 
-    m_hotplugTimer.setInterval(1000);
+    m_hotplugTimer.setInterval(3000);
     connect(&m_hotplugTimer, &QTimer::timeout, this, &SerialViewModel::onHotplugTick);
     m_hotplugTimer.start();
 
@@ -70,7 +73,7 @@ SerialViewModel::SerialViewModel(ExportService *exportService,
     connect(&m_reconnectDelayTimer, &QTimer::timeout, this, &SerialViewModel::onReconnectDelayTimeout);
 
     loadAutoSaveSettings();
-    refreshPorts();
+    refreshPortsAsync(false);
 }
 
 SerialViewModel::~SerialViewModel()
@@ -79,6 +82,7 @@ SerialViewModel::~SerialViewModel()
     m_hotplugTimer.stop();
     m_reconnectDelayTimer.stop();
     m_rttFlushTimer.stop();
+    m_rttBatchTimer.stop();
     stopAutoSaveSession();
     if (m_rttCaptureFile.isOpen())
         m_rttCaptureFile.close();
@@ -120,6 +124,65 @@ void SerialViewModel::refreshPorts()
         nextDescriptions.insert(portInfo.portName.toUpper(), desc);
     }
 
+    applyEnumeratedPorts(nextPorts, nextDisplay, nextHints, nextDescriptions, false);
+}
+
+void SerialViewModel::refreshPortsAsync(bool triggerHotplugChecks)
+{
+    if (m_portScanRunning.exchange(true))
+        return;
+
+    QPointer<SerialViewModel> guard(this);
+    QThread *worker = QThread::create([guard, triggerHotplugChecks]() {
+        QStringList nextPorts;
+        QStringList nextDisplay;
+        QHash<QString, QString> nextHints;
+        QHash<QString, QString> nextDescriptions;
+
+        const auto ports = DeviceDiscovery::enumerateSerialPorts();
+        nextPorts.reserve(ports.size());
+        nextDisplay.reserve(ports.size());
+
+        for (const auto &portInfo : ports) {
+            nextPorts << portInfo.portName;
+            nextHints.insert(portInfo.portName, portInfo.description + QStringLiteral(" ") + portInfo.manufacturer);
+            nextDisplay << portInfo.displayName;
+
+            QString desc = portInfo.description.trimmed();
+            const QString mfg = portInfo.manufacturer.trimmed();
+            if (desc.isEmpty()) {
+                desc = mfg;
+            } else if (!mfg.isEmpty()
+                       && !desc.contains(mfg, Qt::CaseInsensitive)
+                       && mfg.compare(QStringLiteral("Microsoft"), Qt::CaseInsensitive) != 0
+                       && !mfg.startsWith(QLatin1Char('('))) {
+                desc += QStringLiteral(" (%1)").arg(mfg);
+            }
+            nextDescriptions.insert(portInfo.portName.toUpper(), desc);
+        }
+
+        if (!guard)
+            return;
+        QMetaObject::invokeMethod(
+            guard.data(),
+            [guard, nextPorts, nextDisplay, nextHints, nextDescriptions, triggerHotplugChecks]() {
+                if (!guard)
+                    return;
+                guard->m_portScanRunning.store(false);
+                guard->applyEnumeratedPorts(nextPorts, nextDisplay, nextHints, nextDescriptions, triggerHotplugChecks);
+            },
+            Qt::QueuedConnection);
+    });
+    connect(worker, &QThread::finished, worker, &QObject::deleteLater);
+    worker->start();
+}
+
+void SerialViewModel::applyEnumeratedPorts(const QStringList &nextPorts,
+                                           const QStringList &nextDisplay,
+                                           const QHash<QString, QString> &nextHints,
+                                           const QHash<QString, QString> &nextDescriptions,
+                                           bool triggerHotplugChecks)
+{
     const QString prevActiveDesc = (!m_rttActive && !m_activePort.isEmpty())
                                        ? m_portDescriptions.value(m_activePort.toUpper())
                                        : QString();
@@ -136,6 +199,34 @@ void SerialViewModel::refreshPorts()
             emit activePortChanged();
         }
     }
+
+    if (!triggerHotplugChecks)
+        return;
+
+    // Active COM link monitor: detect USB-UART/CDC unplug even when driver doesn't fail ClearCommError
+    if (m_connected && !m_rttActive && !m_activePort.isEmpty()) {
+        if (indexOfPort(m_activePort) < 0 && !m_disconnectPending) {
+            m_disconnectPending = true;
+            QMetaObject::invokeMethod(
+                m_worker, "forceCloseExternal", Qt::QueuedConnection,
+                Q_ARG(QString, QStringLiteral("%1 disconnected (device removed)").arg(m_activePort)));
+        }
+        return;
+    }
+
+    // Auto-reconnect monitor: wait for the lost COM port to re-enumerate
+    if (m_waitingReconnect && !m_connected && !m_rttActive && !m_attemptingAutoReconnect && !m_reconnectPort.isEmpty()) {
+        if (indexOfPort(m_reconnectPort) >= 0 && !m_reconnectDelayTimer.isActive())
+            m_reconnectDelayTimer.start(350);
+    }
+}
+
+void SerialViewModel::updateHotplugInterval()
+{
+    const bool activeComWatch = (!m_rttActive && (m_connected || m_waitingReconnect));
+    const int targetMs = activeComWatch ? 1000 : 3000;
+    if (m_hotplugTimer.interval() != targetMs)
+        m_hotplugTimer.setInterval(targetMs);
 }
 
 QString SerialViewModel::activePortDescription() const
@@ -710,7 +801,7 @@ void SerialViewModel::setAutoSaveEnabled(bool enabled)
     m_autoSaveEnabled = enabled;
     saveAutoSaveSettings();
     if (m_autoSaveEnabled) {
-        if (m_connected && !m_autoSaveFile.isOpen())
+        if (m_connected && !m_autoSaveWriter.isOpen())
             startAutoSaveSession(currentAutoSaveTag());
     } else {
         stopAutoSaveSession();
@@ -774,20 +865,16 @@ void SerialViewModel::startAutoSaveSession(const QString &sessionTag)
     const QString stamp = QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd_HHmmss"));
     const QString fullPath = dir.filePath(QStringLiteral("%1_%2.log").arg(safeTag, stamp));
 
-    m_autoSaveFile.setFileName(fullPath);
-    if (!m_autoSaveFile.open(QIODevice::WriteOnly | QIODevice::Append | QIODevice::Text)) {
-        setLastError(QStringLiteral("Auto-save open failed: %1").arg(m_autoSaveFile.errorString()));
+    const QString header = QStringLiteral("# EmbStation Session Log — %1 (%2)\n")
+                               .arg(sessionTag, QDateTime::currentDateTime().toString(Qt::ISODate));
+    QString openErr;
+    if (!m_autoSaveWriter.open(fullPath, header.toUtf8(), true, &openErr)) {
+        setLastError(QStringLiteral("Auto-save open failed: %1").arg(openErr));
         return;
     }
 
     m_autoSaveFilePath = QDir::toNativeSeparators(fullPath);
-    m_autoSaveDirty = false;
     emit autoSaveChanged();
-
-    const QString header = QStringLiteral("# EmbStation Session Log — %1 (%2)\n")
-                               .arg(sessionTag, QDateTime::currentDateTime().toString(Qt::ISODate));
-    m_autoSaveFile.write(header.toUtf8());
-    m_autoSaveFile.flush();
 
     m_logModel.appendEntry(SerialLogEntry{
         nowTimestamp(),
@@ -801,11 +888,7 @@ void SerialViewModel::startAutoSaveSession(const QString &sessionTag)
 void SerialViewModel::stopAutoSaveSession()
 {
     const bool hadPath = !m_autoSaveFilePath.isEmpty();
-    if (m_autoSaveFile.isOpen()) {
-        m_autoSaveFile.flush();
-        m_autoSaveFile.close();
-    }
-    m_autoSaveDirty = false;
+    m_autoSaveWriter.close();
     m_autoSaveFilePath.clear();
     if (hadPath)
         emit autoSaveChanged();
@@ -813,11 +896,10 @@ void SerialViewModel::stopAutoSaveSession()
 
 void SerialViewModel::writeAutoSaveEntry(const SerialLogEntry &entry)
 {
-    if (!m_autoSaveFile.isOpen())
+    if (!m_autoSaveWriter.isOpen())
         return;
     const QString line = SerialLogModel::formatFullLine(entry, QStringLiteral("ASCII"), true) + QLatin1Char('\n');
-    m_autoSaveFile.write(line.toUtf8());
-    m_autoSaveDirty = true;
+    m_autoSaveWriter.write(line.toUtf8());
 }
 
 void SerialViewModel::recordLogEntry(const SerialLogEntry &entry)
@@ -831,8 +913,15 @@ void SerialViewModel::recordLogEntries(const QVector<SerialLogEntry> &entries)
     if (entries.isEmpty())
         return;
     m_logModel.appendEntries(entries);
-    for (const auto &entry : entries)
-        writeAutoSaveEntry(entry);
+    if (m_autoSaveWriter.isOpen()) {
+        QByteArray batchBuf;
+        batchBuf.reserve(entries.size() * 96);
+        for (const auto &entry : entries) {
+            batchBuf.append(SerialLogModel::formatFullLine(entry, QStringLiteral("ASCII"), true).toUtf8());
+            batchBuf.append('\n');
+        }
+        m_autoSaveWriter.write(batchBuf);
+    }
 }
 
 void SerialViewModel::clearLog() { m_logModel.clear(); }
@@ -1109,7 +1198,9 @@ void SerialViewModel::onRttConnectedChanged(bool isConn)
         }
     } else {
         m_rttFlushTimer.stop();
+        m_rttBatchTimer.stop();
         onRttFlushTick();
+        onRttBatchFlush();
         stopAutoSaveSession();
         m_rttActive = false;
         m_activeRttSessionId.clear();
@@ -1128,43 +1219,68 @@ void SerialViewModel::onRttBytesReceived(const QByteArray &chunk)
 
     m_rxBytes += chunk.size();
     m_rxWindowBytes += chunk.size();
-    emit statsChanged();
+    m_rttStatsDirty = true;
 
     if (m_rttCaptureFile.isOpen())
         m_rttCaptureFile.write(chunk);
 
     m_rttRxBuffer.append(chunk);
 
-    QVector<SerialLogEntry> entries;
     const QString ts = nowTimestamp();
-    int start = 0;
-    while (true) {
-        const int nl = m_rttRxBuffer.indexOf('\n', start);
+    const qsizetype total = m_rttRxBuffer.size();
+    qsizetype start = 0;
+    while (start < total) {
+        const qsizetype nl = m_rttRxBuffer.indexOf('\n', start);
         if (nl < 0)
             break;
-        QByteArray line = m_rttRxBuffer.mid(start, nl - start + 1);
+        qsizetype lineLen = nl - start;
+        while (lineLen > 0 && m_rttRxBuffer.at(start + lineLen - 1) == '\r')
+            --lineLen;
+        if (lineLen > 0) {
+            m_rttPendingEntries.push_back(SerialLogEntry{
+                ts, QStringLiteral("RX"), QByteArray(m_rttRxBuffer.constData() + start, lineLen), QString(), true
+            });
+        }
         start = nl + 1;
-        // Strip trailing CR/LF for clean line display while keeping exact rawBytes if non-empty
-        while (line.endsWith('\n') || line.endsWith('\r'))
-            line.chop(1);
-        if (!line.isEmpty())
-            entries.push_back(SerialLogEntry{ ts, QStringLiteral("RX"), line, QString(), true });
     }
 
-    if (start > 0)
+    if (start >= total)
+        m_rttRxBuffer.clear();
+    else if (start > 0)
         m_rttRxBuffer.remove(0, start);
 
-    // Flush oversized binary/no-newline chunks immediately to keep latency tiny
+    // Flush oversized binary/no-newline chunks cleanly
     if (m_rttRxBuffer.size() >= 4096) {
-        entries.push_back(SerialLogEntry{ ts, QStringLiteral("RX"), m_rttRxBuffer, QString(), true });
+        m_rttPendingEntries.push_back(SerialLogEntry{ ts, QStringLiteral("RX"), m_rttRxBuffer, QString(), true });
         m_rttRxBuffer.clear();
     }
 
-    if (!entries.isEmpty())
-        recordLogEntries(entries);
+    // Cap single-frame backlog to maxEntries during extreme floods (autoSave still writes batched chunks)
+    const int maxKeep = qMax(500, m_logModel.maxEntries());
+    if (m_rttPendingEntries.size() > maxKeep) {
+        m_rttPendingEntries.erase(m_rttPendingEntries.begin(),
+                                  m_rttPendingEntries.begin() + (m_rttPendingEntries.size() - maxKeep));
+    }
+
+    if (!m_rttBatchTimer.isActive())
+        m_rttBatchTimer.start(qMax(16, m_batchFlushMs));
 
     if (!m_rttRxBuffer.isEmpty())
         m_rttFlushTimer.start(qMax(15, m_frameTimeoutMs));
+}
+
+void SerialViewModel::onRttBatchFlush()
+{
+    m_rttBatchTimer.stop();
+    if (!m_rttPendingEntries.isEmpty()) {
+        QVector<SerialLogEntry> batch;
+        batch.swap(m_rttPendingEntries);
+        recordLogEntries(batch);
+    }
+    if (m_rttStatsDirty) {
+        m_rttStatsDirty = false;
+        emit statsChanged();
+    }
 }
 
 void SerialViewModel::onRttError(const QString &message)
@@ -1223,11 +1339,6 @@ void SerialViewModel::onWorkerCaptureChanged(bool active, const QString &path, c
 
 void SerialViewModel::onRateTick()
 {
-    if (m_autoSaveFile.isOpen() && m_autoSaveDirty) {
-        m_autoSaveFile.flush();
-        m_autoSaveDirty = false;
-    }
-
     const QString nextRx = ProtocolUtils::formatByteRate(static_cast<double>(m_rxWindowBytes));
     const QString nextTx = ProtocolUtils::formatByteRate(static_cast<double>(m_txWindowBytes));
     m_rxWindowBytes = 0;
@@ -1241,24 +1352,8 @@ void SerialViewModel::onRateTick()
 
 void SerialViewModel::onHotplugTick()
 {
-    refreshPorts();
-
-    // Active COM link monitor: detect USB-UART/CDC unplug even when driver doesn't fail ClearCommError
-    if (m_connected && !m_rttActive && !m_activePort.isEmpty()) {
-        if (indexOfPort(m_activePort) < 0 && !m_disconnectPending) {
-            m_disconnectPending = true;
-            QMetaObject::invokeMethod(
-                m_worker, "forceCloseExternal", Qt::QueuedConnection,
-                Q_ARG(QString, QStringLiteral("%1 disconnected (device removed)").arg(m_activePort)));
-        }
-        return;
-    }
-
-    // Auto-reconnect monitor: wait for the lost COM port to re-enumerate
-    if (m_waitingReconnect && !m_connected && !m_rttActive && !m_attemptingAutoReconnect && !m_reconnectPort.isEmpty()) {
-        if (indexOfPort(m_reconnectPort) >= 0 && !m_reconnectDelayTimer.isActive())
-            m_reconnectDelayTimer.start(350);
-    }
+    updateHotplugInterval();
+    refreshPortsAsync(true);
 }
 
 void SerialViewModel::onReconnectDelayTimeout()

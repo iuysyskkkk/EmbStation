@@ -8,6 +8,7 @@ Item {
     id: channelSidebar
 
     property var scope
+    readonly property var latestTextMap: scope ? scope.channelLatestTexts : ({})
     property Item dragOverlayParent: null
     property int draggingChannelIndex: -1
     property int draggingGroupId: -1
@@ -312,11 +313,10 @@ Item {
                                             onEditingFinished: if (scope) scope.setChannelName(chData.index, text)
                                         }
 
-                                        // Live value (updates smoothly at 4 Hz without rebuilding Repeaters!)
+                                        // Live value (updates smoothly via cached map without rebuilding Repeaters!)
                                         Label {
-                                            text: (scope && scope.channelLatestTexts[String(chData.index)] !== undefined)
-                                                  ? scope.channelLatestTexts[String(chData.index)]
-                                                  : chData.latestText
+                                            readonly property string liveVal: channelSidebar.latestTextMap[String(chData.index)] || ""
+                                            text: liveVal !== "" ? liveVal : chData.latestText
                                             font.family: AppleTheme.fontMono
                                             font.pixelSize: 10
                                             color: AppleTheme.textSecondary

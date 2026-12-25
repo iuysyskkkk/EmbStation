@@ -41,6 +41,7 @@ signals:
     void showXAxisChanged();
 
 protected:
+    void updatePolish() override;
     QSGNode *updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *data) override;
     void geometryChange(const QRectF &newGeometry, const QRectF &oldGeometry) override;
     void itemChange(ItemChange change, const ItemChangeData &value) override;
@@ -54,9 +55,10 @@ protected:
     void hoverLeaveEvent(QHoverEvent *event) override;
 
 private:
-    void scheduleRepaint(bool immediateOverlay = false);
+    void scheduleRepaint(bool immediateOverlay = false, bool curvesChanged = true);
     void scheduleDataRepaint();
     void scheduleInteractiveRepaint();
+    void scheduleCrosshairRepaint();
     bool isLogicGroup() const;
     QRectF plotRect() const;
     void resolveYRange(double xMin, double xMax, double *outYMin, double *outYMax, bool allowSmoothUpdate = false) const;
@@ -86,6 +88,8 @@ private:
     bool m_repaintPending = false;
     QTimer m_overlayTimer;
     bool m_overlayPending = false;
+    bool m_curvesDirty = true;
+    bool m_crosshairDirty = true;
 
     bool m_dragging = false;
     QPointF m_lastDragPos;
@@ -97,6 +101,11 @@ private:
     mutable double m_autoYStableMin = -10.0;
     mutable double m_autoYStableMax = 10.0;
     mutable bool m_yRangeResolved = false;
+
+    // Last overlay snapshot to skip redundant 25 FPS full-canvas QImage repaints when unchanged
+    double m_overlayLastYMin = 0.0;
+    double m_overlayLastYMax = 0.0;
+    bool m_overlayHasPainted = false;
 };
 
 #endif // WAVEPLOTITEM_H

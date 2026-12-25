@@ -1746,9 +1746,10 @@ Page {
 
                                 Text {
                                     Layout.fillWidth: true
-                                    readonly property bool useRich: model.isSearchHit && model.styledText !== ""
-                                    readonly property bool useStyled: !useRich && logModel && logModel.viewMode !== "HEX" && model.styledText !== ""
-                                    text: (useRich || useStyled) ? model.styledText : model.displayText
+                                    readonly property string rowStyled: model.styledText
+                                    readonly property bool useRich: model.isSearchHit && rowStyled !== ""
+                                    readonly property bool useStyled: !useRich && logModel && logModel.viewMode !== "HEX" && rowStyled !== ""
+                                    text: (useRich || useStyled) ? rowStyled : model.displayText
                                     textFormat: useRich ? Text.RichText : (useStyled ? Text.StyledText : Text.PlainText)
                                     font.family: AppleTheme.fontMono
                                     font.pixelSize: AppleTheme.logFontSize

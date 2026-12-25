@@ -3,8 +3,11 @@
 
 #include "BleAdvParser.h"
 
+#include <QHash>
+#include <QMutex>
 #include <QObject>
 #include <QString>
+#include <QTimer>
 #include <QVector>
 
 struct WinRtBleAdvPacket {
@@ -17,6 +20,7 @@ struct WinRtBleAdvPacket {
     bool hasConnectableFlag = false;
     bool hasTxPower = false;
     int txPowerDbm = 0;
+    int coalescedCount = 1;   // How many raw packets were merged during coalescing window
     QVector<BleAdSection> sections;
 };
 
@@ -39,8 +43,13 @@ signals:
     void advertisementReceived(const WinRtBleAdvPacket &packet);
 
 private:
+    void flushCoalescedPackets();
+
     struct Impl;
     Impl *m_impl = nullptr;
+    QMutex m_stageMutex;
+    QHash<QString, WinRtBleAdvPacket> m_stagedPackets;
+    QTimer m_flushTimer;
 };
 
 #endif // WINRTBLEADVWATCHER_H

@@ -22,6 +22,8 @@ Item {
                                             ? bleapp.bondedDevices.length : 0
 
     readonly property var filteredBondedDevices: {
+        if (activeTab !== 1)
+            return []
         var _rev = bleManager ? bleManager.detailsRevision : 0
         var list = (typeof bleapp !== "undefined" && bleapp && bleapp.bondedDevices) ? bleapp.bondedDevices : []
         var kw = bondedSearchText.trim().toLowerCase()

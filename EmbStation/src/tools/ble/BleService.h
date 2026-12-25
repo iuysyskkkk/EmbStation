@@ -50,6 +50,8 @@ class BleService : public QObject
         qint64 lastSeenMs = -1;
         int lastRssi = 0;
         QString lastKnownName;
+        mutable BleParsedAdvPacket parsedCache;
+        mutable bool parsedDirty = true;
     };
 
 public:

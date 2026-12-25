@@ -23,27 +23,37 @@ QString sshNowTimestamp()
     return QDateTime::currentDateTime().toString(QStringLiteral("HH:mm:ss.zzz"));
 }
 
-bool isInvisibleSshControlLine(const QByteArray &line)
-{
-    // Preserve genuine blank lines (e.g. empty lines in `cat file.c` or shell output).
-    // Only filter lines that contained ANSI/VT escape sequences and produced zero visible text.
-    if (line.isEmpty())
-        return false;
-    if (!ProtocolUtils::hasAnsiEscape(line))
-        return false;
-    return ProtocolUtils::formatTerminalPlainText(line).trimmed().isEmpty();
-}
+enum class SshLineKind {
+    Normal,
+    PureBlank,
+    InvisibleControl
+};
 
-bool isWhitespaceOnlyLineFast(const QByteArray &line)
+SshLineKind classifySshLine(const QByteArray &line)
 {
+    if (line.isEmpty())
+        return SshLineKind::PureBlank;
+    bool hasEsc = false;
+    bool hasVisible = false;
     for (int i = 0; i < line.size(); ++i) {
         const unsigned char c = static_cast<unsigned char>(line.at(i));
-        if (c == 0x1B)
-            return ProtocolUtils::formatTerminalPlainText(line).trimmed().isEmpty();
+        if (c == 0x1B) {
+            hasEsc = true;
+            break;
+        }
         if (c > 0x20 && c != 0x7F)
-            return false;
+            hasVisible = true;
     }
-    return true;
+    if (!hasEsc)
+        return hasVisible ? SshLineKind::Normal : SshLineKind::PureBlank;
+    return ProtocolUtils::formatTerminalPlainText(line).trimmed().isEmpty()
+        ? SshLineKind::InvisibleControl
+        : SshLineKind::Normal;
+}
+
+bool isInvisibleSshControlLine(const QByteArray &line)
+{
+    return classifySshLine(line) == SshLineKind::InvisibleControl;
 }
 } // namespace
 
@@ -124,7 +134,6 @@ SshViewModel::SshViewModel(ExportService *exportService,
 
     m_rateTimer.setInterval(1000);
     connect(&m_rateTimer, &QTimer::timeout, this, &SshViewModel::onRateTick);
-    m_rateTimer.start();
 }
 
 SshViewModel::~SshViewModel()
@@ -137,6 +146,10 @@ SshViewModel::~SshViewModel()
     m_sftpClient.disconnectFromHost();
     m_sshSource.close();
     clearActiveSecrets();
+    // Clean up any temporary folders staged during SFTP drag-out
+    const QString dragRoot = QDir::temp().filePath(QStringLiteral("EmbStation_sftp_drag"));
+    if (QDir(dragRoot).exists())
+        QDir(dragRoot).removeRecursively();
 }
 
 QVariantList SshViewModel::savedSessions() const
@@ -201,6 +214,7 @@ bool SshViewModel::openSsh(const QString &host,
     m_flushTimer.stop();
     m_currentLine.clear();
     m_lineOpen = false;
+    m_currentLineDirty = false;
     m_consecutiveBlankLines = 0;
     m_hasPendingOpenLineFinal = false;
     m_pendingOpenLineFinal.clear();
@@ -795,6 +809,7 @@ void SshViewModel::clearLog()
 {
     m_flushTimer.stop();
     m_lineOpen = false;
+    m_currentLineDirty = false;
     m_consecutiveBlankLines = 0;
     m_currentLine.clear();
     m_hasPendingOpenLineFinal = false;
@@ -868,6 +883,8 @@ void SshViewModel::onSshConnectedChanged(bool isConn)
 {
     m_connected = isConn;
     if (isConn) {
+        if (!m_rateTimer.isActive())
+            m_rateTimer.start();
         if (m_connectionState == QStringLiteral("Idle"))
             setConnectionState(QStringLiteral("Connecting"));
         setLastError(QString());
@@ -875,7 +892,9 @@ void SshViewModel::onSshConnectedChanged(bool isConn)
         recordLogEntry(SerialLogEntry{ sshNowTimestamp(), QStringLiteral("INFO"), {},
                                        QStringLiteral("Connecting %1...").arg(m_sshSource.endpointSummary()), false });
     } else {
+        m_rateTimer.stop();
         flushOpenLine();
+        onRateTick();
         if (m_captureFile.isOpen()) {
             m_captureFile.close();
             m_capturing = false;
@@ -916,6 +935,7 @@ void SshViewModel::onSshBytesReceived(const QByteArray &chunk)
         const int nl = chunk.indexOf('\n', start);
         if (nl < 0) {
             m_currentLine.append(chunk.constData() + start, chunk.size() - start);
+            m_currentLineDirty = true;
             if (m_currentLine.size() > 8192) {
                 if (!isInvisibleSshControlLine(m_currentLine)) {
                     const SerialLogEntry e{ ts, QStringLiteral("RX"), m_currentLine, QString(), true };
@@ -930,6 +950,7 @@ void SshViewModel::onSshBytesReceived(const QByteArray &chunk)
                     m_lineOpen = false;
                 }
                 m_currentLine.clear();
+                m_currentLineDirty = false;
             }
             break;
         }
@@ -941,13 +962,13 @@ void SshViewModel::onSshBytesReceived(const QByteArray &chunk)
         while (m_currentLine.endsWith('\r'))
             m_currentLine.chop(1);
 
-        if (!isInvisibleSshControlLine(m_currentLine)) {
-            const bool blankLine = isWhitespaceOnlyLineFast(m_currentLine);
-            if (!blankLine) {
+        const SshLineKind kind = classifySshLine(m_currentLine);
+        if (kind != SshLineKind::InvisibleControl) {
+            const bool blankLine = (kind == SshLineKind::PureBlank);
+            if (!blankLine)
                 m_consecutiveBlankLines = 0;
-            } else {
+            else
                 ++m_consecutiveBlankLines;
-            }
             if (!blankLine || m_consecutiveBlankLines <= 1) {
                 const SerialLogEntry finalEntry{ ts, QStringLiteral("RX"), m_currentLine, QString(), true };
                 writeAutoSaveEntry(finalEntry);
@@ -961,6 +982,7 @@ void SshViewModel::onSshBytesReceived(const QByteArray &chunk)
             }
         }
         m_currentLine.clear();
+        m_currentLineDirty = false;
         m_lineOpen = false;
     }
 
@@ -980,6 +1002,7 @@ void SshViewModel::onSshBytesReceived(const QByteArray &chunk)
                 m_logModel.appendEntry(SerialLogEntry{ ts, QStringLiteral("RX"), m_currentLine, QString(), true });
                 m_lineOpen = true;
             }
+            m_currentLineDirty = false;
         }
         if (!m_flushTimer.isActive())
             m_flushTimer.start();
@@ -1010,7 +1033,7 @@ void SshViewModel::flushPendingBatch()
         m_logModel.appendEntries(batch);
     }
 
-    if (!m_currentLine.isEmpty() && !isInvisibleSshControlLine(m_currentLine)) {
+    if (m_currentLineDirty && !m_currentLine.isEmpty() && !isInvisibleSshControlLine(m_currentLine)) {
         if (m_lineOpen && m_logModel.updateLastRawEntry(QStringLiteral("RX"), m_currentLine)) {
             // Updated in place
         } else {
@@ -1018,6 +1041,7 @@ void SshViewModel::flushPendingBatch()
                                                    m_currentLine, QString(), true });
             m_lineOpen = true;
         }
+        m_currentLineDirty = false;
     }
 
     if (!m_pendingAutoSaveBuf.isEmpty() && m_autoSaveWriter.isOpen()) {

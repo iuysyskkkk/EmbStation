@@ -73,7 +73,7 @@ Page {
         id: cursorBlinkTimer
         interval: 530
         repeat: true
-        running: connected && terminalKeySink.activeFocus
+        running: sshPage.visible && connected && terminalKeySink.activeFocus
         onTriggered: cursorBlinkOn = !cursorBlinkOn
         onRunningChanged: cursorBlinkOn = true
     }
@@ -364,10 +364,15 @@ Page {
         }
     }
 
+    onVisibleChanged: {
+        if (visible && autoScrollLog && logModel && !logModel.paused && logModel.count > 0)
+            Qt.callLater(scrollToBottom)
+    }
+
     Connections {
         target: logModel
         function onCountChanged() {
-            if (autoScrollLog && logModel && !logModel.paused && logModel.count > 0)
+            if (sshPage.visible && autoScrollLog && logModel && !logModel.paused && logModel.count > 0)
                 Qt.callLater(scrollToBottom)
         }
         function onSearchHitsChanged() {
@@ -1248,15 +1253,21 @@ Page {
                     Layout.fillHeight: true
                     spacing: 0
 
-                    SftpBrowserPane {
+                    // Lazy-loaded SFTP drawer: avoids instantiating 780 lines of SFTP QML until opened
+                    Loader {
                         id: sftpDrawer
-                        visible: sftpDrawerOpen
-                        serialApp: typeof sshapp !== "undefined" ? sshapp : null
+                        active: sftpDrawerOpen
+                        visible: active
                         Layout.preferredWidth: Math.min(Math.max(220, sftpDrawerWidth), Math.max(240, sshPage.width * 0.45))
                         Layout.fillHeight: true
-                        onCloseRequested: {
-                            sftpDrawerOpen = false
-                            focusTerminal()
+                        sourceComponent: Component {
+                            SftpBrowserPane {
+                                serialApp: typeof sshapp !== "undefined" ? sshapp : null
+                                onCloseRequested: {
+                                    sftpDrawerOpen = false
+                                    focusTerminal()
+                                }
+                            }
                         }
                     }
 
@@ -1479,10 +1490,7 @@ Page {
                                         readonly property string rowStyled: model.styledText
                                         readonly property bool useRich: model.isSearchHit && rowStyled !== ""
                                         readonly property bool useStyled: !useRich && rowStyled !== ""
-                                        readonly property string cursorGlyph: (isActiveTerminalRow && cursorBlinkOn)
-                                                                              ? (useRich || useStyled ? "<font color=\"#BF5AF2\">&#9608;</font>" : "\u2588")
-                                                                              : ""
-                                        text: ((useRich || useStyled) ? rowStyled : model.displayText) + cursorGlyph
+                                        text: (useRich || useStyled) ? rowStyled : model.displayText
                                         textFormat: (useRich || useStyled) ? TextEdit.RichText : TextEdit.PlainText
                                         font.family: AppleTheme.fontMono
                                         font.pixelSize: AppleTheme.logFontSize
@@ -1490,6 +1498,20 @@ Page {
                                                ? AppleTheme.danger
                                                : (model.tag === "INFO" ? AppleTheme.textSecondary : AppleTheme.textPrimary)
                                         wrapMode: TextEdit.WrapAnywhere
+
+                                        // Lightweight GPU rectangle cursor overlay (zero HTML re-parse / QTextDocument relayout on blink!)
+                                        Rectangle {
+                                            readonly property rect endRect: isActiveTerminalRow
+                                                                            ? rowText.positionToRectangle(rowText.length)
+                                                                            : Qt.rect(0, 0, 0, 0)
+                                            visible: isActiveTerminalRow && cursorBlinkOn
+                                            x: endRect.x
+                                            y: endRect.y + 1
+                                            width: Math.max(7, Math.round(AppleTheme.logFontSize * 0.56))
+                                            height: Math.max(AppleTheme.logFontSize, endRect.height - 2)
+                                            radius: 1
+                                            color: "#BF5AF2"
+                                        }
 
                                         onSelectedTextChanged: {
                                             if (selectedText && selectedText.length > 0)

@@ -1163,12 +1163,22 @@ QVariantMap BleService::buildAdvDeviceMap(const QString &address,
             combinedMap.insert(adSectionMergeKey(qs), qs);
     }
 
-    QVector<BleAdSection> sections;
-    sections.reserve(combinedMap.size());
-    for (auto sit = combinedMap.cbegin(); sit != combinedMap.cend(); ++sit)
-        sections.push_back(sit.value());
+    BleParsedAdvPacket parsed;
+    if (hasLiveWinRt && !qtInfo && !cacheIt->parsedDirty) {
+        // Fast path: raw AD bytes unchanged (RSSI-only update) — skip full AD decode & hex formatting!
+        parsed = cacheIt->parsedCache;
+    } else {
+        QVector<BleAdSection> sections;
+        sections.reserve(combinedMap.size());
+        for (auto sit = combinedMap.cbegin(); sit != combinedMap.cend(); ++sit)
+            sections.push_back(sit.value());
 
-    const BleParsedAdvPacket parsed = BleAdvParser::parseSections(sections);
+        parsed = BleAdvParser::parseSections(sections);
+        if (hasLiveWinRt && !qtInfo) {
+            cacheIt->parsedCache = parsed;
+            cacheIt->parsedDirty = false;
+        }
+    }
 
     QString resolvedName = !parsed.localName.isEmpty() ? parsed.localName : fallbackName;
     if ((resolvedName.isEmpty() || resolvedName == QStringLiteral("N/A")) && hasLiveWinRt && !cacheIt->lastKnownName.isEmpty())
@@ -1244,6 +1254,8 @@ void BleService::onWinRtAdvertisement(const WinRtBleAdvPacket &pkt)
         return;
 
     const QString normAddr = pkt.address.toUpper();
+    if (!m_advCache.contains(normAddr) && m_advCache.size() >= 2048)
+        return;
     const qint64 nowMs = m_scanClock.isValid() ? m_scanClock.elapsed() : 0;
 
     CachedAdvState &st = m_advCache[normAddr];
@@ -1254,7 +1266,7 @@ void BleService::onWinRtAdvertisement(const WinRtBleAdvPacket &pkt)
     }
     st.lastSeenMs = nowMs;
     st.lastRssi = pkt.rssi;
-    ++st.packetCount;
+    st.packetCount += qMax(1, pkt.coalescedCount);
 
     if (pkt.advType == QStringLiteral("SCAN_RSP")) {
         st.hasScanResponse = true;
@@ -1281,7 +1293,15 @@ void BleService::onWinRtAdvertisement(const WinRtBleAdvPacket &pkt)
     const bool isScanRsp = (pkt.advType == QStringLiteral("SCAN_RSP"));
     for (BleAdSection sec : pkt.sections) {
         sec.fromScanResponse = isScanRsp;
-        st.mergedSections.insert(adSectionMergeKey(sec), sec);
+        const QString mergeKey = adSectionMergeKey(sec);
+        const auto existingIt = st.mergedSections.constFind(mergeKey);
+        if (existingIt == st.mergedSections.constEnd()
+            || existingIt->type != sec.type
+            || existingIt->fromScanResponse != sec.fromScanResponse
+            || existingIt->data != sec.data) {
+            st.mergedSections.insert(mergeKey, sec);
+            st.parsedDirty = true;
+        }
         if (sec.type == 0x09u || (sec.type == 0x08u && st.lastKnownName.isEmpty())) {
             const QString nm = QString::fromUtf8(sec.data).trimmed();
             if (!nm.isEmpty())

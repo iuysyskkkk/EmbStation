@@ -2,6 +2,22 @@
 
 All notable changes to **EmbStation (Embedded Workstation)** are documented in this file.
 
+## [v4.9.0] - 2026-12-25
+
+### Startup, BLE & Console Smoothness (Sprint 3)
+- **Faster Cold Startup & Stable Tool Lifecycle (`main.qml`, `ToolRegistry`, `ScopeViewModel`, `SerialToolPage`)**:
+  - Lazy-loaded all 4 main-window modal popups (`settingsPopup`, `aboutPopup`, `pluginPopup`, `mcpPopup` — 1,160+ lines of QML) via `Loader` on first open, and stopped rebuilding `allToolsSnapshot` when `pluginPopup` is closed or on status-only updates.
+  - Replaced `ToolRegistry::setToolEnabled()` / `moveTool()` full model resets (`beginResetModel`) with incremental `beginInsertRows` / `beginRemoveRows` / `beginMoveRows`, preventing sidebar toggles or reordering from tearing down live tool pages.
+  - Deferred `ScopeViewModel` startup serial-port & external-codec disk scans until after the first UI frame and removed redundant synchronous `SerialToolPage.onCompleted` port enumeration.
+- **Crowded-RF BLE Scanning Smoothness (`WinRtBleAdvWatcher`, `BleService`, `BleDeviceCard`, `BleScannerView`)**:
+  - Added 150 ms per-`(MAC, advType)` off-GUI-thread packet coalescing in `WinRtBleAdvWatcher` (cutting cross-thread GUI events 10–30× while preserving `ADV_IND` + `SCAN_RSP` + `0xFF` vendor sections).
+  - Cached parsed `BleParsedAdvPacket` in `BleService` so RSSI-only advertisement updates skip full AD decoding & hex formatting; capped `m_advCache` at 2,048 devices.
+  - Lazy-loaded expanded AD record tables (and `⋮` action popup) in `BleDeviceCard.qml` via `Loader`, eliminating hidden `Repeater` churn on collapsed cards; gated `filteredBondedDevices` computation to Bonded tab only.
+- **SSH & Serial Console Efficiency (`SshViewModel`, `SshToolPage`, `SerialToolPage`)**:
+  - Replaced 530 ms HTML cursor string mutation in `SshToolPage.qml` with a lightweight GPU `Rectangle` overlay (zero `QTextDocument` relayout on blink) and lazy-loaded `SftpBrowserPane` (780 lines) until opened.
+  - Gated `scrollToBottom` and cursor blink timer on page `visible` in both SSH & Serial consoles so hidden tabs do zero layout work during background logging.
+  - Unified SSH ANSI line classification into a single pass, added `m_currentLineDirty` to avoid duplicate live-row updates, stopped idle SSH rate timer when disconnected, and cleaned up `%TEMP%\EmbStation_sftp_drag` on exit.
+
 ## [v4.8.0] - 2026-12-25
 
 ### Performance & Reliability Overhaul (Sprint 1 & Sprint 2)

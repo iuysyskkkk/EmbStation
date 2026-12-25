@@ -82,10 +82,14 @@ ScopeViewModel::ScopeViewModel(ExportService *exportService,
     m_replayTimer.setInterval(16); // ~60 FPS smooth playback
     connect(&m_replayTimer, &QTimer::timeout, this, &ScopeViewModel::onReplayTick);
 
-    refreshSerialPorts();
-    scanExternalCodecs();
     loadSourceSettings();
     connect(this, &ScopeViewModel::sourceConfigChanged, this, &ScopeViewModel::saveSourceSettings);
+
+    // Defer non-critical serial port & external codec disk scans until after first UI frame
+    QTimer::singleShot(0, this, [this]() {
+        refreshSerialPorts();
+        scanExternalCodecs();
+    });
 }
 
 ScopeViewModel::~ScopeViewModel()

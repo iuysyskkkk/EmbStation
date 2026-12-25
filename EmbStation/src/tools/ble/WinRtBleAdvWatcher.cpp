@@ -69,6 +69,8 @@ WinRtBleAdvWatcher::WinRtBleAdvWatcher(QObject *parent)
     , m_impl(new Impl())
 {
     qRegisterMetaType<WinRtBleAdvPacket>("WinRtBleAdvPacket");
+    m_flushTimer.setInterval(150);
+    connect(&m_flushTimer, &QTimer::timeout, this, &WinRtBleAdvWatcher::flushCoalescedPackets);
 }
 
 WinRtBleAdvWatcher::~WinRtBleAdvWatcher()
@@ -218,9 +220,22 @@ bool WinRtBleAdvWatcher::start(QString *errorOut)
                 }
             }
 
-            QMetaObject::invokeMethod(guard, [this, pkt = std::move(pkt)]() {
-                emit advertisementReceived(pkt);
-            }, Qt::QueuedConnection);
+            // Coalesce high-rate RF packets per (address, advType) off the GUI thread so
+            // crowded BLE environments (150-400 adv/s) never flood the Qt event queue.
+            const QString stageKey = pkt.address + QLatin1Char('|') + pkt.advType;
+            {
+                QMutexLocker lk(&m_stageMutex);
+                auto it = m_stagedPackets.find(stageKey);
+                if (it != m_stagedPackets.end()) {
+                    const int prevCount = it->coalescedCount;
+                    if (pkt.localName.isEmpty() && !it->localName.isEmpty())
+                        pkt.localName = it->localName;
+                    pkt.coalescedCount = prevCount + 1;
+                    it.value() = std::move(pkt);
+                } else if (m_stagedPackets.size() < 2048) {
+                    m_stagedPackets.insert(stageKey, std::move(pkt));
+                }
+            }
             return S_OK;
         });
 
@@ -240,11 +255,33 @@ bool WinRtBleAdvWatcher::start(QString *errorOut)
     }
 
     m_impl->running = true;
+    m_flushTimer.start();
     return true;
+}
+
+void WinRtBleAdvWatcher::flushCoalescedPackets()
+{
+    QVector<WinRtBleAdvPacket> batch;
+    {
+        QMutexLocker lk(&m_stageMutex);
+        if (m_stagedPackets.isEmpty())
+            return;
+        batch.reserve(m_stagedPackets.size());
+        for (auto it = m_stagedPackets.begin(); it != m_stagedPackets.end(); ++it)
+            batch.push_back(std::move(it.value()));
+        m_stagedPackets.clear();
+    }
+    for (const WinRtBleAdvPacket &pkt : batch)
+        emit advertisementReceived(pkt);
 }
 
 void WinRtBleAdvWatcher::stop()
 {
+    m_flushTimer.stop();
+    {
+        QMutexLocker lk(&m_stageMutex);
+        m_stagedPackets.clear();
+    }
     if (!m_impl)
         return;
     if (m_impl->watcher) {
@@ -273,5 +310,6 @@ WinRtBleAdvWatcher::~WinRtBleAdvWatcher() = default;
 bool WinRtBleAdvWatcher::isSupported() const { return false; }
 bool WinRtBleAdvWatcher::start(QString *) { return false; }
 void WinRtBleAdvWatcher::stop() {}
+void WinRtBleAdvWatcher::flushCoalescedPackets() {}
 
 #endif

@@ -151,7 +151,6 @@ void ToolRegistry::updateToolStatus(const QString &id, const QString &statusText
     if (visRow >= 0)
         emit dataChanged(index(visRow), index(visRow), { StatusTextRole, ActiveRole });
     emit toolStatusUpdated(id);
-    emit allToolsChanged();
 }
 
 void ToolRegistry::setToolEnabled(const QString &id, bool enabled)
@@ -165,7 +164,23 @@ void ToolRegistry::setToolEnabled(const QString &id, bool enabled)
         return;
 
     m_allTools[allIdx].enabled = enabled;
-    rebuildVisibleList();
+    if (enabled) {
+        int visPos = 0;
+        while (visPos < m_visibleIndices.size() && m_visibleIndices.at(visPos) < allIdx)
+            ++visPos;
+        beginInsertRows(QModelIndex(), visPos, visPos);
+        m_visibleIndices.insert(visPos, allIdx);
+        endInsertRows();
+    } else {
+        const int visPos = indexOf(id);
+        if (visPos >= 0) {
+            beginRemoveRows(QModelIndex(), visPos, visPos);
+            m_visibleIndices.removeAt(visPos);
+            endRemoveRows();
+        }
+    }
+    emit countChanged();
+    emit allToolsChanged();
 }
 
 void ToolRegistry::setToolLoaded(const QString &id, bool loaded)
@@ -189,6 +204,30 @@ bool ToolRegistry::moveTool(const QString &id, int delta)
     const int target = idx + delta;
     if (idx < 0 || target < 0 || target >= m_allTools.size())
         return false;
+
+    const bool aEnabled = m_allTools.at(idx).enabled;
+    const bool bEnabled = m_allTools.at(target).enabled;
+    const int v1 = aEnabled ? m_visibleIndices.indexOf(idx) : -1;
+    const int v2 = bEnabled ? m_visibleIndices.indexOf(target) : -1;
+
+    if (aEnabled && bEnabled && v1 >= 0 && v2 >= 0 && qAbs(v1 - v2) == 1) {
+        const int dest = (v2 > v1) ? (v2 + 1) : v2;
+        if (beginMoveRows(QModelIndex(), v1, v1, QModelIndex(), dest)) {
+            m_allTools.swapItemsAt(idx, target);
+            // m_visibleIndices stays sorted {min(idx,target), max(idx,target)}, matching swapped m_allTools!
+            endMoveRows();
+            emit allToolsChanged();
+            return true;
+        }
+    } else if (aEnabled != bEnabled) {
+        m_allTools.swapItemsAt(idx, target);
+        if (v1 >= 0)
+            m_visibleIndices[v1] = target;
+        else if (v2 >= 0)
+            m_visibleIndices[v2] = idx;
+        emit allToolsChanged();
+        return true;
+    }
 
     m_allTools.swapItemsAt(idx, target);
     rebuildVisibleList();

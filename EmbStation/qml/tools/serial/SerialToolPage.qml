@@ -429,7 +429,6 @@ Page {
 
     Component.onCompleted: {
         if (serialapp) {
-            serialapp.refreshPorts()
             serialapp.setDtr(serialUiSettings.lastDtr)
             serialapp.setRts(serialUiSettings.lastRts)
             serialapp.transportMode = serialUiSettings.lastTransportMode || "Serial"
@@ -478,10 +477,15 @@ Page {
         programmaticScroll = false
     }
 
+    onVisibleChanged: {
+        if (visible && autoScrollLog && logModel && !logModel.paused && logModel.count > 0)
+            Qt.callLater(scrollToBottom)
+    }
+
     Connections {
         target: logModel
         function onCountChanged() {
-            if (autoScrollLog && logModel && !logModel.paused && logModel.count > 0)
+            if (serialPage.visible && autoScrollLog && logModel && !logModel.paused && logModel.count > 0)
                 Qt.callLater(scrollToBottom)
         }
         function onSearchHitsChanged() {

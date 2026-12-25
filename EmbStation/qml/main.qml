@@ -376,7 +376,29 @@ ApplicationWindow {
         enabled: !(window.activeFocusItem && window.activeFocusItem.objectName === "sshTerminalKeySink")
         onActivated: toggleTheme()
     }
-    Shortcut { sequence: "Ctrl+,"; onActivated: settingsPopup.open() }
+    function openSettingsModal() {
+        settingsPopupLoader.active = true
+        if (settingsPopupLoader.item)
+            settingsPopupLoader.item.open()
+    }
+    function openAboutModal() {
+        aboutPopupLoader.active = true
+        if (aboutPopupLoader.item)
+            aboutPopupLoader.item.open()
+    }
+    function openPluginModal() {
+        window.refreshAllToolsSnapshot()
+        pluginPopupLoader.active = true
+        if (pluginPopupLoader.item)
+            pluginPopupLoader.item.open()
+    }
+    function openMcpModal() {
+        mcpPopupLoader.active = true
+        if (mcpPopupLoader.item)
+            mcpPopupLoader.item.open()
+    }
+
+    Shortcut { sequence: "Ctrl+,"; onActivated: window.openSettingsModal() }
 
     Connections {
         target: (typeof mcpServer !== "undefined" && mcpServer) ? mcpServer : null
@@ -406,12 +428,9 @@ ApplicationWindow {
             onPinSecondaryRequested: function(id) { window.pinSecondaryTool(id) }
             onToggleCollapseRequested: window.setSidebarCollapsed(!window.sidebarCollapsed)
             onToggleThemeRequested: window.toggleTheme()
-            onSettingsRequested: settingsPopup.open()
-            onAboutRequested: aboutPopup.open()
-            onManagePluginsRequested: {
-                window.refreshAllToolsSnapshot()
-                pluginPopup.open()
-            }
+            onSettingsRequested: window.openSettingsModal()
+            onAboutRequested: window.openAboutModal()
+            onManagePluginsRequested: window.openPluginModal()
         }
 
         // ── Right Main Stage ─────────────────────────────────
@@ -559,7 +578,7 @@ ApplicationWindow {
                                 text: (typeof mcpServer !== "undefined" && mcpServer) ? mcpServer.statusText : "AI · OFF"
                                 ToolTip.visible: hovered
                                 ToolTip.text: qsTr("AI Automation / Local MCP Server (Click to enable, configure permissions, or copy MCP config)")
-                                onClicked: mcpPopup.open()
+                                onClicked: window.openMcpModal()
                             }
 
                             AppleButton {
@@ -947,10 +966,14 @@ ApplicationWindow {
         }
     }
 
-    // ── Apple-Style Settings Modal ───────────────────────────
-    Popup {
+    // ── Apple-Style Settings Modal (Lazy-loaded on first open) ──
+    Loader {
+        id: settingsPopupLoader
+        active: false
+        sourceComponent: Component {
+            Popup {
         id: settingsPopup
-        anchors.centerIn: parent
+        anchors.centerIn: Overlay.overlay
         width: 560
         height: Math.min(window.height - 60, 680)
         modal: true
@@ -1283,12 +1306,18 @@ ApplicationWindow {
                 }
             }
         }
+            }
+        }
     }
 
-    // ── Apple-Style About Modal ──────────────────────────────
-    Popup {
+    // ── Apple-Style About Modal (Lazy-loaded on first open) ──
+    Loader {
+        id: aboutPopupLoader
+        active: false
+        sourceComponent: Component {
+            Popup {
         id: aboutPopup
-        anchors.centerIn: parent
+        anchors.centerIn: Overlay.overlay
         width: 400
         modal: true
         padding: 28
@@ -1356,6 +1385,8 @@ ApplicationWindow {
                 onClicked: aboutPopup.close()
             }
         }
+            }
+        }
     }
 
     // ── Connections for Dynamic Tool & Plugin Lifecycle ──────
@@ -1363,7 +1394,8 @@ ApplicationWindow {
         target: toolRegistry
         function onCountChanged() {
             window.refreshSecondaryChoices()
-            window.refreshAllToolsSnapshot()
+            if (pluginPopupLoader.active && pluginPopupLoader.item && pluginPopupLoader.item.opened)
+                window.refreshAllToolsSnapshot()
             if (toolRegistry && toolRegistry.count > 0 && toolRegistry.indexOf(window.activeToolId) < 0)
                 window.selectTool(toolRegistry.idAt(0))
             if (window.splitEnabled && toolRegistry && toolRegistry.indexOf(window.secondaryToolId) < 0) {
@@ -1372,7 +1404,8 @@ ApplicationWindow {
             }
         }
         function onAllToolsChanged() {
-            window.refreshAllToolsSnapshot()
+            if (pluginPopupLoader.active && pluginPopupLoader.item && pluginPopupLoader.item.opened)
+                window.refreshAllToolsSnapshot()
         }
     }
 
@@ -1380,7 +1413,8 @@ ApplicationWindow {
         target: typeof i18n !== "undefined" ? i18n : null
         function onLanguageChanged() {
             window.refreshSecondaryChoices()
-            window.refreshAllToolsSnapshot()
+            if (pluginPopupLoader.active && pluginPopupLoader.item && pluginPopupLoader.item.opened)
+                window.refreshAllToolsSnapshot()
         }
     }
 
@@ -1394,10 +1428,14 @@ ApplicationWindow {
         }
     }
 
-    // ── Sidebar '+' Tools, Plugins & Codecs Manager Modal ────
-    Popup {
+    // ── Sidebar '+' Tools, Plugins & Codecs Manager Modal (Lazy-loaded) ──
+    Loader {
+        id: pluginPopupLoader
+        active: false
+        sourceComponent: Component {
+            Popup {
         id: pluginPopup
-        anchors.centerIn: parent
+        anchors.centerIn: Overlay.overlay
         width: 660
         height: Math.min(window.height - 60, 620)
         modal: true
@@ -1784,10 +1822,16 @@ ApplicationWindow {
                 }
             }
         }
+            }
+        }
     }
 
-    // ── AI Automation / Local MCP Server Control Panel ───────
-    Popup {
+    // ── AI Automation / Local MCP Server Control Panel (Lazy-loaded) ──
+    Loader {
+        id: mcpPopupLoader
+        active: false
+        sourceComponent: Component {
+            Popup {
         id: mcpPopup
         anchors.centerIn: Overlay.overlay
         width: Math.min(640, window.width - 48)
@@ -2108,6 +2152,8 @@ ApplicationWindow {
                     text: qsTr("Done")
                     onClicked: mcpPopup.close()
                 }
+            }
+        }
             }
         }
     }

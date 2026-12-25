@@ -26,9 +26,11 @@
 #include <QFileInfo>
 #include <QHostAddress>
 #include <QJsonDocument>
+#include <QPointer>
 #include <QRandomGenerator>
 #include <QSettings>
 #include <QStandardPaths>
+#include <QTimer>
 #include <algorithm>
 #include <cmath>
 #include <iostream>
@@ -109,13 +111,15 @@ McpServer::McpServer(const Dependencies &deps, QObject *parent)
 
     if (m_deps.bleVm) {
         connect(m_deps.bleVm, &BleViewModel::deviceDiscovered, this, [this](const QVariant &info) {
+            if (!isRunning())
+                return;
             const QVariantMap map = info.toMap();
             const QString addr = map.value(QStringLiteral("address")).toString().toUpper();
-            if (!addr.isEmpty())
+            if (!addr.isEmpty() && (m_bleDevices.contains(addr) || m_bleDevices.size() < 1024))
                 m_bleDevices.insert(addr, map);
         });
         connect(m_deps.bleVm, &BleViewModel::scanStateChanged, this, [this](bool scanning) {
-            if (scanning)
+            if (scanning || !isRunning())
                 m_bleDevices.clear();
         });
         connect(m_deps.bleVm, &BleViewModel::gattReset, this, [this]() {
@@ -123,18 +127,21 @@ McpServer::McpServer(const Dependencies &deps, QObject *parent)
             m_bleNodeValues.clear();
         });
         connect(m_deps.bleVm, &BleViewModel::gattNodeDiscovered, this, [this](const QVariant &node) {
-            m_bleGattNodes.append(node);
+            if (isRunning() && m_bleGattNodes.size() < 2048)
+                m_bleGattNodes.append(node);
         });
         connect(m_deps.bleVm, &BleViewModel::nodeValueUpdated, this,
                 [this](const QString &nodeKey, const QString &displayUuid,
                        const QString &hexValue, const QString &asciiValue, const QString &timestamp) {
+                    if (!isRunning())
+                        return;
                     QVariantMap val;
                     val.insert(QStringLiteral("nodeKey"), nodeKey);
                     val.insert(QStringLiteral("uuid"), displayUuid);
                     val.insert(QStringLiteral("hex"), hexValue);
                     val.insert(QStringLiteral("ascii"), asciiValue);
                     val.insert(QStringLiteral("timestamp"), timestamp);
-                    if (!nodeKey.isEmpty())
+                    if (!nodeKey.isEmpty() && (m_bleNodeValues.contains(nodeKey) || m_bleNodeValues.size() < 2048))
                         m_bleNodeValues.insert(nodeKey, val);
                 });
     }
@@ -411,9 +418,10 @@ void McpServer::appendAudit(const QString &toolName, const QString &status, cons
 
 void McpServer::onNewConnection()
 {
+    constexpr int kMaxConcurrentClients = 16;
     while (QTcpSocket *sock = m_server.nextPendingConnection()) {
-        // Strict localhost check
-        if (!sock->peerAddress().isLoopback()) {
+        // Strict localhost check + concurrent client cap
+        if (!sock->peerAddress().isLoopback() || m_clients.size() >= kMaxConcurrentClients) {
             sock->close();
             sock->deleteLater();
             continue;
@@ -421,6 +429,15 @@ void McpServer::onNewConnection()
         m_clients.insert(sock, HttpClientState{});
         connect(sock, &QTcpSocket::readyRead, this, &McpServer::onSocketReadyRead);
         connect(sock, &QTcpSocket::disconnected, this, &McpServer::onSocketDisconnected);
+
+        // Enforce 15 s idle/request timeout so stalled local clients cannot leak sockets or buffers
+        QPointer<QTcpSocket> sockGuard(sock);
+        QTimer::singleShot(15000, sock, [this, sockGuard]() {
+            if (sockGuard && m_clients.contains(sockGuard.data())) {
+                m_clients[sockGuard.data()].buffer.clear();
+                sockGuard->disconnectFromHost();
+            }
+        });
     }
 }
 
@@ -444,6 +461,7 @@ void McpServer::onSocketReadyRead()
 
     // Cap single request at 2 MB to protect memory
     if (buf.size() > 2 * 1024 * 1024) {
+        buf.clear();
         sendHttpResponse(sock, 413, "Payload Too Large", R"({"error":"Request too large"})");
         return;
     }
@@ -499,7 +517,6 @@ void McpServer::sendHttpResponse(QTcpSocket *socket,
     resp.append("\r\nConnection: close\r\n\r\n");
     resp.append(body);
     socket->write(resp);
-    socket->flush();
     socket->disconnectFromHost();
 }
 
@@ -614,8 +631,9 @@ QJsonObject McpServer::handleJsonRpc(const QJsonObject &req, bool *isNotificatio
         return jsonResult(id, QJsonObject{});
 
     if (method == QStringLiteral("tools/list")) {
+        static const QJsonArray kCachedSchemas = buildToolSchemas();
         QJsonObject res;
-        res.insert(QStringLiteral("tools"), buildToolSchemas());
+        res.insert(QStringLiteral("tools"), kCachedSchemas);
         return jsonResult(id, res);
     }
 

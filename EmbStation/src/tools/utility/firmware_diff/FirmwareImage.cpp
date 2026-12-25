@@ -43,15 +43,24 @@ bool parseHexBytes(const char *p, int byteCount, QByteArray &out)
 
 quint32 crc32Update(quint32 crc, const QByteArray &data)
 {
-    for (unsigned char b : data) {
-        crc ^= static_cast<quint32>(b);
-        for (int bit = 0; bit < 8; ++bit) {
-            if (crc & 1u)
-                crc = (crc >> 1) ^ 0xEDB88320u;
-            else
-                crc >>= 1;
+    struct Crc32Table {
+        quint32 t[256];
+        Crc32Table()
+        {
+            for (quint32 i = 0; i < 256; ++i) {
+                quint32 c = i;
+                for (int bit = 0; bit < 8; ++bit)
+                    c = (c & 1u) ? ((c >> 1) ^ 0xEDB88320u) : (c >> 1);
+                t[i] = c;
+            }
         }
-    }
+    };
+    static const Crc32Table kTable;
+
+    const auto *p = reinterpret_cast<const unsigned char *>(data.constData());
+    const qsizetype n = data.size();
+    for (qsizetype i = 0; i < n; ++i)
+        crc = kTable.t[(crc ^ p[i]) & 0xFFu] ^ (crc >> 8);
     return crc;
 }
 } // namespace

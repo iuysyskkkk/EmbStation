@@ -375,7 +375,7 @@ Page {
             if (sshPage.visible && autoScrollLog && logModel && !logModel.paused && logModel.count > 0)
                 Qt.callLater(scrollToBottom)
         }
-        function onSearchHitsChanged() {
+        function onSearchNavigated() {
             if (logModel && logModel.currentHitRow >= 0) {
                 autoScrollLog = false
                 programmaticScroll = true

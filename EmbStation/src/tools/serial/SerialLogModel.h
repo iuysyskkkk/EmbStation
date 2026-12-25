@@ -137,6 +137,7 @@ signals:
     void pausedNewCountChanged();
     void searchChanged();
     void searchHitsChanged();
+    void searchNavigated();
     void countChanged();
     void droppedCountChanged();
     void maxEntriesChanged();
@@ -165,6 +166,7 @@ private:
     bool m_paused = false;
 
     QString m_searchKeyword;
+    QString m_searchTrimmed;
     bool m_searchCaseSensitive = false;
     bool m_searchWholeWord = false;
     QRegularExpression m_searchRegex;
@@ -172,6 +174,8 @@ private:
     int m_searchCurrentIndex = -1;
 
     int m_maxEntries = 10000;
+    qint64 m_totalRawBytes = 0;
+    qint64 m_pausedRawBytes = 0;
     int m_droppedCount = 0;
 };
 

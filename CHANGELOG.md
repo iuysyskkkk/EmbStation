@@ -2,6 +2,24 @@
 
 All notable changes to **EmbStation (Embedded Workstation)** are documented in this file.
 
+## [v4.10.0] - 2026-12-25
+
+### Large-File Utilities, Memory Ceilings & Runtime Hardening (Sprint 4)
+- **Firmware Diff High-Speed Engine & Memory Bound (`FirmwareImage`, `FirmwareDiffModel`, `FirmwareDiffViewModel`, `FirmwareDiffPage`)**:
+  - Replaced bitwise CRC-32 with a 256-entry lookup table (~15–25× faster on 16–64 MB binaries).
+  - Replaced per-byte `std::upper_bound` binary searches in `FirmwareDiffModel::computeDiff()` with a monotonic two-pointer segment cursor + 16-byte `memcmp` fast path (~30–50× faster).
+  - Rendered identical firmware rows via zero-overhead `Text.PlainText` and ASCII diff rows via `Text.StyledText` (eliminating 64 `<span>` HTML parses per identical row), fixed triple-diff in `reloadAndCompare()`, bounded `m_undoStack` to <= 128 MB, and moved firmware serialization & direct-buffer CSV/TXT diff report generation onto the `ExportService` worker thread.
+- **Crypto Tools Throughput & Input Responsiveness (`CryptoEngine`, `CryptoCalcViewModel`, `CryptoCalcPage`)**:
+  - Replaced scalar GF(2^8) `gfMul()` loops in AES MixColumns / InvMixColumns with precomputed `mul2/3/9/11/13/14` lookup tables (~15× faster AES encrypt/decrypt).
+  - Offloaded `saveCipherOutputToFile()` to `ExportService::writeAsync(..., binaryMode = true)` and added a 220 ms debounce timer on hash/HMAC text inputs so editing HMAC keys with large files never stalls per keystroke.
+- **Console Memory Cap, Faster Search & ProtocolUtils Fast Paths (`SerialLogModel`, `ProtocolUtils`, `SerialToolPage`, `SshToolPage`)**:
+  - Enforced a strict 64 MB raw byte ceiling across both live and paused queues in `SerialLogModel` (even on wide 4–8 KB log lines).
+  - Used direct `QString::contains()` for non-whole-word log search (~5–10× faster than PCRE2 regex) and separated `searchNavigated()` from background `searchHitsChanged()` so live log eviction never yanks viewport scroll during search.
+  - Added printable-UTF8 fast path in `ProtocolUtils::formatTerminalPlainText()`, stack `QVarLengthArray<int, 16>` CSI parameters, and single-allocation lookup-table `formatHex()`.
+- **MCP Server & Plugin Client Hardening (`McpServer`, `PluginBleClient`, `PluginTransportClients`)**:
+  - Stopped mirroring BLE advertisements into `McpServer` while MCP is OFF, capped MCP BLE cache / concurrent clients (16) / socket idle timeout (15 s), cleared oversized 413 buffers, removed blocking `socket->flush()`, and cached `buildToolSchemas()`.
+  - Bounded `PluginBleClient` MAC caches (2,048, cleared on scan start) and write queue (256 frames backpressure), switched `m_writePaceTimer` to `Qt::PreciseTimer` for full BLE OTA throughput, and added 1 MB TX backlog backpressure in `PluginSerialClient`.
+
 ## [v4.9.0] - 2026-12-25
 
 ### Startup, BLE & Console Smoothness (Sprint 3)

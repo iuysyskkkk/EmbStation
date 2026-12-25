@@ -169,6 +169,9 @@ int PluginSerialClient::writeBytes(const QByteArray &data)
 {
     if (!m_port.isOpen() || data.isEmpty())
         return -1;
+    constexpr qint64 kMaxTxBacklogBytes = 1024 * 1024;
+    if (m_port.bytesToWrite() + data.size() > kMaxTxBacklogBytes)
+        return -3; // Backpressure: UART TX buffer full
     const qint64 written = m_port.write(data);
     if (written < 0) {
         emitError(m_port.errorString());

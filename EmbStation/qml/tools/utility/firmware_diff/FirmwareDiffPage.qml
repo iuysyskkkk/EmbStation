@@ -828,8 +828,9 @@ Page {
                                         Text {
                                             width: 348
                                             anchors.verticalCenter: parent.verticalCenter
-                                            textFormat: Text.RichText
+                                            textFormat: hasDiff ? Text.RichText : Text.PlainText
                                             text: leftHexHtml
+                                            color: AppleTheme.textPrimary
                                             font.family: AppleTheme.fontMono
                                             font.pixelSize: 11
                                         }
@@ -837,8 +838,9 @@ Page {
                                         Text {
                                             width: 120
                                             anchors.verticalCenter: parent.verticalCenter
-                                            textFormat: Text.RichText
+                                            textFormat: hasDiff ? Text.StyledText : Text.PlainText
                                             text: leftAsciiHtml
+                                            color: AppleTheme.textSecondary
                                             font.family: AppleTheme.fontMono
                                             font.pixelSize: 11
                                         }
@@ -853,8 +855,9 @@ Page {
                                         Text {
                                             width: 348
                                             anchors.verticalCenter: parent.verticalCenter
-                                            textFormat: Text.RichText
+                                            textFormat: hasDiff ? Text.RichText : Text.PlainText
                                             text: rightHexHtml
+                                            color: AppleTheme.textPrimary
                                             font.family: AppleTheme.fontMono
                                             font.pixelSize: 11
                                         }
@@ -862,8 +865,9 @@ Page {
                                         Text {
                                             width: 120
                                             anchors.verticalCenter: parent.verticalCenter
-                                            textFormat: Text.RichText
+                                            textFormat: hasDiff ? Text.StyledText : Text.PlainText
                                             text: rightAsciiHtml
+                                            color: AppleTheme.textSecondary
                                             font.family: AppleTheme.fontMono
                                             font.pixelSize: 11
                                         }

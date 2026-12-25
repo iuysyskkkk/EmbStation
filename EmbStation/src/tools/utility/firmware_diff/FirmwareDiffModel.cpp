@@ -2,6 +2,7 @@
 
 #include <QStringList>
 #include <algorithm>
+#include <cstring>
 
 namespace {
 inline QString escapeHtmlChar(char c)
@@ -135,6 +136,8 @@ FirmwareDiffStats FirmwareDiffModel::computeDiff(const FirmwareImage &left, cons
     FirmwareDiffStats stats;
 
     QVector<quint32> allRowAddrs;
+    const quint64 estRows = (left.totalBytes() + right.totalBytes()) / 16ULL + 64ULL;
+    allRowAddrs.reserve(static_cast<qsizetype>(qMin<quint64>(estRows, 8ULL * 1024ULL * 1024ULL)));
     left.collectAlignedRows(allRowAddrs);
     right.collectAlignedRows(allRowAddrs);
     std::sort(allRowAddrs.begin(), allRowAddrs.end());
@@ -143,11 +146,87 @@ FirmwareDiffStats FirmwareDiffModel::computeDiff(const FirmwareImage &left, cons
     QVector<DiffRow> built;
     built.reserve(allRowAddrs.size());
 
+    // Monotonic two-pointer cursor over sorted non-overlapping segments (zero per-byte binary searches!)
+    struct SegCursor {
+        const QVector<FirmwareImage::Segment> &segs;
+        int idx = 0;
+
+        const quint8 *fullRow16(quint32 rowAddr)
+        {
+            while (idx < segs.size()) {
+                const auto &s = segs.at(idx);
+                const quint64 sEnd = s.endAddress();
+                if (static_cast<quint64>(rowAddr) >= sEnd) {
+                    ++idx;
+                    continue;
+                }
+                if (rowAddr >= s.baseAddress && static_cast<quint64>(rowAddr) + 16ULL <= sEnd)
+                    return reinterpret_cast<const quint8 *>(s.data.constData() + (rowAddr - s.baseAddress));
+                break;
+            }
+            return nullptr;
+        }
+
+        bool byteAt(quint32 a, quint8 *out) const
+        {
+            for (int j = idx; j < segs.size(); ++j) {
+                const auto &s = segs.at(j);
+                if (a < s.baseAddress)
+                    return false;
+                const quint64 sEnd = s.endAddress();
+                if (static_cast<quint64>(a) < sEnd) {
+                    *out = static_cast<quint8>(s.data.at(static_cast<int>(a - s.baseAddress)));
+                    return true;
+                }
+            }
+            return false;
+        }
+    };
+
+    SegCursor lCur{ left.segments(), 0 };
+    SegCursor rCur{ right.segments(), 0 };
     bool inDiffBlock = false;
 
     for (const quint32 rowAddr : std::as_const(allRowAddrs)) {
         DiffRow dr;
         dr.address = rowAddr;
+
+        const quint8 *lp16 = lCur.fullRow16(rowAddr);
+        const quint8 *rp16 = rCur.fullRow16(rowAddr);
+
+        if (lp16 && rp16) {
+            std::memcpy(dr.leftBytes, lp16, 16);
+            std::memcpy(dr.rightBytes, rp16, 16);
+            dr.leftMask = 0xFFFFu;
+            dr.rightMask = 0xFFFFu;
+            stats.comparedBytes += 16;
+
+            if (std::memcmp(lp16, rp16, 16) == 0) {
+                stats.sameBytes += 16;
+                dr.kind = KindSame;
+                inDiffBlock = false;
+                built.push_back(dr);
+                continue;
+            }
+
+            for (int i = 0; i < 16; ++i) {
+                if (lp16[i] == rp16[i]) {
+                    ++stats.sameBytes;
+                } else {
+                    dr.diffMask |= static_cast<quint16>(1u << i);
+                    ++dr.diffCount;
+                    ++stats.modifiedBytes;
+                }
+            }
+            dr.kind = KindModified;
+            ++stats.diffRows;
+            if (!inDiffBlock) {
+                ++stats.diffBlocks;
+                inDiffBlock = true;
+            }
+            built.push_back(dr);
+            continue;
+        }
 
         bool hasMod = false;
         bool hasLeftOnly = false;
@@ -160,8 +239,8 @@ FirmwareDiffStats FirmwareDiffModel::computeDiff(const FirmwareImage &left, cons
             const quint32 a = static_cast<quint32>(a64);
             quint8 lb = 0;
             quint8 rb = 0;
-            const bool lp = left.byteAt(a, &lb);
-            const bool rp = right.byteAt(a, &rb);
+            const bool lp = lp16 ? (lb = lp16[i], true) : lCur.byteAt(a, &lb);
+            const bool rp = rp16 ? (rb = rp16[i], true) : rCur.byteAt(a, &rb);
             const quint16 bit = static_cast<quint16>(1u << i);
 
             if (lp) {
@@ -506,7 +585,33 @@ QVariantMap FirmwareDiffModel::rowDetail(int visibleRow) const
 
 QString FirmwareDiffModel::formatHexHtml(const DiffRow &row, bool isLeft) const
 {
-    const char *normalFg   = m_darkTheme ? "#E5E5EA" : "#1D1D1F";
+    const quint8 *bytes = isLeft ? row.leftBytes : row.rightBytes;
+    const quint16 ownMask = isLeft ? row.leftMask : row.rightMask;
+    const quint16 otherMask = isLeft ? row.rightMask : row.leftMask;
+
+    // Fast path for identical rows (paired with Text.PlainText in QML — zero HTML/QTextDocument parsing!)
+    if (row.diffMask == 0) {
+        QString plain;
+        plain.reserve(56);
+        for (int base = 0; base < 16; base += m_groupSize) {
+            if (base == 8)
+                plain.append(m_groupSize == 4 ? QStringLiteral("   ") : QStringLiteral("  "));
+            else if (base > 0)
+                plain.append(m_groupSize == 4 ? QStringLiteral("  ") : QStringLiteral(" "));
+            for (int k = 0; k < m_groupSize; ++k) {
+                const int i = (m_groupSize > 1 && m_littleEndian)
+                                  ? (base + m_groupSize - 1 - k)
+                                  : (base + k);
+                const quint16 bit = static_cast<quint16>(1u << i);
+                if ((ownMask & bit) == 0)
+                    plain.append(QStringLiteral("--"));
+                else
+                    plain.append(byteHex(bytes[i]));
+            }
+        }
+        return plain;
+    }
+
     const char *missingFg  = m_darkTheme ? "#55555E" : "#B0B0B8";
     const char *modFg      = m_darkTheme ? "#FF6961" : "#D70015";
     const char *modBg      = m_darkTheme ? "#4A1E21" : "#FFD9DD";
@@ -515,12 +620,8 @@ QString FirmwareDiffModel::formatHexHtml(const DiffRow &row, bool isLeft) const
     const char *rightOnlyFg = m_darkTheme ? "#30D158" : "#187A35";
     const char *rightOnlyBg = m_darkTheme ? "#163B22" : "#D5F5DF";
 
-    const quint8 *bytes = isLeft ? row.leftBytes : row.rightBytes;
-    const quint16 ownMask = isLeft ? row.leftMask : row.rightMask;
-    const quint16 otherMask = isLeft ? row.rightMask : row.leftMask;
-
     QString out;
-    out.reserve(512);
+    out.reserve(384);
     for (int base = 0; base < 16; base += m_groupSize) {
         if (base == 8) {
             out.append(m_groupSize == 4 ? QStringLiteral("&#160;&#160;&#160;")
@@ -530,8 +631,7 @@ QString FirmwareDiffModel::formatHexHtml(const DiffRow &row, bool isLeft) const
                                         : QStringLiteral("&#160;"));
         }
 
-        // Render bytes inside each 1B / 2B / 4B word in LE (MSB first) or BE (address order)
-        // while keeping pinpoint per-byte diff highlighting!
+        // Only emit <span> tags on differing or missing bytes; normal bytes inherit QML Text.color
         for (int k = 0; k < m_groupSize; ++k) {
             const int i = (m_groupSize > 1 && m_littleEndian)
                               ? (base + m_groupSize - 1 - k)
@@ -544,7 +644,7 @@ QString FirmwareDiffModel::formatHexHtml(const DiffRow &row, bool isLeft) const
             if (!ownPresent) {
                 out.append(QStringLiteral("<span style=\"color:%1;\">--</span>").arg(QLatin1String(missingFg)));
             } else if (!isDiff) {
-                out.append(QStringLiteral("<span style=\"color:%1;\">%2</span>").arg(QLatin1String(normalFg), byteHex(bytes[i])));
+                out.append(byteHex(bytes[i]));
             } else if (ownPresent && otherPresent) {
                 out.append(QStringLiteral("<span style=\"color:%1;background-color:%2;font-weight:700;\">%3</span>")
                                .arg(QLatin1String(modFg), QLatin1String(modBg), byteHex(bytes[i])));
@@ -562,18 +662,32 @@ QString FirmwareDiffModel::formatHexHtml(const DiffRow &row, bool isLeft) const
 
 QString FirmwareDiffModel::formatAsciiHtml(const DiffRow &row, bool isLeft) const
 {
-    const char *normalFg   = m_darkTheme ? "#AEAEB2" : "#515154";
-    const char *missingFg  = m_darkTheme ? "#48484F" : "#C7C7CC";
-    const char *modFg      = m_darkTheme ? "#FF6961" : "#D70015";
-    const char *leftOnlyFg = m_darkTheme ? "#64D2FF" : "#0055B3";
-    const char *rightOnlyFg = m_darkTheme ? "#30D158" : "#187A35";
-
     const quint8 *bytes = isLeft ? row.leftBytes : row.rightBytes;
     const quint16 ownMask = isLeft ? row.leftMask : row.rightMask;
     const quint16 otherMask = isLeft ? row.rightMask : row.leftMask;
 
+    // Fast path for identical rows (paired with Text.PlainText in QML — zero HTML parsing!)
+    if (row.diffMask == 0) {
+        QString plain;
+        plain.reserve(16);
+        for (int i = 0; i < 16; ++i) {
+            const quint16 bit = static_cast<quint16>(1u << i);
+            if ((ownMask & bit) == 0) {
+                plain.append(QLatin1Char(' '));
+            } else {
+                const unsigned char c = bytes[i];
+                plain.append((c >= 0x20 && c <= 0x7E) ? QLatin1Char(static_cast<char>(c)) : QLatin1Char('.'));
+            }
+        }
+        return plain;
+    }
+
+    const char *modFg      = m_darkTheme ? "#FF6961" : "#D70015";
+    const char *leftOnlyFg = m_darkTheme ? "#64D2FF" : "#0055B3";
+    const char *rightOnlyFg = m_darkTheme ? "#30D158" : "#187A35";
+
     QString out;
-    out.reserve(256);
+    out.reserve(192);
     for (int i = 0; i < 16; ++i) {
         const quint16 bit = static_cast<quint16>(1u << i);
         const bool ownPresent = (ownMask & bit) != 0;
@@ -581,68 +695,95 @@ QString FirmwareDiffModel::formatAsciiHtml(const DiffRow &row, bool isLeft) cons
         const bool isDiff = (row.diffMask & bit) != 0;
 
         if (!ownPresent) {
-            out.append(QStringLiteral("<span style=\"color:%1;\">&#160;</span>").arg(QLatin1String(missingFg)));
+            out.append(QStringLiteral("&#160;"));
         } else {
             const QString ch = escapeHtmlChar(static_cast<char>(bytes[i]));
             if (!isDiff) {
-                out.append(QStringLiteral("<span style=\"color:%1;\">%2</span>").arg(QLatin1String(normalFg), ch));
+                out.append(ch);
             } else if (otherPresent) {
-                out.append(QStringLiteral("<span style=\"color:%1;font-weight:700;\">%2</span>").arg(QLatin1String(modFg), ch));
+                out.append(QStringLiteral("<font color=\"%1\"><b>%2</b></font>").arg(QLatin1String(modFg), ch));
             } else if (isLeft) {
-                out.append(QStringLiteral("<span style=\"color:%1;font-weight:700;\">%2</span>").arg(QLatin1String(leftOnlyFg), ch));
+                out.append(QStringLiteral("<font color=\"%1\"><b>%2</b></font>").arg(QLatin1String(leftOnlyFg), ch));
             } else {
-                out.append(QStringLiteral("<span style=\"color:%1;font-weight:700;\">%2</span>").arg(QLatin1String(rightOnlyFg), ch));
+                out.append(QStringLiteral("<font color=\"%1\"><b>%2</b></font>").arg(QLatin1String(rightOnlyFg), ch));
             }
         }
     }
     return out;
 }
 
+FirmwareDiffModel::ReportSnapshot FirmwareDiffModel::takeReportSnapshot() const
+{
+    ReportSnapshot snap;
+    snap.rows = m_rows;
+    snap.rows.detach();
+    snap.groupSize = m_groupSize;
+    snap.littleEndian = m_littleEndian;
+    return snap;
+}
+
 QByteArray FirmwareDiffModel::buildTextReport(const QString &leftLabel,
                                               const QString &rightLabel,
                                               const FirmwareDiffStats &stats) const
 {
-    QStringList lines;
-    lines << QStringLiteral("=== EmbStation (Embedded Workstation) MCU Firmware Diff Report ===");
-    lines << QStringLiteral("File A: %1").arg(leftLabel);
-    lines << QStringLiteral("File B: %1").arg(rightLabel);
-    lines << QStringLiteral("Compared Bytes: %1 | Identical: %2 (%3%) | Modified: %4 | A-Only: %5 | B-Only: %6 | Diff Blocks: %7")
-                 .arg(stats.comparedBytes)
-                 .arg(stats.sameBytes)
-                 .arg(QString::number(stats.identicalPercent, 'f', 2))
-                 .arg(stats.modifiedBytes)
-                 .arg(stats.leftOnlyBytes)
-                 .arg(stats.rightOnlyBytes)
-                 .arg(stats.diffBlocks);
-    const QString fmtTag = QStringLiteral("%1B %2").arg(m_groupSize).arg(m_littleEndian ? QStringLiteral("LE") : QStringLiteral("BE"));
-    lines << QStringLiteral("Display Format: %1").arg(fmtTag);
-    lines << QStringLiteral("--------------------------------------------------------------------------------------------------------");
-    lines << QStringLiteral("Address    | Kind       | File A (%1)                                     | File B (%1)").arg(fmtTag);
-    lines << QStringLiteral("--------------------------------------------------------------------------------------------------------");
+    return buildTextReportFromSnapshot(takeReportSnapshot(), leftLabel, rightLabel, stats);
+}
 
-    for (const DiffRow &r : m_rows) {
+QByteArray FirmwareDiffModel::buildTextReportFromSnapshot(const ReportSnapshot &snap,
+                                                          const QString &leftLabel,
+                                                          const QString &rightLabel,
+                                                          const FirmwareDiffStats &stats)
+{
+    QByteArray out;
+    out.reserve(4096 + static_cast<qsizetype>(stats.diffRows) * 140);
+    const QString fmtTag = QStringLiteral("%1B %2").arg(snap.groupSize).arg(snap.littleEndian ? QStringLiteral("LE") : QStringLiteral("BE"));
+    out.append("=== EmbStation (Embedded Workstation) MCU Firmware Diff Report ===\n");
+    out.append(QStringLiteral("File A: %1\nFile B: %2\n").arg(leftLabel, rightLabel).toUtf8());
+    out.append(QStringLiteral("Compared Bytes: %1 | Identical: %2 (%3%) | Modified: %4 | A-Only: %5 | B-Only: %6 | Diff Blocks: %7\n")
+                   .arg(stats.comparedBytes)
+                   .arg(stats.sameBytes)
+                   .arg(QString::number(stats.identicalPercent, 'f', 2))
+                   .arg(stats.modifiedBytes)
+                   .arg(stats.leftOnlyBytes)
+                   .arg(stats.rightOnlyBytes)
+                   .arg(stats.diffBlocks)
+                   .toUtf8());
+    out.append(QStringLiteral("Display Format: %1\n").arg(fmtTag).toUtf8());
+    out.append("--------------------------------------------------------------------------------------------------------\n");
+    out.append(QStringLiteral("Address    | Kind       | File A (%1)                                     | File B (%1)\n").arg(fmtTag).toUtf8());
+    out.append("--------------------------------------------------------------------------------------------------------\n");
+
+    for (const DiffRow &r : snap.rows) {
         if (r.diffMask == 0)
             continue;
         QStringList lh;
         QStringList rh;
-        for (int base = 0; base < 16; base += m_groupSize) {
-            lh << formatWordPlain(r.leftBytes, r.leftMask, base, m_groupSize, m_littleEndian);
-            rh << formatWordPlain(r.rightBytes, r.rightMask, base, m_groupSize, m_littleEndian);
+        for (int base = 0; base < 16; base += snap.groupSize) {
+            lh << formatWordPlain(r.leftBytes, r.leftMask, base, snap.groupSize, snap.littleEndian);
+            rh << formatWordPlain(r.rightBytes, r.rightMask, base, snap.groupSize, snap.littleEndian);
         }
-        lines << QStringLiteral("0x%1 | %2 | %3 | %4")
-                     .arg(r.address, 8, 16, QLatin1Char('0')).toUpper()
-                     .arg(kindToString(r.kind).leftJustified(10, QLatin1Char(' ')))
-                     .arg(lh.join(QLatin1Char(' ')).leftJustified(47, QLatin1Char(' ')))
-                     .arg(rh.join(QLatin1Char(' ')));
+        out.append(QStringLiteral("0x%1 | %2 | %3 | %4\n")
+                       .arg(r.address, 8, 16, QLatin1Char('0')).toUpper()
+                       .arg(kindToString(r.kind).leftJustified(10, QLatin1Char(' ')))
+                       .arg(lh.join(QLatin1Char(' ')).leftJustified(47, QLatin1Char(' ')))
+                       .arg(rh.join(QLatin1Char(' ')))
+                       .toUtf8());
     }
-    return lines.join(QLatin1Char('\n')).toUtf8();
+    return out;
 }
 
 QByteArray FirmwareDiffModel::buildCsvReport() const
 {
-    QStringList lines;
-    lines << QStringLiteral("Address,Kind,FileA_Byte,FileB_Byte");
-    for (const DiffRow &r : m_rows) {
+    return buildCsvReportFromSnapshot(takeReportSnapshot());
+}
+
+QByteArray FirmwareDiffModel::buildCsvReportFromSnapshot(const ReportSnapshot &snap)
+{
+    static constexpr char kHex[] = "0123456789ABCDEF";
+    QByteArray out;
+    out.reserve(65536);
+    out.append("Address,Kind,FileA_Byte,FileB_Byte\n");
+    for (const DiffRow &r : snap.rows) {
         if (r.diffMask == 0)
             continue;
         for (int i = 0; i < 16; ++i) {
@@ -651,14 +792,34 @@ QByteArray FirmwareDiffModel::buildCsvReport() const
                 continue;
             const bool lp = (r.leftMask & bit) != 0;
             const bool rp = (r.rightMask & bit) != 0;
-            const QString kind = (lp && rp) ? QStringLiteral("MODIFIED")
-                               : (lp ? QStringLiteral("LEFT_ONLY") : QStringLiteral("RIGHT_ONLY"));
-            lines << QStringLiteral("0x%1,%2,%3,%4")
-                         .arg(r.address + static_cast<quint32>(i), 8, 16, QLatin1Char('0')).toUpper()
-                         .arg(kind)
-                         .arg(lp ? (QStringLiteral("0x") + byteHex(r.leftBytes[i])) : QString())
-                         .arg(rp ? (QStringLiteral("0x") + byteHex(r.rightBytes[i])) : QString());
+            const quint32 a = r.address + static_cast<quint32>(i);
+            char addrBuf[11] = {
+                '0', 'x',
+                kHex[(a >> 28) & 0xFu], kHex[(a >> 24) & 0xFu],
+                kHex[(a >> 20) & 0xFu], kHex[(a >> 16) & 0xFu],
+                kHex[(a >> 12) & 0xFu], kHex[(a >> 8) & 0xFu],
+                kHex[(a >> 4) & 0xFu],  kHex[a & 0xFu], ','
+            };
+            out.append(addrBuf, 11);
+            if (lp && rp)
+                out.append("MODIFIED,");
+            else if (lp)
+                out.append("LEFT_ONLY,");
+            else
+                out.append("RIGHT_ONLY,");
+            if (lp) {
+                const quint8 b = r.leftBytes[i];
+                const char hb[4] = { '0', 'x', kHex[(b >> 4) & 0xFu], kHex[b & 0xFu] };
+                out.append(hb, 4);
+            }
+            out.append(',');
+            if (rp) {
+                const quint8 b = r.rightBytes[i];
+                const char hb[4] = { '0', 'x', kHex[(b >> 4) & 0xFu], kHex[b & 0xFu] };
+                out.append(hb, 4);
+            }
+            out.append('\n');
         }
     }
-    return lines.join(QLatin1Char('\n')).toUtf8();
+    return out;
 }

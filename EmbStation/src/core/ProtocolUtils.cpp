@@ -1,5 +1,6 @@
 #include "ProtocolUtils.h"
 
+#include <QVarLengthArray>
 #include <QVector>
 
 namespace ProtocolUtils {
@@ -90,7 +91,8 @@ static QString resolveStyleColorHex(const TermStyle &st, bool darkTheme)
     return QString();
 }
 
-static void applySgrParams(const QVector<int> &params, TermStyle &style)
+template <typename ParamVec>
+static void applySgrParams(const ParamVec &params, TermStyle &style)
 {
     if (params.isEmpty()) {
         style = TermStyle{};
@@ -213,8 +215,8 @@ static QVector<TermCell> renderTerminalCells(const QByteArray &bytes)
                 }
 
                 const char finalByte = static_cast<char>(bytes.at(j));
-                // Parse semicolon-separated numeric parameters (ignoring leading private prefix like '?' or '>')
-                QVector<int> params;
+                // Parse semicolon-separated numeric parameters without heap allocation (up to 16 params on stack)
+                QVarLengthArray<int, 16> params;
                 bool hasDigit = false;
                 bool privateSeq = false;
                 int val = 0;
@@ -476,13 +478,24 @@ QString formatHex(const QByteArray &bytes, int maxBytes)
     if (bytes.isEmpty())
         return QString();
 
-    if (maxBytes > 0 && bytes.size() > maxBytes) {
-        const QByteArray preview = bytes.left(maxBytes);
-        return QString::fromLatin1(preview.toHex(' ').toUpper())
-               + QStringLiteral(" ...(+%1B)").arg(bytes.size() - maxBytes);
-    }
+    static constexpr char kHexDigits[] = "0123456789ABCDEF";
+    const int total = bytes.size();
+    const int count = (maxBytes > 0 && total > maxBytes) ? maxBytes : total;
+    const bool truncated = (count < total);
 
-    return QString::fromLatin1(bytes.toHex(' ').toUpper());
+    QString out;
+    out.reserve(count * 3 + (truncated ? 18 : 0));
+    const auto *raw = reinterpret_cast<const unsigned char *>(bytes.constData());
+    for (int i = 0; i < count; ++i) {
+        if (i > 0)
+            out.append(QLatin1Char(' '));
+        const unsigned char b = raw[i];
+        out.append(QLatin1Char(kHexDigits[(b >> 4) & 0xFu]));
+        out.append(QLatin1Char(kHexDigits[b & 0xFu]));
+    }
+    if (truncated)
+        out.append(QStringLiteral(" ...(+%1B)").arg(total - count));
+    return out;
 }
 
 QString formatAscii(const QByteArray &bytes)
@@ -517,6 +530,20 @@ QString formatTerminalPlainText(const QByteArray &bytes)
 {
     if (bytes.isEmpty())
         return QString();
+
+    // Fast path: plain printable ASCII/UTF-8 with no ESC / CR / BS / TAB / control bytes
+    // skips the 16 B/char TermCell grid allocation completely.
+    bool needsCellRender = false;
+    const auto *p = reinterpret_cast<const unsigned char *>(bytes.constData());
+    const int n = bytes.size();
+    for (int i = 0; i < n; ++i) {
+        if (p[i] < 0x20 || p[i] == 0x7F) {
+            needsCellRender = true;
+            break;
+        }
+    }
+    if (!needsCellRender)
+        return QString::fromUtf8(bytes);
 
     const QVector<TermCell> cells = renderTerminalCells(bytes);
     if (cells.isEmpty())

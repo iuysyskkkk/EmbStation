@@ -123,7 +123,7 @@ signals:
 private:
     static QString normalizeLocalPath(const QString &pathOrUrl);
     static QString formatImageSummary(const FirmwareImage &img);
-    bool loadSide(bool isA, const QString &localPath);
+    bool loadSide(bool isA, const QString &localPath, bool deferCompare = false);
     void runComparisonIfReady();
     void pushUndoSnapshot();
 

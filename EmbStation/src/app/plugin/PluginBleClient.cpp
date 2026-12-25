@@ -122,6 +122,7 @@ PluginBleClient::PluginBleClient(WorkbenchBleHintProvider hintProvider, QObject 
     });
 
     m_writePaceTimer.setSingleShot(true);
+    m_writePaceTimer.setTimerType(Qt::PreciseTimer);
     m_writePaceTimer.setInterval(kWriteNoRespPaceMs);
     connect(&m_writePaceTimer, &QTimer::timeout, this, [this]() {
         if (!m_writeInFlight || m_writeQueue.isEmpty())
@@ -241,6 +242,8 @@ int PluginBleClient::scanStart()
     }
     if (m_scanning)
         return 0;
+    m_seenAddressTypes.clear();
+    m_seenNames.clear();
     QString err;
     if (!m_watcher.start(&err)) {
         m_lastDetail = err.isEmpty() ? QStringLiteral("Failed to start WinRT BLE scan") : err;
@@ -334,6 +337,10 @@ int PluginBleClient::writePayload(const QByteArray &data, bool withResponse)
         useResp = false;
     else if (!useResp && !m_supportsWriteWithoutResp && m_supportsWriteWithResp)
         useResp = true;
+
+    constexpr int kMaxQueuedFrames = 256;
+    if (m_writeQueue.size() >= kMaxQueuedFrames)
+        return -3; // Backpressure: caller should wait for on_write_complete
 
     QueuedFrame frame;
     frame.data = data;
@@ -588,17 +595,20 @@ void PluginBleClient::onWinRtAdvertisement(const WinRtBleAdvPacket &pkt)
     const QString normMac = pkt.address.trimmed().toUpper();
     if (normMac.isEmpty())
         return;
-    if (!pkt.addressType.isEmpty())
+    constexpr int kMaxSeenMacs = 2048;
+    if (!pkt.addressType.isEmpty() && (m_seenAddressTypes.contains(normMac) || m_seenAddressTypes.size() < kMaxSeenMacs))
         m_seenAddressTypes.insert(normMac, pkt.addressType);
 
     const BleParsedAdvPacket parsed = BleAdvParser::parseSections(pkt.sections);
     QString name = parsed.localName.trimmed();
     if (name.isEmpty())
         name = pkt.localName.trimmed();
-    if (!name.isEmpty())
-        m_seenNames.insert(normMac, name);
-    else
+    if (!name.isEmpty()) {
+        if (m_seenNames.contains(normMac) || m_seenNames.size() < kMaxSeenMacs)
+            m_seenNames.insert(normMac, name);
+    } else {
         name = m_seenNames.value(normMac);
+    }
 
     const bool hasFfe0 = parsed.servicesSummary.contains(QStringLiteral("FFE0"), Qt::CaseInsensitive)
                          || parsed.rawPacketHex.contains(QStringLiteral("E0 FF"), Qt::CaseInsensitive);

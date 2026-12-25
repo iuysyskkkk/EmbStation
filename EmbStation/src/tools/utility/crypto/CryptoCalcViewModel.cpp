@@ -249,21 +249,20 @@ void CryptoCalcViewModel::saveCipherOutputToFile()
     if (outPath.isEmpty())
         return;
 
-    QFile f(outPath);
-    if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
-        m_lastError = QStringLiteral("Failed to save output: %1").arg(f.errorString());
-        emit stateChanged();
-        return;
-    }
-    const qint64 written = f.write(m_lastCipherRaw);
-    f.close();
-    if (written != m_lastCipherRaw.size()) {
-        m_lastError = QStringLiteral("Short write to %1").arg(outPath);
-    } else {
-        m_lastError.clear();
-        m_statusMessage = QStringLiteral("Saved %1 bytes to %2").arg(written).arg(QFileInfo(outPath).fileName());
-    }
-    emit stateChanged();
+    const QByteArray payload = m_lastCipherRaw;
+    m_exportService->writeAsync(
+        outPath,
+        [payload]() { return payload; },
+        [this, byteCount = payload.size()](bool ok, const QString &path, const QString &err) {
+            if (!ok) {
+                m_lastError = QStringLiteral("Failed to save output: %1").arg(err);
+            } else {
+                m_lastError.clear();
+                m_statusMessage = QStringLiteral("Saved %1 bytes to %2").arg(byteCount).arg(QFileInfo(path).fileName());
+            }
+            emit stateChanged();
+        },
+        true /* binaryMode */);
 }
 
 QString CryptoCalcViewModel::generateRandomHex(int byteLength) const

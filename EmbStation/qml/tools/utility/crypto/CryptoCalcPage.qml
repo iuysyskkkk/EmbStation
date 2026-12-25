@@ -19,7 +19,19 @@ Page {
 
     background: Rectangle { color: AppleTheme.windowBg }
 
+    Timer {
+        id: hashDebounceTimer
+        interval: 220
+        repeat: false
+        onTriggered: refreshHashes()
+    }
+
+    function scheduleRefreshHashes() {
+        hashDebounceTimer.restart()
+    }
+
     function refreshHashes() {
+        hashDebounceTimer.stop()
         if (!cryptoCalc) return
         cryptoCalc.computeHashes(
             hashInput.text, hashInputHex.checked,
@@ -686,7 +698,7 @@ Page {
                                     font.pixelSize: 12
                                     wrapMode: TextEdit.Wrap
                                     background: null
-                                    onTextChanged: refreshHashes()
+                                    onTextChanged: scheduleRefreshHashes()
                                 }
                             }
                         }
@@ -701,7 +713,7 @@ Page {
                                 Layout.fillWidth: true
                                 font.family: AppleTheme.fontMono
                                 placeholderText: qsTr("Optional secret key for HMAC-MD5 / SHA1 / SHA256 / SHA512...")
-                                onTextChanged: refreshHashes()
+                                onTextChanged: scheduleRefreshHashes()
                             }
                             AppleCheckBox { id: hmacKeyHex; text: "HEX"; onToggled: refreshHashes() }
                         }

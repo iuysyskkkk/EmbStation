@@ -76,18 +76,6 @@ public:
     bool rowAddressBounds(int visibleRow, quint32 *outStartAddr, quint32 *outEndAddr) const;
     bool diffBlockBoundsForRow(int visibleRow, quint32 *outStartAddr, quint32 *outEndAddr) const;
 
-    // Export report builders (called on background thread via ExportService::writeAsync)
-    QByteArray buildTextReport(const QString &leftLabel, const QString &rightLabel,
-                               const FirmwareDiffStats &stats) const;
-    QByteArray buildCsvReport() const;
-
-signals:
-    void countChanged();
-    void diffOnlyChanged();
-    void darkThemeChanged();
-    void displayFormatChanged();
-
-private:
     enum RowKind : quint8 {
         KindSame = 0,
         KindModified = 1,
@@ -107,6 +95,29 @@ private:
         quint8 diffCount = 0;
     };
 
+    // Export report builders (can run directly on background worker thread via snapshot)
+    struct ReportSnapshot {
+        QVector<DiffRow> rows;
+        int groupSize = 1;
+        bool littleEndian = true;
+    };
+    ReportSnapshot takeReportSnapshot() const;
+    static QByteArray buildTextReportFromSnapshot(const ReportSnapshot &snap,
+                                                  const QString &leftLabel,
+                                                  const QString &rightLabel,
+                                                  const FirmwareDiffStats &stats);
+    static QByteArray buildCsvReportFromSnapshot(const ReportSnapshot &snap);
+    QByteArray buildTextReport(const QString &leftLabel, const QString &rightLabel,
+                               const FirmwareDiffStats &stats) const;
+    QByteArray buildCsvReport() const;
+
+signals:
+    void countChanged();
+    void diffOnlyChanged();
+    void darkThemeChanged();
+    void displayFormatChanged();
+
+private:
     void rebuildVisibleIndices();
     QString formatHexHtml(const DiffRow &row, bool isLeft) const;
     QString formatAsciiHtml(const DiffRow &row, bool isLeft) const;

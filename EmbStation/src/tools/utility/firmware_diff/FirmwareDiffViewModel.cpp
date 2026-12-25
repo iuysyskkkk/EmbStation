@@ -178,7 +178,7 @@ void FirmwareDiffViewModel::handleDroppedUrls(const QVariantList &urls, int targ
     }
 }
 
-bool FirmwareDiffViewModel::loadSide(bool isA, const QString &localPath)
+bool FirmwareDiffViewModel::loadSide(bool isA, const QString &localPath, bool deferCompare)
 {
     if (localPath.isEmpty())
         return false;
@@ -227,17 +227,19 @@ bool FirmwareDiffViewModel::loadSide(bool isA, const QString &localPath)
         m_fileBDirty = false;
     m_undoStack.clear();
     m_statusMessage = QStringLiteral("Loaded %1 (%2)").arg(QFileInfo(localPath).fileName(), res.formatName);
-    runComparisonIfReady();
-    emit stateChanged();
+    if (!deferCompare) {
+        runComparisonIfReady();
+        emit stateChanged();
+    }
     return true;
 }
 
 void FirmwareDiffViewModel::reloadAndCompare()
 {
     if (!m_fileAPath.isEmpty())
-        loadSide(true, m_fileAPath);
+        loadSide(true, m_fileAPath, true);
     if (!m_fileBPath.isEmpty())
-        loadSide(false, m_fileBPath);
+        loadSide(false, m_fileBPath, true);
     runComparisonIfReady();
     emit stateChanged();
 }
@@ -334,15 +336,18 @@ void FirmwareDiffViewModel::exportDiffReport()
         return;
 
     const QString finalFmt = m_exportService->detectFormatFromPath(outPath, targetFmt);
-    const QByteArray payload = (finalFmt == QStringLiteral("CSV"))
-        ? m_model.buildCsvReport()
-        : m_model.buildTextReport(fileASummary() + QStringLiteral("  [") + m_fileAPath + QStringLiteral("]"),
-                                  fileBSummary() + QStringLiteral("  [") + m_fileBPath + QStringLiteral("]"),
-                                  m_stats);
+    auto snap = std::make_shared<FirmwareDiffModel::ReportSnapshot>(m_model.takeReportSnapshot());
+    const bool asCsv = (finalFmt == QStringLiteral("CSV"));
+    const QString leftLbl = fileASummary() + QStringLiteral("  [") + m_fileAPath + QStringLiteral("]");
+    const QString rightLbl = fileBSummary() + QStringLiteral("  [") + m_fileBPath + QStringLiteral("]");
+    const FirmwareDiffStats statsCopy = m_stats;
 
     m_exportService->writeAsync(
         outPath,
-        [payload]() { return payload; },
+        [snap, asCsv, leftLbl, rightLbl, statsCopy]() {
+            return asCsv ? FirmwareDiffModel::buildCsvReportFromSnapshot(*snap)
+                         : FirmwareDiffModel::buildTextReportFromSnapshot(*snap, leftLbl, rightLbl, statsCopy);
+        },
         [this](bool ok, const QString &path, const QString &err) {
             m_statusIsError = !ok;
             m_statusMessage = ok ? QStringLiteral("Exported diff report to %1").arg(path)
@@ -366,7 +371,11 @@ void FirmwareDiffViewModel::copySummary()
 void FirmwareDiffViewModel::pushUndoSnapshot()
 {
     constexpr int kMaxUndo = 30;
-    if (m_undoStack.size() >= kMaxUndo)
+    constexpr quint64 kMaxUndoBytes = 128ULL * 1024ULL * 1024ULL;
+    const quint64 perSnapBytes = qMax<quint64>(1ULL, m_imageA.totalBytes() + m_imageB.totalBytes());
+    const int byteBoundMax = qMax(1, static_cast<int>(kMaxUndoBytes / perSnapBytes));
+    const int effectiveCap = qMin(kMaxUndo, byteBoundMax);
+    while (m_undoStack.size() >= effectiveCap)
         m_undoStack.removeFirst();
     EditSnapshot snap;
     snap.imageA = m_imageA;
@@ -571,18 +580,17 @@ void FirmwareDiffViewModel::saveSideAs(int side, const QString &formatHint)
     quint32 binBase = img.minAddress();
     FirmwareImage::parseHexAddress(isA ? m_fileABaseAddr : m_fileBBaseAddr, &binBase);
 
-    QByteArray payload;
-    QString serErr;
-    if (!img.serialize(saveFmt, &payload, &serErr, binBase, 0xFF)) {
-        m_statusIsError = true;
-        m_statusMessage = QStringLiteral("Save failed: %1").arg(serErr);
-        emit stateChanged();
-        return;
-    }
-
+    // Serialize firmware image on ExportService worker thread to keep GUI responsive on 16-64 MB files
+    FirmwareImage imgCopy = img;
     m_exportService->writeAsync(
         outPath,
-        [payload]() { return payload; },
+        [imgCopy, saveFmt, binBase]() -> QByteArray {
+            QByteArray payload;
+            QString serErr;
+            if (!imgCopy.serialize(saveFmt, &payload, &serErr, binBase, 0xFF))
+                return QByteArray();
+            return payload;
+        },
         [this, isA, saveFmt](bool ok, const QString &path, const QString &err) {
             m_statusIsError = !ok;
             if (ok) {

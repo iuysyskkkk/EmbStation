@@ -238,6 +238,7 @@ void SerialLogModel::setPaused(bool p)
         for (const auto &item : m_pausedQueue)
             pending.push_back(item);
         m_pausedQueue.clear();
+        m_pausedRawBytes = 0;
         emit pausedNewCountChanged();
         appendBatchUnpaused(pending);
     }
@@ -290,8 +291,12 @@ void SerialLogModel::setMaxEntries(int maxVal)
 
     if (static_cast<int>(m_entries.size()) > m_maxEntries) {
         const int overflow = static_cast<int>(m_entries.size()) - m_maxEntries;
-        for (int i = 0; i < overflow; ++i)
+        for (int i = 0; i < overflow; ++i) {
+            m_totalRawBytes -= m_entries.front().rawBytes.size() + m_entries.front().message.size() * 2;
             m_entries.pop_front();
+        }
+        if (m_totalRawBytes < 0)
+            m_totalRawBytes = 0;
         m_baseSeq += overflow;
         m_droppedCount += overflow;
         emit droppedCountChanged();
@@ -312,13 +317,22 @@ void SerialLogModel::appendEntries(const QVector<SerialLogEntry> &batch)
         return;
 
     if (m_paused) {
+        constexpr qint64 kMaxPausedBytes = 64LL * 1024LL * 1024LL;
         int droppedNow = 0;
         for (const auto &entry : batch) {
-            if (static_cast<int>(m_pausedQueue.size()) >= m_maxEntries) {
+            const qint64 eb = static_cast<qint64>(entry.rawBytes.size()) + static_cast<qint64>(entry.message.size()) * 2;
+            while (!m_pausedQueue.empty()
+                   && (static_cast<int>(m_pausedQueue.size()) >= m_maxEntries
+                       || (m_pausedRawBytes + eb > kMaxPausedBytes && m_pausedQueue.size() >= 256))) {
+                m_pausedRawBytes -= static_cast<qint64>(m_pausedQueue.front().rawBytes.size())
+                                    + static_cast<qint64>(m_pausedQueue.front().message.size()) * 2;
                 m_pausedQueue.pop_front();
                 ++droppedNow;
             }
+            if (m_pausedRawBytes < 0)
+                m_pausedRawBytes = 0;
             m_pausedQueue.push_back(entry);
+            m_pausedRawBytes += eb;
         }
         if (droppedNow > 0) {
             m_droppedCount += droppedNow;
@@ -336,17 +350,40 @@ void SerialLogModel::appendBatchUnpaused(const QVector<SerialLogEntry> &batch)
     if (batch.isEmpty())
         return;
 
+    constexpr qint64 kMaxBufferBytes = 64LL * 1024LL * 1024LL;
+    auto entryBytes = [](const SerialLogEntry &e) -> qint64 {
+        return static_cast<qint64>(e.rawBytes.size()) + static_cast<qint64>(e.message.size()) * 2;
+    };
+
+    qint64 incomingBytes = 0;
+    for (const auto &e : batch)
+        incomingBytes += entryBytes(e);
+
     const int incoming = batch.size();
     const int currentTotal = static_cast<int>(m_entries.size());
-    const int overflow = (currentTotal + incoming) - m_maxEntries;
+    int overflow = qMax(0, (currentTotal + incoming) - m_maxEntries);
+
+    // Enforce 64 MB memory ceiling even when individual lines are wide (e.g. 4-8 KB)
+    if (m_totalRawBytes + incomingBytes > kMaxBufferBytes) {
+        qint64 projected = m_totalRawBytes + incomingBytes;
+        for (int i = 0; i < overflow && i < currentTotal; ++i)
+            projected -= entryBytes(m_entries[static_cast<size_t>(i)]);
+        while (projected > kMaxBufferBytes && overflow < currentTotal && (currentTotal - overflow + incoming) > 256) {
+            projected -= entryBytes(m_entries[static_cast<size_t>(overflow)]);
+            ++overflow;
+        }
+    }
 
     if (overflow >= currentTotal && overflow > 0) {
         // Incoming batch alone replaces the entire buffer
         m_entries.clear();
+        m_totalRawBytes = 0;
         m_baseSeq = 0;
         const int batchStart = (incoming > m_maxEntries) ? (incoming - m_maxEntries) : 0;
-        for (int i = batchStart; i < incoming; ++i)
+        for (int i = batchStart; i < incoming; ++i) {
             m_entries.push_back(batch.at(i));
+            m_totalRawBytes += entryBytes(batch.at(i));
+        }
 
         m_droppedCount += overflow;
         emit droppedCountChanged();
@@ -358,8 +395,12 @@ void SerialLogModel::appendBatchUnpaused(const QVector<SerialLogEntry> &batch)
 
     if (overflow > 0) {
         // O(batch) incremental ring-buffer trim: NO beginResetModel() full-table rebuild!
-        for (int i = 0; i < overflow; ++i)
+        for (int i = 0; i < overflow; ++i) {
+            m_totalRawBytes -= entryBytes(m_entries.front());
             m_entries.pop_front();
+        }
+        if (m_totalRawBytes < 0)
+            m_totalRawBytes = 0;
         m_baseSeq += overflow;
 
         const auto cutIt = std::lower_bound(m_visibleIds.cbegin(), m_visibleIds.cend(), m_baseSeq);
@@ -400,6 +441,7 @@ void SerialLogModel::appendBatchUnpaused(const QVector<SerialLogEntry> &batch)
     for (int i = 0; i < incoming; ++i) {
         m_entries.push_back(batch.at(i));
         const SerialLogEntry &stored = m_entries.back();
+        m_totalRawBytes += entryBytes(stored);
         if (passesTagFilter(stored.tag) && !isHiddenAnsiControlOnly(stored, m_viewMode))
             newVisible.push_back(baseEntryId + i);
     }
@@ -439,6 +481,9 @@ bool SerialLogModel::updateLastRawEntry(const QString &tag, const QByteArray &ra
     if (!last.hasRawBytes || last.tag != tag)
         return false;
 
+    m_totalRawBytes += static_cast<qint64>(rawBytes.size()) - static_cast<qint64>(last.rawBytes.size());
+    if (m_totalRawBytes < 0)
+        m_totalRawBytes = 0;
     last.rawBytes = rawBytes;
     last.hasAnsiCached = false;
     last.plainCached = false;
@@ -471,6 +516,8 @@ void SerialLogModel::clear()
     m_entries.clear();
     m_pausedQueue.clear();
     m_visibleIds.clear();
+    m_totalRawBytes = 0;
+    m_pausedRawBytes = 0;
     m_baseSeq = 0;
     m_searchHitRows.clear();
     m_searchCurrentIndex = -1;
@@ -497,6 +544,7 @@ void SerialLogModel::nextSearchHit()
     if (nextRow >= 0 && nextRow < visCount)
         emit dataChanged(index(nextRow), index(nextRow), { IsCurrentHitRole, StyledTextRole });
     emit searchHitsChanged();
+    emit searchNavigated();
 }
 
 void SerialLogModel::prevSearchHit()
@@ -516,6 +564,7 @@ void SerialLogModel::prevSearchHit()
     if (nextRow >= 0 && nextRow < visCount)
         emit dataChanged(index(nextRow), index(nextRow), { IsCurrentHitRole, StyledTextRole });
     emit searchHitsChanged();
+    emit searchNavigated();
 }
 
 QString SerialLogModel::formattedLineAt(int row) const
@@ -624,14 +673,14 @@ bool SerialLogModel::passesTagFilter(const QString &tag) const
 
 void SerialLogModel::compileSearchRegex()
 {
-    const QString trimmed = m_searchKeyword.trimmed();
-    if (trimmed.isEmpty()) {
+    m_searchTrimmed = m_searchKeyword.trimmed();
+    if (m_searchTrimmed.isEmpty()) {
         m_hasActiveSearch = false;
         m_searchRegex = QRegularExpression();
         return;
     }
 
-    QString pattern = QRegularExpression::escape(trimmed);
+    QString pattern = QRegularExpression::escape(m_searchTrimmed);
     if (m_searchWholeWord)
         pattern = QStringLiteral("\\b") + pattern + QStringLiteral("\\b");
 
@@ -648,6 +697,8 @@ bool SerialLogModel::matchesSearch(const SerialLogEntry &entry) const
     if (!m_hasActiveSearch)
         return false;
     const QString text = formatPayload(entry, m_viewMode);
+    if (!m_searchWholeWord)
+        return text.contains(m_searchTrimmed, m_searchCaseSensitive ? Qt::CaseSensitive : Qt::CaseInsensitive);
     return m_searchRegex.match(text).hasMatch();
 }
 
@@ -690,4 +741,6 @@ void SerialLogModel::rebuildSearchHits(bool resetCurrent)
                          { IsSearchHitRole, IsCurrentHitRole, StyledTextRole });
     }
     emit searchHitsChanged();
+    if (resetCurrent)
+        emit searchNavigated();
 }

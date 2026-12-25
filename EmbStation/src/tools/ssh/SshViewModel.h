@@ -208,6 +208,7 @@ private:
     bool m_sshAwaitingPassword = false;
 
     bool m_lineOpen = false;
+    int m_consecutiveBlankLines = 0;
     QByteArray m_currentLine;
     bool m_hasPendingOpenLineFinal = false;
     QByteArray m_pendingOpenLineFinal;

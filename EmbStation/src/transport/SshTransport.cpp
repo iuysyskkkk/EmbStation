@@ -336,7 +336,8 @@ QByteArray SshPtyTelemetrySource::normalizeConPtyChunk(const QByteArray &raw,
                 const bool isPrivate = !body.isEmpty() && (body.at(0) == '?' || body.at(0) == '>' || body.at(0) == '!');
 
                 // Convert ConPTY vertical cursor jumps (ESC[row;colH / f) into line breaks
-                // so multi-line files/MOTD render line-by-line (including blank lines & cross-chunk jumps).
+                // so multi-line files/MOTD render line-by-line without dumping blank blocks
+                // from terminal-size probes (e.g. BusyBox `resize` sending ESC[999;999H).
                 if (!isPrivate && (cmd == 'H' || cmd == 'f')) {
                     int targetRow = 1;
                     int targetCol = 1;
@@ -351,7 +352,15 @@ QByteArray SshPtyTelemetrySource::normalizeConPtyChunk(const QByteArray &raw,
                         int breaks = 0;
                         if (targetRow > curRow) {
                             const int delta = targetRow - curRow;
-                            breaks = lineHasContent ? qMin(delta, 8) : qMin(delta - 1, 8);
+                            if (delta == 1) {
+                                breaks = lineHasContent ? 1 : 0;
+                            } else if (delta == 2) {
+                                breaks = lineHasContent ? 2 : 1;
+                            } else {
+                                // Large vertical jump (screen reposition / `resize` probe):
+                                // finish current line only, never dump a block of blank lines.
+                                breaks = lineHasContent ? 1 : 0;
+                            }
                         } else if (lineHasContent) {
                             breaks = 1;
                         }
@@ -361,18 +370,19 @@ QByteArray SshPtyTelemetrySource::normalizeConPtyChunk(const QByteArray &raw,
                             lineHasContent = false;
                         curRow = targetRow;
                     }
-                    if (targetCol > 1)
+                    if (targetCol > 1 && lineHasContent)
                         out.append("\x1b[" + QByteArray::number(targetCol) + "G");
                     i = j;
                     continue;
                 }
 
-                // CNL (ESC[nE): Cursor Next Line -> emit n line breaks
+                // CNL (ESC[nE): Cursor Next Line -> cap large jumps so screen probes don't dump blanks
                 if (!isPrivate && cmd == 'E') {
-                    const int count = qBound(1, body.isEmpty() ? 1 : body.toInt(), 8);
+                    const int rawCount = qMax(1, body.isEmpty() ? 1 : body.toInt());
+                    const int count = (rawCount <= 2) ? rawCount : 1;
                     for (int k = 0; k < count; ++k)
                         out.append('\n');
-                    curRow += count;
+                    curRow += rawCount;
                     lineHasContent = false;
                     i = j;
                     continue;
@@ -522,7 +532,7 @@ bool SshPtyTelemetrySource::open(const QVariantMap &params, QString *errorOut)
     const int port = qBound(1, params.value(QStringLiteral("port"), 22).toInt(), 65535);
     const QString user = params.value(QStringLiteral("username")).toString().trimmed();
     const QString password = params.value(QStringLiteral("password")).toString();
-    const SHORT cols = static_cast<SHORT>(qBound(40, params.value(QStringLiteral("cols"), 120).toInt(), 300));
+    const SHORT cols = static_cast<SHORT>(qBound(80, params.value(QStringLiteral("cols"), 240).toInt(), 512));
     const SHORT rows = static_cast<SHORT>(qBound(12, params.value(QStringLiteral("rows"), 40).toInt(), 120));
 
     HANDLE hPipeInRead = nullptr;
@@ -746,7 +756,7 @@ void SshPtyTelemetrySource::readerLoop(QString initialPassword)
                         recentPromptTail.clear();
                         QMetaObject::invokeMethod(this, [this]() {
                             emit awaitingPasswordChanged(true);
-                            emit infoMessage(QStringLiteral("Password required — enter password in input bar below and press Enter"));
+                            emit infoMessage(QStringLiteral("Password required — type password directly in terminal and press Enter"));
                         }, Qt::QueuedConnection);
                     }
                 } else if (looksLikeHostKeyPrompt(recentPromptTail)) {
@@ -863,7 +873,7 @@ void SshPtyTelemetrySource::resize(int cols, int rows)
     const ConPtyApi conpty = resolveConPtyApi();
     if (conpty.resize) {
         const COORD sz{
-            static_cast<SHORT>(qBound(40, cols, 300)),
+            static_cast<SHORT>(qBound(80, cols, 512)),
             static_cast<SHORT>(qBound(12, rows, 120))
         };
         conpty.resize(m_hPC, sz);

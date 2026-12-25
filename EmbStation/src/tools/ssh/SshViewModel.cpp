@@ -33,6 +33,18 @@ bool isInvisibleSshControlLine(const QByteArray &line)
         return false;
     return ProtocolUtils::formatTerminalPlainText(line).trimmed().isEmpty();
 }
+
+bool isWhitespaceOnlyLineFast(const QByteArray &line)
+{
+    for (int i = 0; i < line.size(); ++i) {
+        const unsigned char c = static_cast<unsigned char>(line.at(i));
+        if (c == 0x1B)
+            return ProtocolUtils::formatTerminalPlainText(line).trimmed().isEmpty();
+        if (c > 0x20 && c != 0x7F)
+            return false;
+    }
+    return true;
+}
 } // namespace
 
 SshViewModel::SshViewModel(ExportService *exportService,
@@ -189,6 +201,7 @@ bool SshViewModel::openSsh(const QString &host,
     m_flushTimer.stop();
     m_currentLine.clear();
     m_lineOpen = false;
+    m_consecutiveBlankLines = 0;
     m_hasPendingOpenLineFinal = false;
     m_pendingOpenLineFinal.clear();
     m_pendingEntries.clear();
@@ -324,6 +337,14 @@ void SshViewModel::resizeTerminal(int cols, int rows)
     const int clampedRows = qBound(12, rows, 120);
     if (clampedCols == m_termCols && clampedRows == m_termRows)
         return;
+    // When already connected, avoid calling Windows ResizePseudoConsole for minor
+    // layout jitter (e.g. SFTP drawer auto-open or scrollbar toggle), because ConPTY
+    // repaints the entire screen buffer into our streaming log on every resize.
+    if (m_connected
+        && qAbs(clampedCols - m_termCols) < 8
+        && qAbs(clampedRows - m_termRows) < 3) {
+        return;
+    }
     m_termCols = clampedCols;
     m_termRows = clampedRows;
     if (m_connected)
@@ -767,6 +788,7 @@ void SshViewModel::writeAutoSaveEntry(const SerialLogEntry &entry)
 void SshViewModel::recordLogEntry(const SerialLogEntry &entry)
 {
     flushPendingBatch();
+    m_consecutiveBlankLines = 0;
     m_logModel.appendEntry(entry);
     if (m_autoSaveFile.isOpen()) {
         const QString line = SerialLogModel::formatFullLine(entry, QStringLiteral("ASCII"), true) + QLatin1Char('\n');
@@ -779,6 +801,7 @@ void SshViewModel::clearLog()
 {
     m_flushTimer.stop();
     m_lineOpen = false;
+    m_consecutiveBlankLines = 0;
     m_currentLine.clear();
     m_hasPendingOpenLineFinal = false;
     m_pendingOpenLineFinal.clear();
@@ -925,14 +948,22 @@ void SshViewModel::onSshBytesReceived(const QByteArray &chunk)
             m_currentLine.chop(1);
 
         if (!isInvisibleSshControlLine(m_currentLine)) {
-            const SerialLogEntry finalEntry{ ts, QStringLiteral("RX"), m_currentLine, QString(), true };
-            writeAutoSaveEntry(finalEntry);
-            if (m_lineOpen && !m_hasPendingOpenLineFinal && m_pendingEntries.isEmpty()) {
-                m_pendingOpenLineFinal = m_currentLine;
-                m_pendingOpenLineTs = ts;
-                m_hasPendingOpenLineFinal = true;
+            const bool blankLine = isWhitespaceOnlyLineFast(m_currentLine);
+            if (!blankLine) {
+                m_consecutiveBlankLines = 0;
             } else {
-                m_pendingEntries.push_back(finalEntry);
+                ++m_consecutiveBlankLines;
+            }
+            if (!blankLine || m_consecutiveBlankLines <= 1) {
+                const SerialLogEntry finalEntry{ ts, QStringLiteral("RX"), m_currentLine, QString(), true };
+                writeAutoSaveEntry(finalEntry);
+                if (m_lineOpen && !m_hasPendingOpenLineFinal && m_pendingEntries.isEmpty()) {
+                    m_pendingOpenLineFinal = m_currentLine;
+                    m_pendingOpenLineTs = ts;
+                    m_hasPendingOpenLineFinal = true;
+                } else {
+                    m_pendingEntries.push_back(finalEntry);
+                }
             }
         }
         m_currentLine.clear();

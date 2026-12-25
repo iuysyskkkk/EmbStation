@@ -2,6 +2,14 @@
 
 All notable changes to **EmbStation (Embedded Workstation)** are documented in this file.
 
+## [v4.7.6] - 2026-12-25
+
+### Bug Fixes & Improvements
+- **SSH Login Clean Output (`SshTransport`, `SshViewModel`, `SshToolPage`)**:
+  - Stopped large ConPTY cursor jumps (e.g. BusyBox `resize` probing `ESC[999;999H` on login) from dumping 7–8 blank timestamped rows, and collapsed redundant consecutive blank lines to at most 1.
+  - Pre-synced ConPTY dimensions before `openSsh()` (predicting SFTP drawer width) and added resize hysteresis when connected so Windows ConPTY no longer triggers a duplicate full-screen repaint of `password:` / `Last login:` right after authentication.
+  - Updated password prompt hint to reflect direct terminal input.
+
 ## [v4.7.5] - 2026-12-25
 
 ### Bug Fixes & Improvements

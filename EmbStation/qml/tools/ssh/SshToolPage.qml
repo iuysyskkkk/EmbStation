@@ -52,13 +52,18 @@ Page {
         onTriggered: syncPtyDimensions()
     }
 
-    function syncPtyDimensions() {
+    function syncPtyDimensions(predictConnectedSftp) {
         if (!sshapp || !logListView || logListView.width < 120 || logListView.height < 60)
             return
         var charW = monoMetrics.advanceWidth > 0 ? (monoMetrics.advanceWidth / 10.0) : Math.max(6.5, AppleTheme.logFontSize * 0.6)
         var rowH = Math.max(AppleTheme.logFontSize + 2, monoMetrics.height)
         var tsExtra = (logModel && logModel.showTimestamp) ? (charW * 13 + 8) : 0
-        var usableW = Math.max(120, logListView.width - 20 - tsExtra)
+        var viewW = logListView.width
+        if (predictConnectedSftp && !sftpDrawerOpen && sshPage.width >= 760) {
+            var expectedDrawer = Math.min(Math.max(220, sftpDrawerWidth), Math.max(240, sshPage.width * 0.45))
+            viewW = Math.max(120, viewW - expectedDrawer - 8)
+        }
+        var usableW = Math.max(120, viewW - 20 - tsExtra)
         var cols = Math.max(240, Math.min(512, Math.floor(usableW / charW)))
         var rows = Math.max(12, Math.min(120, Math.floor(logListView.height / rowH)))
         sshapp.resizeTerminal(cols, rows)
@@ -265,6 +270,7 @@ Page {
         sshUiSettings.lastSshAlias = alias
         sshUiSettings.lastSshRememberPwd = remember
 
+        syncPtyDimensions(true)
         var ok = sshapp.openSsh(host, port, user, pwd, keyPath, remember, alias)
         if (!ok) {
             setToast(sshapp.lastError || "SSH open failed", true)
@@ -346,7 +352,6 @@ Page {
             if (sshapp.connectionState === "Connected") {
                 if (sshPage.width >= 760)
                     sftpDrawerOpen = true
-                ptyResizeTimer.restart()
                 focusTerminal()
             } else if (sshapp.connectionState === "Authenticating") {
                 focusTerminal()

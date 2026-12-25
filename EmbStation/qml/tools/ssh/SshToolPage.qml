@@ -59,7 +59,7 @@ Page {
         var rowH = Math.max(AppleTheme.logFontSize + 2, monoMetrics.height)
         var tsExtra = (logModel && logModel.showTimestamp) ? (charW * 13 + 8) : 0
         var usableW = Math.max(120, logListView.width - 20 - tsExtra)
-        var cols = Math.max(40, Math.min(300, Math.floor(usableW / charW)))
+        var cols = Math.max(240, Math.min(512, Math.floor(usableW / charW)))
         var rows = Math.max(12, Math.min(120, Math.floor(logListView.height / rowH)))
         sshapp.resizeTerminal(cols, rows)
     }
@@ -98,8 +98,8 @@ Page {
         })
     }
 
-    function scrollToBottom() {
-        if (!logListView || logListView.count <= 0) return
+    function scrollToBottom(force) {
+        if ((!force && !autoScrollLog) || !logListView || logListView.count <= 0) return
         programmaticScroll = true
         logListView.positionViewAtEnd()
         lastLogContentY = logListView.contentY
@@ -132,6 +132,12 @@ Page {
         if (((mods & Qt.ControlModifier) && key === Qt.Key_V)
             || ((mods & Qt.ShiftModifier) && key === Qt.Key_Insert)) {
             pasteClipboardToTerminal()
+            return true
+        }
+        // Ctrl+F: focus terminal search box (aligned with Serial/RTT console)
+        if ((mods & Qt.ControlModifier) && !(mods & Qt.ShiftModifier) && !(mods & Qt.AltModifier) && key === Qt.Key_F) {
+            searchField.forceActiveFocus()
+            searchField.selectAll()
             return true
         }
         // Ctrl+C with active text selection copies selection instead of sending SIGINT
@@ -1066,7 +1072,16 @@ Page {
                             AppleButton {
                                 variant: "secondary"; pill: false; implicitWidth: 30; text: "Aa"
                                 active: logModel && logModel.searchCaseSensitive
+                                ToolTip.visible: hovered
+                                ToolTip.text: "Match Case"
                                 onClicked: if (logModel) logModel.searchCaseSensitive = !logModel.searchCaseSensitive
+                            }
+                            AppleButton {
+                                variant: "secondary"; pill: false; implicitWidth: 44; text: "Word"
+                                active: logModel && logModel.searchWholeWord
+                                ToolTip.visible: hovered
+                                ToolTip.text: "Match Whole Word"
+                                onClicked: if (logModel) logModel.searchWholeWord = !logModel.searchWholeWord
                             }
                         }
 
@@ -1317,7 +1332,7 @@ Page {
                         ListView {
                             id: logListView
                             readonly property bool atBottom: contentHeight <= height + 4
-                                                             || (contentY + height >= contentHeight - 16)
+                                                             || ((contentY - originY) + height >= contentHeight - 16)
                             anchors.fill: parent
                             anchors.margins: 6
                             clip: true
@@ -1328,6 +1343,32 @@ Page {
                             ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
                             onWidthChanged: ptyResizeTimer.restart()
                             onHeightChanged: ptyResizeTimer.restart()
+
+                            // Deterministic wheel scrolling (both up & down) with immediate auto-scroll unlock
+                            WheelHandler {
+                                target: null
+                                acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+                                onWheel: function(event) {
+                                    var dy = (event.pixelDelta && event.pixelDelta.y !== 0)
+                                             ? event.pixelDelta.y
+                                             : (event.angleDelta.y * 0.55)
+                                    if (dy === 0) return
+                                    var minY = logListView.originY
+                                    var maxY = minY + Math.max(0, logListView.contentHeight - logListView.height)
+                                    var nextY = Math.max(minY, Math.min(maxY, logListView.contentY - dy))
+                                    if (dy > 0) {
+                                        autoScrollLog = false
+                                    } else if (nextY >= maxY - 4) {
+                                        autoScrollLog = true
+                                    }
+                                    programmaticScroll = true
+                                    logListView.contentY = nextY
+                                    lastLogContentY = nextY
+                                    programmaticScroll = false
+                                    event.accepted = true
+                                }
+                            }
+
                             onContentYChanged: {
                                 if (programmaticScroll) {
                                     lastLogContentY = contentY
@@ -1336,7 +1377,7 @@ Page {
                                 if (contentHeight > height + 4) {
                                     if (contentY < lastLogContentY - 1 && !atBottom)
                                         autoScrollLog = false
-                                    else if (atBottom)
+                                    else if (atBottom && contentY > lastLogContentY + 1)
                                         autoScrollLog = true
                                 }
                                 lastLogContentY = contentY

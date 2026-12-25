@@ -52,6 +52,15 @@ Page {
         return out
     }
 
+    Shortcut {
+        sequence: "Ctrl+F"
+        enabled: serialPage.visible
+        onActivated: {
+            searchField.forceActiveFocus()
+            searchField.selectAll()
+        }
+    }
+
     Settings {
         id: serialUiSettings
         category: "SerialTools"
@@ -461,8 +470,8 @@ Page {
         }
     }
 
-    function scrollToBottom() {
-        if (!logListView || logListView.count <= 0) return
+    function scrollToBottom(force) {
+        if ((!force && !autoScrollLog) || !logListView || logListView.count <= 0) return
         programmaticScroll = true
         logListView.positionViewAtEnd()
         lastLogContentY = logListView.contentY
@@ -1614,7 +1623,7 @@ Page {
                     ListView {
                         id: logListView
                         readonly property bool atBottom: contentHeight <= height + 4
-                                                         || (contentY + height >= contentHeight - 16)
+                                                         || ((contentY - originY) + height >= contentHeight - 16)
                         anchors.fill: parent
                         anchors.margins: 2
                         clip: true
@@ -1625,6 +1634,32 @@ Page {
                             id: logScrollBar
                             policy: ScrollBar.AsNeeded
                         }
+
+                        // Deterministic wheel scrolling (both up & down) with immediate auto-scroll unlock
+                        WheelHandler {
+                            target: null
+                            acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+                            onWheel: function(event) {
+                                var dy = (event.pixelDelta && event.pixelDelta.y !== 0)
+                                         ? event.pixelDelta.y
+                                         : (event.angleDelta.y * 0.55)
+                                if (dy === 0) return
+                                var minY = logListView.originY
+                                var maxY = minY + Math.max(0, logListView.contentHeight - logListView.height)
+                                var nextY = Math.max(minY, Math.min(maxY, logListView.contentY - dy))
+                                if (dy > 0) {
+                                    autoScrollLog = false
+                                } else if (nextY >= maxY - 4) {
+                                    autoScrollLog = true
+                                }
+                                programmaticScroll = true
+                                logListView.contentY = nextY
+                                lastLogContentY = nextY
+                                programmaticScroll = false
+                                event.accepted = true
+                            }
+                        }
+
                         onContentYChanged: {
                             if (programmaticScroll) {
                                 lastLogContentY = contentY
@@ -1633,7 +1668,7 @@ Page {
                             if (contentHeight > height + 4) {
                                 if (contentY < lastLogContentY - 1 && !atBottom)
                                     autoScrollLog = false
-                                else if (atBottom)
+                                else if (atBottom && contentY > lastLogContentY + 1)
                                     autoScrollLog = true
                             }
                             lastLogContentY = contentY

@@ -320,7 +320,7 @@ bool SshViewModel::sendRawTerminalInput(const QString &rawText)
 
 void SshViewModel::resizeTerminal(int cols, int rows)
 {
-    const int clampedCols = qBound(40, cols, 300);
+    const int clampedCols = qBound(80, cols, 512);
     const int clampedRows = qBound(12, rows, 120);
     if (clampedCols == m_termCols && clampedRows == m_termRows)
         return;

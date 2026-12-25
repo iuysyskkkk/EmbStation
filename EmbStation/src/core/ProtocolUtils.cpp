@@ -251,13 +251,14 @@ static QVector<TermCell> renderTerminalCells(const QByteArray &bytes)
                     }
                     case 'G': { // CHA: Cursor Horizontal Absolute (1-based)
                         const int col = (!params.isEmpty() && params.at(0) > 0) ? (params.at(0) - 1) : 0;
-                        cursor = lineStart + col;
+                        // Avoid padding 100+ phantom spaces on ConPTY wrapped continuation lines
+                        cursor = (cells.size() > lineStart) ? (lineStart + col) : lineStart;
                         break;
                     }
-                    case 'H': // CUP: Cursor Position (single-line scope: honor column when specified)
+                    case 'H': // CUP: Cursor Position (single-line scope: never pad phantom leading spaces on empty ConPTY lines)
                     case 'f': {
                         const int col = (params.size() >= 2 && params.at(1) > 0) ? (params.at(1) - 1) : 0;
-                        cursor = lineStart + col;
+                        cursor = (cells.size() > lineStart) ? (lineStart + col) : lineStart;
                         break;
                     }
                     case 'P': { // DCH: Delete Character(s) at cursor

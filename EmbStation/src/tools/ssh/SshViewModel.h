@@ -215,7 +215,7 @@ private:
     QVector<SerialLogEntry> m_pendingEntries;
     QByteArray m_pendingAutoSaveBuf;
     bool m_statsDirty = false;
-    int m_termCols = 120;
+    int m_termCols = 240;
     int m_termRows = 40;
     QVariantMap m_activeSshParams;
     QString m_interactivePwdBuf;

@@ -2,6 +2,15 @@
 
 All notable changes to **EmbStation (Embedded Workstation)** are documented in this file.
 
+## [v4.7.5] - 2026-12-25
+
+### Bug Fixes & Improvements
+- **SSH ConPTY Wrapping & Phantom Indentation Fix (`ProtocolUtils`, `SshViewModel`, `SshToolPage`)**:
+  - Prevented `CSI G` / `CSI H` / `CSI f` cursor-column escapes on empty ConPTY continuation lines from padding 100+ phantom leading spaces, and widened default/minimum SSH ConPTY width to 240 cols (up to 512) so long Linux log lines no longer fragment mid-word across multiple timestamped rows.
+- **Immediate Wheel-Up Scroll Lock & Aligned Search UX (`SshToolPage`, `SerialToolPage`)**:
+  - Added `WheelHandler` on both SSH and Serial/RTT log views so scrolling up immediately unlocks auto-scroll without live floods yanking the viewport back to the bottom.
+  - Aligned SSH search controls with Serial/RTT (`Ctrl+F`, `Aa`, `Word`, `▲/▼`, `Esc` clear/refocus).
+
 ## [v4.7.4] - 2026-12-24
 
 ### Bug Fixes & Improvements

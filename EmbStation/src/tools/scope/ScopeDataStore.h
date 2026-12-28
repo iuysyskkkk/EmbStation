@@ -48,7 +48,7 @@ struct ScopeStreamBuffer {
     QString name;
     bool isEventMode = false;
     double sampleRateHz = 0.0;
-    int capacity = 50000;
+    int capacity = 4096;
     int head = 0;
     int count = 0;
     QVector<double> timestamps;
@@ -103,7 +103,7 @@ public:
     QString channelFormattedAtTime(int channelIndex, double tSec) const;
 
     // Primary-stream convenience accessors (defaults to stream 0 or first available stream)
-    int capacity() const { return m_defaultCapacity; }
+    int capacity() const { return m_maxCapacity; }
     int sampleCount() const;
     double timestampAt(int logicalIndex) const;
     double valueAt(int channelIndex, int logicalIndex) const { return channelValueAt(channelIndex, logicalIndex); }
@@ -209,12 +209,14 @@ signals:
 
 private:
     ScopeStreamBuffer &ensureStream(uint8_t streamId);
+    void growStreamBuffer(ScopeStreamBuffer &sb, int minRequiredCapacity);
     void ensureStreamChannels(uint8_t streamId, int count, const QStringList &names);
     int resolveOrCreateGroup(const QString &groupName, ScopeGroupKind preferredKind);
     int physicalIndex(const ScopeStreamBuffer &sb, int logicalIndex) const;
     uint8_t primaryStreamId() const;
 
-    int m_defaultCapacity = 50000;
+    int m_initialCapacity = 4096;
+    int m_maxCapacity = 250000;
     QHash<uint8_t, ScopeStreamBuffer> m_streams;
 
     int m_nextGroupId = 1;

@@ -66,9 +66,52 @@ ScopeStreamBuffer &ScopeDataStore::ensureStream(uint8_t streamId)
     ScopeStreamBuffer sb;
     sb.streamId = streamId;
     sb.name = QStringLiteral("Stream %1").arg(streamId);
-    sb.capacity = m_defaultCapacity;
+    sb.capacity = m_initialCapacity;
     sb.timestamps.fill(0.0, sb.capacity);
     return m_streams.insert(streamId, std::move(sb)).value();
+}
+
+void ScopeDataStore::growStreamBuffer(ScopeStreamBuffer &sb, int minRequiredCapacity)
+{
+    if (sb.capacity >= m_maxCapacity)
+        return;
+
+    int newCap = qMax(sb.capacity, m_initialCapacity);
+    while (newCap < minRequiredCapacity && newCap < m_maxCapacity)
+        newCap = qMin(m_maxCapacity, newCap * 2);
+    if (newCap <= sb.capacity)
+        return;
+
+    const int oldCap = sb.capacity;
+    const int n = sb.count;
+    const int oldest = (n < oldCap) ? 0 : sb.head;
+
+    if (oldest == 0) {
+        sb.timestamps.resize(newCap);
+        for (int ci : sb.channelIndices) {
+            if (ci >= 0 && ci < m_channels.size())
+                m_channels[ci].buffer.resize(newCap);
+        }
+    } else {
+        auto linearize = [oldCap, n, oldest, newCap](const QVector<double> &src) {
+            QVector<double> dst(newCap, 0.0);
+            const int firstLen = qMin(n, oldCap - oldest);
+            if (firstLen > 0)
+                std::memcpy(dst.data(), src.constData() + oldest, static_cast<size_t>(firstLen) * sizeof(double));
+            const int rem = n - firstLen;
+            if (rem > 0)
+                std::memcpy(dst.data() + firstLen, src.constData(), static_cast<size_t>(rem) * sizeof(double));
+            return dst;
+        };
+        sb.timestamps = linearize(sb.timestamps);
+        for (int ci : sb.channelIndices) {
+            if (ci >= 0 && ci < m_channels.size())
+                m_channels[ci].buffer = linearize(m_channels[ci].buffer);
+        }
+    }
+
+    sb.capacity = newCap;
+    sb.head = n % newCap;
 }
 
 int ScopeDataStore::resolveOrCreateGroup(const QString &groupName, ScopeGroupKind preferredKind)
@@ -267,14 +310,38 @@ void ScopeDataStore::pushBatch(ScopeSampleBatch &&batch)
     if (batch.frameCount == 0 || batch.channelCount == 0)
         return;
 
+    // Defensive guard against backward timestamp jumps (e.g. reconnecting after MCU reflash/reset
+    // when codec timebase restarts at 0.0s while store still holds a prior session's latestTimeSec).
+    // Clear stale waveform samples while preserving all user groups/channels/names/colors.
+    if (m_hasLatestTime && !batch.timestampsSec.isEmpty()) {
+        const double firstTs = batch.timestampsSec.first();
+        if (firstTs + 1.0 < m_latestTimeSec) {
+            clearData();
+            m_hasLatestTime = true;
+            m_latestTimeSec = firstTs;
+            const double win = qMax(0.5, m_xMax - m_xMin);
+            m_xMax = firstTs;
+            m_xMin = firstTs - win;
+        }
+    }
+
     ensureStreamChannels(batch.streamId, batch.channelCount, batch.channelNames);
     ScopeStreamBuffer &sb = ensureStream(batch.streamId);
     const int chInStream = sb.channelIndices.size();
     const int nFrames = static_cast<int>(batch.frameCount);
     const int nBatchCh = static_cast<int>(batch.channelCount);
 
+    if (sb.capacity < m_maxCapacity && sb.count + nFrames > sb.capacity)
+        growStreamBuffer(sb, sb.count + nFrames);
+
     for (int f = 0; f < nFrames; ++f) {
-        const double ts = (f < batch.timestampsSec.size()) ? batch.timestampsSec.at(f) : m_latestTimeSec;
+        double ts = (f < batch.timestampsSec.size()) ? batch.timestampsSec.at(f) : m_latestTimeSec;
+        if (sb.count > 0) {
+            const int prevIdx = (sb.head + sb.capacity - 1) % sb.capacity;
+            const double prevTs = sb.timestamps.at(prevIdx);
+            if (ts < prevTs)
+                ts = prevTs;
+        }
         sb.timestamps[sb.head] = ts;
 
         const int rowBase = f * nBatchCh;
@@ -383,10 +450,13 @@ void ScopeDataStore::clearData()
     for (auto it = m_streams.begin(); it != m_streams.end(); ++it) {
         it->head = 0;
         it->count = 0;
+        it->capacity = m_initialCapacity;
         it->timestamps.fill(0.0, it->capacity);
+        it->timestamps.squeeze();
     }
     for (ScopeChannel &ch : m_channels) {
-        ch.buffer.fill(0.0, ch.buffer.size());
+        ch.buffer.fill(0.0, m_initialCapacity);
+        ch.buffer.squeeze();
         ch.latestValue = 0.0;
     }
     m_markers.clear();
@@ -886,18 +956,31 @@ void ScopeDataStore::setPlaybackLimit(bool active, double limitSec)
 
 double ScopeDataStore::earliestTimeSec() const
 {
-    bool found = false;
-    double lo = 0.0;
+    // Prefer periodic/high-density streams when computing the effective start of a capture
+    // so a sparse event stream (e.g. FSM with 2 samples from 20 min ago) does not stretch
+    // the X-axis far beyond the high-rate waveform buffers and leave a huge blank region.
+    bool foundPeriodic = false;
+    double loPeriodic = 0.0;
+    bool foundAny = false;
+    double loAny = 0.0;
     for (auto it = m_streams.cbegin(); it != m_streams.cend(); ++it) {
         if (it->count <= 0)
             continue;
         const double t0 = streamTimestampAt(it.key(), 0);
-        if (!found || t0 < lo) {
-            lo = t0;
-            found = true;
+        if (!foundAny || t0 < loAny) {
+            loAny = t0;
+            foundAny = true;
+        }
+        if (!it->isEventMode && it->count >= 16) {
+            if (!foundPeriodic || t0 < loPeriodic) {
+                loPeriodic = t0;
+                foundPeriodic = true;
+            }
         }
     }
-    return found ? lo : 0.0;
+    if (foundPeriodic)
+        return loPeriodic;
+    return foundAny ? loAny : 0.0;
 }
 
 QString ScopeDataStore::channelFormattedAtTime(int channelIndex, double tSec) const
@@ -1584,7 +1667,7 @@ bool ScopeDataStore::loadCaptureArchive(const QByteArray &rawBytes, QString *err
         sb.name = so.value(QStringLiteral("name")).toString(QStringLiteral("Stream %1").arg(sid));
         sb.isEventMode = so.value(QStringLiteral("isEventMode")).toBool(false);
         sb.sampleRateHz = so.value(QStringLiteral("sampleRateHz")).toDouble(0.0);
-        sb.capacity = qMax(m_defaultCapacity, n);
+        sb.capacity = qMax(m_initialCapacity, n);
         sb.timestamps.resize(sb.capacity);
         sb.head = n % sb.capacity;
         sb.count = n;

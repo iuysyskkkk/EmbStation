@@ -149,6 +149,17 @@ void EmbPlotCodec::reset()
     m_streamTimes.clear();
     m_hasGlobalBaseUs = false;
     m_globalBaseUs = 0;
+    m_hasGlobalLastRawUs = false;
+    m_globalLastRawUs = 0;
+    m_hasGlobalLastRaw32 = false;
+    m_globalLastRaw32 = 0;
+    m_globalWrapOffset = 0;
+    m_epochOffsetUs = 0;
+    m_maxEmittedUs = 0;
+    m_rebootCandidateCount = 0;
+    m_rebootCandidateRawUs = 0;
+    m_pendingRebootMarker = false;
+    m_pendingRebootMarkerSec = 0.0;
     m_hasLastSeq = false;
     m_lastSeq = 0;
     m_decodedFrames = 0;
@@ -169,28 +180,111 @@ double EmbPlotCodec::resolveTimestampSec(uint8_t streamId, bool hasTs, bool ts64
         return hostNowSec;
     }
 
+    const bool isMarkerStream = (streamId == 0xFFu);
+
     uint64_t fullUs = rawUs;
     if (!ts64) {
         const uint32_t raw32 = static_cast<uint32_t>(rawUs & 0xFFFFFFFFULL);
-        if (!st.initialized) {
-            st.initialized = true;
-            st.lastRaw32 = raw32;
-            st.wrapOffset = 0;
-        } else {
-            if (raw32 < st.lastRaw32 && (st.lastRaw32 - raw32) > 0x80000000u) {
-                st.wrapOffset += (1ULL << 32);
+        if (!m_hasGlobalLastRaw32) {
+            if (!isMarkerStream) {
+                m_hasGlobalLastRaw32 = true;
+                m_globalLastRaw32 = raw32;
+                m_globalWrapOffset = 0;
             }
-            st.lastRaw32 = raw32;
+            fullUs = static_cast<uint64_t>(raw32);
+        } else {
+            uint64_t wrapOff = m_globalWrapOffset;
+            // Genuine 32-bit microsecond rollover only occurs near 2^32 (~4294.96 s) -> 0
+            if (!isMarkerStream && m_globalLastRaw32 > 0xE0000000u && raw32 < 0x20000000u) {
+                m_globalWrapOffset += (1ULL << 32);
+                wrapOff = m_globalWrapOffset;
+                m_globalLastRaw32 = raw32;
+            } else if (m_globalWrapOffset >= (1ULL << 32)
+                       && m_globalLastRaw32 < 0x20000000u && raw32 > 0xE0000000u) {
+                // Slightly lagging cross-stream sample from just before the 32-bit rollover boundary
+                wrapOff = m_globalWrapOffset - (1ULL << 32);
+            } else if (!isMarkerStream && raw32 > m_globalLastRaw32) {
+                m_globalLastRaw32 = raw32;
+            }
+            fullUs = wrapOff + static_cast<uint64_t>(raw32);
         }
-        fullUs = st.wrapOffset + static_cast<uint64_t>(raw32);
+        st.initialized = true;
+        st.lastRaw32 = raw32;
+        st.wrapOffset = m_globalWrapOffset;
+    }
+
+    // Ignore marker frames (0xFF) for reboot detection so a ts=0 or delayed marker never
+    // corrupts the shared MCU timebase; clamp out-of-range marker timestamps to current tip.
+    if (isMarkerStream) {
+        if (!m_hasGlobalBaseUs)
+            return static_cast<double>(m_maxEmittedUs) * 1e-6;
+        if (fullUs < m_globalBaseUs || (m_hasGlobalLastRawUs && fullUs + 500000ULL < m_globalLastRawUs))
+            return static_cast<double>(m_maxEmittedUs) * 1e-6;
+        const uint64_t emittedUs = m_epochOffsetUs + (fullUs - m_globalBaseUs);
+        if (emittedUs > m_maxEmittedUs)
+            m_maxEmittedUs = emittedUs;
+        return static_cast<double>(emittedUs) * 1e-6;
+    }
+
+    // Detect genuine MCU reboot / firmware reflash with 2-frame confirmation:
+    // - Must drop backward by > 0.5 s AND reset back toward zero (< half of last raw clock or < 5 s)
+    //   so minor cross-stream skew or a single rogue ts=0 frame never triggers a false reset or forward jump.
+    if (m_hasGlobalBaseUs && m_hasGlobalLastRawUs && fullUs + 500000ULL < m_globalLastRawUs) {
+        const bool looksLikeReset = (fullUs < m_globalLastRawUs / 2ULL) || (fullUs < 5000000ULL);
+        if (looksLikeReset) {
+            const uint64_t candUs = ts64 ? rawUs : static_cast<uint64_t>(rawUs & 0xFFFFFFFFULL);
+            if (m_rebootCandidateCount == 0) {
+                m_rebootCandidateCount = 1;
+                m_rebootCandidateRawUs = candUs;
+                // Hold tentatively at current tip until the 2nd post-reboot frame confirms
+                return static_cast<double>(m_maxEmittedUs) * 1e-6;
+            }
+            if (candUs >= m_rebootCandidateRawUs && (candUs - m_rebootCandidateRawUs) <= 30000000ULL) {
+                // Confirmed genuine MCU reboot! Seamlessly continue timeline from m_maxEmittedUs + 10 ms.
+                m_epochOffsetUs = m_maxEmittedUs + 10000ULL;
+                m_globalBaseUs = candUs;
+                m_globalLastRawUs = candUs;
+                m_globalWrapOffset = 0;
+                if (!ts64) {
+                    m_hasGlobalLastRaw32 = true;
+                    m_globalLastRaw32 = static_cast<uint32_t>(candUs & 0xFFFFFFFFULL);
+                }
+                m_streamTimes.clear();
+                auto &reinit = m_streamTimes[streamId];
+                reinit.initialized = true;
+                reinit.lastRaw32 = static_cast<uint32_t>(candUs & 0xFFFFFFFFULL);
+                reinit.wrapOffset = 0;
+                m_rebootCandidateCount = 0;
+                m_rebootCandidateRawUs = 0;
+                m_pendingRebootMarker = true;
+                m_pendingRebootMarkerSec = static_cast<double>(m_epochOffsetUs) * 1e-6;
+                fullUs = candUs;
+            } else {
+                // Inconsistent candidate — restart confirmation from this sample without mutating epoch
+                m_rebootCandidateCount = 1;
+                m_rebootCandidateRawUs = candUs;
+                return static_cast<double>(m_maxEmittedUs) * 1e-6;
+            }
+        }
+    } else {
+        // Normal monotonic sample arrived — cancel any pending single-frame false reset candidate
+        m_rebootCandidateCount = 0;
     }
 
     if (!m_hasGlobalBaseUs) {
         m_hasGlobalBaseUs = true;
         m_globalBaseUs = fullUs;
+        m_hasGlobalLastRawUs = true;
+        m_globalLastRawUs = fullUs;
+    } else if (fullUs > m_globalLastRawUs) {
+        m_globalLastRawUs = fullUs;
     }
-    const int64_t relUs = static_cast<int64_t>(fullUs) - static_cast<int64_t>(m_globalBaseUs);
-    return (relUs > 0 ? static_cast<double>(relUs) : 0.0) * 1e-6;
+
+    const uint64_t relUs = (fullUs >= m_globalBaseUs) ? (fullUs - m_globalBaseUs) : 0ULL;
+    const uint64_t emittedUs = m_epochOffsetUs + relUs;
+    if (emittedUs > m_maxEmittedUs)
+        m_maxEmittedUs = emittedUs;
+    return static_cast<double>(emittedUs) * 1e-6;
 }
 
 double EmbPlotCodec::readTypedValue(const char *ptr, EmbPlotDType dt)
@@ -332,13 +426,30 @@ void EmbPlotCodec::feed(const QByteArray &chunk, double hostNowSec, IScopeDataSi
         case EmbPlotProto::MsgSync:
             flushPendingBatch();
             if (payLen >= 1 && static_cast<uint8_t>(payloadPtr[0]) == EmbPlotProto::SyncResetTimeBase) {
+                m_epochOffsetUs = m_maxEmittedUs + 10000ULL;
                 m_hasGlobalBaseUs = false;
                 m_globalBaseUs = 0;
+                m_hasGlobalLastRawUs = false;
+                m_globalLastRawUs = 0;
+                m_hasGlobalLastRaw32 = false;
+                m_globalLastRaw32 = 0;
+                m_globalWrapOffset = 0;
+                m_rebootCandidateCount = 0;
+                m_rebootCandidateRawUs = 0;
                 m_streamTimes.clear();
             }
             break;
         default:
             break;
+        }
+
+        if (m_pendingRebootMarker) {
+            m_pendingRebootMarker = false;
+            ScopeEventMarker mk;
+            mk.timestampSec = m_pendingRebootMarkerSec;
+            mk.level = 0;
+            mk.label = QStringLiteral("MCU Reset");
+            sink.pushMarker(mk);
         }
 
         pos += totalFrameLen;

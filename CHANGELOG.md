@@ -2,6 +2,15 @@
 
 All notable changes to **EmbStation (Embedded Workstation)** are documented in this file.
 
+## [v4.10.2] - 2026-12-28
+
+### Bug Fixes & Improvements
+- **Wave Scope Blank Plot After MCU Reflash / Reboot & History Depth (`TelemetryProtocol`, `ScopeDataStore`, `WavePlotItem`)**:
+  - Detected genuine MCU reboots / firmware reflashes in `EmbPlotCodec::resolveTimestampSec()` using two-frame monotonic confirmation, ignoring marker (`0xFF`) frames and minor cross-stream timestamp skew while unifying multi-stream 32-bit timer rollover — preventing false `"MCU Reset"` triggers and forward timebase teleports, and seamlessly continuing the live timeline (+10 ms seam with `"MCU Reset"` marker).
+  - Added backward-timestamp session-restart detection (> 1.0 s) and per-stream monotonic clamping in `ScopeDataStore::pushBatch()` so reconnecting after a reflash/reboot immediately clears stale old timestamps and snaps the X-axis to live data instead of freezing blank on the previous session's X range.
+  - Upgraded `ScopeStreamBuffer` from fixed 50k samples to dynamic-grow circular buffers (`4,096 -> 250,000` samples max): high-rate 2 kHz FOC telemetry now retains >2 minutes of waveform history while low-rate/event streams (`FSM`/`Flags`) stay compact (~32 KB), and `earliestTimeSec()` prefers periodic streams so `.embcap` replay doesn't stretch to ancient sparse events.
+  - Added a subtle shaded left boundary (`History Start` / `Stream Start`) in `WavePlotItem` whenever the X-axis viewport extends past a group's oldest buffered sample.
+
 ## [v4.10.1] - 2026-12-25
 
 ### Bug Fixes & Improvements

@@ -274,11 +274,32 @@ void WavePlotItem::scheduleRepaint(bool immediateOverlay, bool curvesChanged)
     }
 
     // Skip redundant 25 FPS full-canvas QImage overlay rasterization during live data when
-    // an Analog pane has no X axis, no active crosshair, no markers, and Y-axis hasn't changed.
+    // an Analog pane has no X axis, no active crosshair, no markers, no visible buffer boundary,
+    // and Y-axis hasn't changed.
+    bool hasBufferBoundaryInView = false;
+    if (m_store && !immediateOverlay && !m_showXAxis && !isLogicGroup()) {
+        const double xMin = m_store->xMin();
+        const double xMax = m_store->xMax();
+        const auto &channels = m_store->channels();
+        for (int c = 0; c < channels.size(); ++c) {
+            const ScopeChannel &ch = channels.at(c);
+            if (!ch.visible || ch.groupId != m_groupId)
+                continue;
+            const ScopeStreamBuffer *sb = m_store->stream(ch.streamId);
+            if (sb && sb->count > 0) {
+                const double t0 = m_store->streamTimestampAt(ch.streamId, 0);
+                if (t0 > xMin && t0 < xMax) {
+                    hasBufferBoundaryInView = true;
+                    break;
+                }
+            }
+        }
+    }
     const bool needOverlay = immediateOverlay
                              || !m_overlayHasPainted
                              || m_showXAxis
                              || isLogicGroup()
+                             || hasBufferBoundaryInView
                              || (m_store && (m_store->crosshairActive() || !m_store->markers().isEmpty()));
     if (!needOverlay)
         return;
@@ -1083,9 +1104,23 @@ void WavePlotItem::paintAnalogOverlay(QPainter *painter, const QRectF &pr, doubl
     }
 
     int visibleInGroup = 0;
+    bool hasGroupData = false;
+    bool anyStreamWrapped = false;
+    double groupEarliest = 0.0;
     for (const ScopeChannel &ch : m_store->channels()) {
-        if (ch.visible && ch.groupId == m_groupId)
-            ++visibleInGroup;
+        if (!ch.visible || ch.groupId != m_groupId)
+            continue;
+        ++visibleInGroup;
+        const ScopeStreamBuffer *sb = m_store->stream(ch.streamId);
+        if (sb && sb->count > 0) {
+            const double t0 = m_store->streamTimestampAt(ch.streamId, 0);
+            if (!hasGroupData || t0 < groupEarliest) {
+                groupEarliest = t0;
+                hasGroupData = true;
+            }
+            if (sb->count >= sb->capacity)
+                anyStreamWrapped = true;
+        }
     }
 
     const bool hasLimit = m_store->hasPlaybackLimit();
@@ -1096,6 +1131,38 @@ void WavePlotItem::paintAnalogOverlay(QPainter *painter, const QRectF &pr, doubl
 
     painter->save();
     painter->setClipRect(waveClip);
+
+    // Subtle shaded boundary when viewport extends left of this group's oldest buffered sample
+    if (hasGroupData && groupEarliest > xMin && groupEarliest < xMax) {
+        const double bx = mapX(groupEarliest);
+        if (bx > pr.left() + 6.0 && bx < pr.right() - 2.0) {
+            const QColor shade = m_darkTheme ? QColor(255, 255, 255, 11) : QColor(0, 0, 0, 9);
+            painter->fillRect(QRectF(pr.left(), pr.top(), bx - pr.left(), pr.height()), shade);
+
+            QPen bPen(m_darkTheme ? QColor(255, 255, 255, 58) : QColor(0, 0, 0, 52), 1.0, Qt::DashLine);
+            painter->setPen(bPen);
+            painter->drawLine(QPointF(bx, pr.top()), QPointF(bx, pr.bottom()));
+
+            if (bx - pr.left() >= 82.0 && pr.height() >= 30.0) {
+                QFont bFont(QStringLiteral("Segoe UI"));
+                bFont.setPixelSize(9);
+                bFont.setWeight(QFont::Medium);
+                painter->setFont(bFont);
+                const QString lbl = anyStreamWrapped ? QStringLiteral("History Start")
+                                                     : QStringLiteral("Stream Start");
+                const QFontMetricsF bfm(bFont);
+                const double bw = bfm.horizontalAdvance(lbl) + 10.0;
+                const double bh = 14.0;
+                const QRectF bRect(qMax(pr.left() + 4.0, bx - bw - 5.0), pr.bottom() - bh - 4.0, bw, bh);
+                painter->setBrush(m_darkTheme ? QColor(28, 28, 32, 185) : QColor(255, 255, 255, 200));
+                painter->setPen(Qt::NoPen);
+                painter->drawRoundedRect(bRect, 3.0, 3.0);
+                painter->setPen(axisTextColor);
+                painter->drawText(bRect, Qt::AlignCenter, lbl);
+            }
+        }
+    }
+
     paintMarkerTags(painter, pr, xMin, hasLimit ? qMin(xMax, limitX) : xMax);
     painter->restore();
 

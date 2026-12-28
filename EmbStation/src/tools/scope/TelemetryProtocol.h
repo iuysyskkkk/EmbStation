@@ -144,6 +144,17 @@ private:
     QHash<uint8_t, StreamTimeState> m_streamTimes;
     bool m_hasGlobalBaseUs = false;
     uint64_t m_globalBaseUs = 0;
+    bool m_hasGlobalLastRawUs = false;
+    uint64_t m_globalLastRawUs = 0;
+    bool m_hasGlobalLastRaw32 = false;
+    uint32_t m_globalLastRaw32 = 0;
+    uint64_t m_globalWrapOffset = 0;
+    uint64_t m_epochOffsetUs = 0;
+    uint64_t m_maxEmittedUs = 0;
+    int m_rebootCandidateCount = 0;
+    uint64_t m_rebootCandidateRawUs = 0;
+    bool m_pendingRebootMarker = false;
+    double m_pendingRebootMarkerSec = 0.0;
 
     bool m_hasLastSeq = false;
     uint16_t m_lastSeq = 0;

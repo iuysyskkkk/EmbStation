@@ -157,6 +157,16 @@ void ScopeViewModel::setAutoSaveDir(const QString &dir)
     emit autoSaveChanged();
 }
 
+QString ScopeViewModel::autoSaveFileName() const
+{
+    return m_autoSaveFilePath.isEmpty() ? QString() : QFileInfo(m_autoSaveFilePath).fileName();
+}
+
+QString ScopeViewModel::autoSavePreviewName() const
+{
+    return QStringLiteral("Scope_%1_<timestamp>.embcap").arg(currentAutoSaveTag());
+}
+
 void ScopeViewModel::pickAutoSaveDir()
 {
     if (!m_exportService)
@@ -200,6 +210,8 @@ void ScopeViewModel::autoSaveCaptureIfNeeded(bool synchronous)
         if (f.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
             f.write(payload);
             f.close();
+            m_autoSaveFilePath = QDir::toNativeSeparators(outPath);
+            emit autoSaveChanged();
         }
         return;
     }
@@ -210,6 +222,10 @@ void ScopeViewModel::autoSaveCaptureIfNeeded(bool synchronous)
         outPath,
         [snap]() { return ScopeDataStore::buildCaptureArchiveFromSnapshot(*snap); },
         [this](bool ok, const QString &path, const QString &err) {
+            if (ok) {
+                m_autoSaveFilePath = QDir::toNativeSeparators(path);
+                emit autoSaveChanged();
+            }
             setStatus(ok ? QStringLiteral("Auto-saved capture: %1 (%2 KB)")
                                .arg(QFileInfo(path).fileName())
                                .arg(QFileInfo(path).size() / 1024.0, 0, 'f', 1)
@@ -1212,6 +1228,11 @@ void ScopeViewModel::setGroupCollapsed(int groupId, bool collapsed)
     m_store.setGroupCollapsed(groupId, collapsed);
 }
 
+void ScopeViewModel::soloGroup(int groupId)
+{
+    m_store.soloGroup(groupId);
+}
+
 void ScopeViewModel::moveChannelToGroup(int channelIndex, int targetGroupId)
 {
     m_store.moveChannelToGroup(channelIndex, targetGroupId);
@@ -1237,6 +1258,11 @@ int ScopeViewModel::createGroupWithChannel(int channelIndex, const QString &name
 void ScopeViewModel::setChannelVisible(int channelIndex, bool visible)
 {
     m_store.setChannelVisible(channelIndex, visible);
+}
+
+void ScopeViewModel::soloGroupChannel(int groupId, int channelIndex)
+{
+    m_store.soloGroupChannel(groupId, channelIndex);
 }
 
 void ScopeViewModel::setChannelName(int channelIndex, const QString &name)

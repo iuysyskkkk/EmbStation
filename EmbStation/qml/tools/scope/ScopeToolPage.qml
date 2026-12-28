@@ -421,17 +421,22 @@ Page {
                                     id: headerMouse
                                     anchors.fill: parent
                                     hoverEnabled: true
+                                    acceptedButtons: Qt.LeftButton | Qt.RightButton
                                     preventStealing: true
                                     cursorShape: dragStarted ? Qt.ClosedHandCursor : Qt.PointingHandCursor
                                     property point pressPt: Qt.point(0, 0)
                                     property bool dragStarted: false
 
                                     onPressed: function(mouse) {
+                                        if (mouse.button === Qt.RightButton) {
+                                            if (scopeapp) scopeapp.soloGroup(plotCard.gid)
+                                            return
+                                        }
                                         pressPt = Qt.point(mouse.x, mouse.y)
                                         dragStarted = false
                                     }
                                     onPositionChanged: function(mouse) {
-                                        if (!pressed) return
+                                        if (!pressed || !(mouse.buttons & Qt.LeftButton)) return
                                         if (!dragStarted && (Math.abs(mouse.x - pressPt.x) > 6 || Math.abs(mouse.y - pressPt.y) > 6)) {
                                             dragStarted = true
                                             var p0 = headerMouse.mapToItem(dragOverlay, mouse.x, mouse.y)
@@ -442,7 +447,8 @@ Page {
                                             scopePage.updateGroupDrag(p)
                                         }
                                     }
-                                    onReleased: {
+                                    onReleased: function(mouse) {
+                                        if (mouse.button !== Qt.LeftButton) return
                                         if (dragStarted) {
                                             scopePage.finishGroupDrag()
                                             dragStarted = false
@@ -482,42 +488,78 @@ Page {
                                         color: AppleTheme.textPrimary
                                     }
 
-                                    // Stacked Channel Legend Pills
+                                    // Interactive Stacked Channel Legend Pills (Click: toggle visibility, Right-click: solo/show-all)
                                     Flickable {
+                                        id: legendFlick
                                         Layout.fillWidth: true
-                                        Layout.preferredHeight: 22
+                                        Layout.preferredHeight: 24
                                         clip: true
                                         contentWidth: legendRow.implicitWidth
                                         contentHeight: height
                                         interactive: contentWidth > width
                                         flickableDirection: Flickable.HorizontalFlick
 
-                                        TapHandler {
-                                            enabled: parent.interactive
-                                            onTapped: if (scopeapp) scopeapp.setGroupCollapsed(plotCard.gid, !groupData.collapsed)
-                                        }
-
                                         Row {
                                             id: legendRow
                                             anchors.verticalCenter: parent.verticalCenter
-                                            spacing: 8
+                                            spacing: 4
                                             Repeater {
                                                 model: plotCard.chList
-                                                delegate: Row {
-                                                    spacing: 4
-                                                    opacity: modelData.visible ? 1.0 : 0.4
-                                                    Rectangle {
-                                                        anchors.verticalCenter: parent.verticalCenter
-                                                        width: 8; height: 8; radius: 4
-                                                        color: modelData.color
+                                                delegate: Rectangle {
+                                                    id: chPill
+                                                    readonly property bool chVis: !!modelData.visible
+                                                    height: 20
+                                                    width: pillRow.implicitWidth + 10
+                                                    radius: 5
+                                                    color: chPillMouse.containsMouse ? AppleTheme.surfaceHover : "transparent"
+                                                    border.width: chPillMouse.containsMouse ? 1 : 0
+                                                    border.color: AppleTheme.hairline
+
+                                                    Row {
+                                                        id: pillRow
+                                                        anchors.centerIn: parent
+                                                        spacing: 4
+                                                        opacity: chPill.chVis ? 1.0 : 0.42
+
+                                                        Rectangle {
+                                                            anchors.verticalCenter: parent.verticalCenter
+                                                            width: 8
+                                                            height: 8
+                                                            radius: 4
+                                                            color: chPill.chVis ? modelData.color : "transparent"
+                                                            border.width: chPill.chVis ? 0 : 1.5
+                                                            border.color: modelData.color
+                                                        }
+
+                                                        Label {
+                                                            readonly property string liveVal: scopePage.latestTextMap[String(modelData.index)] || ""
+                                                            text: modelData.name + " " + (liveVal !== "" ? liveVal : modelData.latestText)
+                                                            font.family: AppleTheme.fontMono
+                                                            font.pixelSize: 10
+                                                            font.strikeout: !chPill.chVis
+                                                            color: chPill.chVis ? AppleTheme.textSecondary : AppleTheme.textTertiary
+                                                        }
                                                     }
-                                                    Label {
-                                                        readonly property string liveVal: scopePage.latestTextMap[String(modelData.index)] || ""
-                                                        text: modelData.name + " " + (liveVal !== "" ? liveVal : modelData.latestText)
-                                                        font.family: AppleTheme.fontMono
-                                                        font.pixelSize: 10
-                                                        color: AppleTheme.textSecondary
+
+                                                    MouseArea {
+                                                        id: chPillMouse
+                                                        anchors.fill: parent
+                                                        hoverEnabled: true
+                                                        acceptedButtons: Qt.LeftButton | Qt.RightButton
+                                                        cursorShape: Qt.PointingHandCursor
+                                                        onClicked: function(mouse) {
+                                                            if (!scopeapp) return
+                                                            if (mouse.button === Qt.RightButton)
+                                                                scopeapp.soloGroupChannel(plotCard.gid, modelData.index)
+                                                            else
+                                                                scopeapp.setChannelVisible(modelData.index, !chPill.chVis)
+                                                        }
                                                     }
+
+                                                    ToolTip.visible: chPillMouse.containsMouse
+                                                    ToolTip.delay: 450
+                                                    ToolTip.text: (chPill.chVis ? qsTr("Click to hide") : qsTr("Click to show"))
+                                                                  + " · " + qsTr("Right-click: Solo / Show All")
                                                 }
                                             }
                                         }
@@ -552,8 +594,13 @@ Page {
                                         font.pixelSize: 12
                                         text: groupData.collapsed ? "+" : "−"
                                         ToolTip.visible: hovered
-                                        ToolTip.text: groupData.collapsed ? qsTr("Expand group") : qsTr("Collapse group")
+                                        ToolTip.text: (groupData.collapsed ? qsTr("Expand group") : qsTr("Collapse group"))
+                                                      + " · " + qsTr("Right-click: Solo / Expand All")
                                         onClicked: if (scopeapp) scopeapp.setGroupCollapsed(plotCard.gid, !groupData.collapsed)
+                                        TapHandler {
+                                            acceptedButtons: Qt.RightButton
+                                            onTapped: if (scopeapp) scopeapp.soloGroup(plotCard.gid)
+                                        }
                                     }
 
                                     AppleButton {

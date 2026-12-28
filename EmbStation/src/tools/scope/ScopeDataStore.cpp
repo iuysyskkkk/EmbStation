@@ -743,6 +743,29 @@ void ScopeDataStore::setGroupCollapsed(int groupId, bool collapsed)
     emit structureChanged();
 }
 
+void ScopeDataStore::soloGroup(int groupId)
+{
+    const int targetIdx = groupIndexById(groupId);
+    if (targetIdx < 0 || m_groups.size() <= 1)
+        return;
+    int otherExpanded = 0;
+    for (const ScopeGroup &g : m_groups) {
+        if (g.id != groupId && !g.collapsed)
+            ++otherExpanded;
+    }
+    const bool expandAll = (otherExpanded == 0 && !m_groups[targetIdx].collapsed);
+    bool changed = false;
+    for (ScopeGroup &g : m_groups) {
+        const bool nextCollapsed = expandAll ? false : (g.id != groupId);
+        if (g.collapsed != nextCollapsed) {
+            g.collapsed = nextCollapsed;
+            changed = true;
+        }
+    }
+    if (changed)
+        emit structureChanged();
+}
+
 void ScopeDataStore::moveChannelToGroup(int channelIndex, int targetGroupId)
 {
     if (channelIndex < 0 || channelIndex >= m_channels.size())
@@ -766,6 +789,32 @@ void ScopeDataStore::setChannelVisible(int channelIndex, bool visible)
     m_channels[channelIndex].visible = visible;
     emit structureChanged();
     emit dataUpdated();
+}
+
+void ScopeDataStore::soloGroupChannel(int groupId, int channelIndex)
+{
+    if (channelIndex < 0 || channelIndex >= m_channels.size())
+        return;
+    int otherVisible = 0;
+    for (const ScopeChannel &ch : m_channels) {
+        if (ch.groupId == groupId && ch.index != channelIndex && ch.visible)
+            ++otherVisible;
+    }
+    const bool restoreAll = (otherVisible == 0 && m_channels[channelIndex].visible);
+    bool changed = false;
+    for (ScopeChannel &ch : m_channels) {
+        if (ch.groupId != groupId)
+            continue;
+        const bool nextVis = restoreAll ? true : (ch.index == channelIndex);
+        if (ch.visible != nextVis) {
+            ch.visible = nextVis;
+            changed = true;
+        }
+    }
+    if (changed) {
+        emit structureChanged();
+        emit dataUpdated();
+    }
 }
 
 void ScopeDataStore::setAllChannelsVisible(bool visible, const QString &nameFilter)

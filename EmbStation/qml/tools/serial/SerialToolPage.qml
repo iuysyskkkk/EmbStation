@@ -2106,18 +2106,38 @@ Page {
                                         }
                                     }
 
-                                    // Active file or folder path hint
-                                    Label {
+                                    // Active filename + folder path hint (consistent with Wave Scope & SSH)
+                                    ColumnLayout {
                                         Layout.fillWidth: true
                                         Layout.leftMargin: 10
                                         Layout.rightMargin: 10
-                                        text: (serialapp && serialapp.autoSaveFilePath !== "")
-                                              ? ("Saving: " + serialapp.autoSaveFilePath)
-                                              : ("Folder: " + (serialapp ? serialapp.autoSaveDir : ""))
-                                        font.family: AppleTheme.fontMono
-                                        font.pixelSize: 10
-                                        color: AppleTheme.textTertiary
-                                        elide: Text.ElideMiddle
+                                        spacing: 2
+
+                                        Label {
+                                            visible: serialapp && serialapp.autoSaveFilePath !== ""
+                                            Layout.fillWidth: true
+                                            text: {
+                                                var p = serialapp ? serialapp.autoSaveFilePath : ""
+                                                var idx = Math.max(p.lastIndexOf("\\"), p.lastIndexOf("/"))
+                                                return qsTr("File: ") + (idx >= 0 ? p.substring(idx + 1) : p)
+                                            }
+                                            font.family: AppleTheme.fontMono
+                                            font.pixelSize: 10
+                                            color: AppleTheme.textSecondary
+                                            elide: Text.ElideMiddle
+                                            ToolTip.visible: serFileHover.hovered && serialapp && serialapp.autoSaveFilePath !== ""
+                                            ToolTip.text: serialapp ? serialapp.autoSaveFilePath : ""
+                                            HoverHandler { id: serFileHover }
+                                        }
+
+                                        Label {
+                                            Layout.fillWidth: true
+                                            text: qsTr("Folder: ") + (serialapp ? serialapp.autoSaveDir : "")
+                                            font.family: AppleTheme.fontMono
+                                            font.pixelSize: 10
+                                            color: AppleTheme.textTertiary
+                                            elide: Text.ElideMiddle
+                                        }
                                     }
 
                                     Rectangle {

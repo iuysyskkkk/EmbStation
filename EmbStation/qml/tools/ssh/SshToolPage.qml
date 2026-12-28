@@ -1222,12 +1222,37 @@ Page {
                                         }
                                     }
 
-                                    Label {
-                                        Layout.fillWidth: true; Layout.leftMargin: 10; Layout.rightMargin: 10
-                                        text: (sshapp && sshapp.autoSaveFilePath !== "")
-                                              ? ("Saving: " + sshapp.autoSaveFilePath)
-                                              : ("Folder: " + (sshapp ? sshapp.autoSaveDir : ""))
-                                        font.family: AppleTheme.fontMono; font.pixelSize: 10; color: AppleTheme.textTertiary; elide: Text.ElideMiddle
+                                    ColumnLayout {
+                                        Layout.fillWidth: true
+                                        Layout.leftMargin: 10
+                                        Layout.rightMargin: 10
+                                        spacing: 2
+
+                                        Label {
+                                            visible: sshapp && sshapp.autoSaveFilePath !== ""
+                                            Layout.fillWidth: true
+                                            text: {
+                                                var p = sshapp ? sshapp.autoSaveFilePath : ""
+                                                var idx = Math.max(p.lastIndexOf("\\"), p.lastIndexOf("/"))
+                                                return qsTr("File: ") + (idx >= 0 ? p.substring(idx + 1) : p)
+                                            }
+                                            font.family: AppleTheme.fontMono
+                                            font.pixelSize: 10
+                                            color: AppleTheme.textSecondary
+                                            elide: Text.ElideMiddle
+                                            ToolTip.visible: sshFileHover.hovered && sshapp && sshapp.autoSaveFilePath !== ""
+                                            ToolTip.text: sshapp ? sshapp.autoSaveFilePath : ""
+                                            HoverHandler { id: sshFileHover }
+                                        }
+
+                                        Label {
+                                            Layout.fillWidth: true
+                                            text: qsTr("Folder: ") + (sshapp ? sshapp.autoSaveDir : "")
+                                            font.family: AppleTheme.fontMono
+                                            font.pixelSize: 10
+                                            color: AppleTheme.textTertiary
+                                            elide: Text.ElideMiddle
+                                        }
                                     }
 
                                     Rectangle {

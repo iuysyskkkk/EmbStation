@@ -2,6 +2,18 @@
 
 All notable changes to **EmbStation (Embedded Workstation)** are documented in this file.
 
+## [v4.11.1] - 2026-12-28
+
+### UI & Consistency Polish
+- **Unified Auto-Save Popover & Filename Visibility (`ScopeViewModel`, `ScopeSourceBar`, `SerialToolPage`, `SshToolPage`)**:
+  - Aligned Wave Scope's `Data ● ▾` popover layout, typography, rounded `ON`/`OFF` pill badges, and action ordering with Serial/RTT & SSH's `Save ● ▾` popover.
+  - Added `autoSaveFilePath`, `autoSaveFileName`, and `autoSavePreviewName` to `ScopeViewModel` so Wave Scope displays both the last auto-saved capture filename (or live naming pattern) and target folder directly beneath the Auto-Save toggle, with full-path hover tooltips across Wave Scope, Serial/RTT, and SSH.
+- **Direct Channel & Group Solo on Wave Scope Headers (`ScopeDataStore`, `ScopeViewModel`, `ScopeToolPage`)**:
+  - Made every channel legend item on plot card headers directly clickable: left-click toggles visibility immediately (hollow ring + strikeout when hidden), and right-click runs an atomic C++ `soloGroupChannel()` to solo that channel or restore all channels in the group in a single update—no need to open or scroll the Groups drawer.
+  - Added matching atomic right-click `soloGroup()` on plot card headers and the collapse (`−`/`+`) button: right-click collapses all other groups to maximize this waveform, and right-clicking again expands all groups.
+- **Interactive Zoom & Pan in FFT Spectrum (`ScopeFftPanel`)**:
+  - Added mouse-wheel frequency zoom (cursor-anchored down to individual FFT bins), `Shift+Wheel` amplitude Y-zoom, left-drag frequency panning, and `Fit` / double-click reset.
+
 ## [v4.11.0] - 2026-12-28
 
 ### Comprehensive Cross-Module Audit & Reliability Fixes

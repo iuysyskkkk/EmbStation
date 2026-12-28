@@ -739,16 +739,19 @@ AppleCard {
                 variant: "secondary"
                 implicitHeight: AppleTheme.controlHeight
                 font.pixelSize: 11
-                text: qsTr("Data ▾")
+                text: (scope && scope.autoSaveEnabled) ? qsTr("Data ● ▾") : qsTr("Data ▾")
                 ToolTip.visible: hovered
-                ToolTip.text: qsTr("Save/Load waveform captures, CSV export, profiles & auto-group mode")
+                ToolTip.text: (scope && scope.autoSaveFilePath !== "")
+                              ? (qsTr("Last auto-saved: ") + scope.autoSaveFilePath)
+                              : (qsTr("Auto-Save ") + (scope && scope.autoSaveEnabled ? "ON" : "OFF")
+                                 + " (" + (scope ? scope.autoSaveDir : "") + ")")
                 onClicked: dataPopup.open()
 
                 Popup {
                     id: dataPopup
-                    y: parent.height + 4
+                    y: parent.height + 6
                     x: 0
-                    width: 224
+                    width: 268
                     padding: 6
                     closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent
                     background: Rectangle {
@@ -758,63 +761,44 @@ AppleCard {
                         border.color: AppleTheme.border
                     }
                     contentItem: ColumnLayout {
-                        spacing: 3
+                        spacing: 4
 
-                        // Auto-Group Mode Toggle
+                        // Auto-Save Capture Toggle (aligned with Serial/RTT & SSH Save popover)
                         Rectangle {
                             Layout.fillWidth: true
-                            height: 28
-                            radius: 6
-                            color: autoGrpMouse.containsMouse ? AppleTheme.surfaceHover : "transparent"
-                            RowLayout {
-                                anchors.fill: parent
-                                anchors.leftMargin: 8
-                                anchors.rightMargin: 8
-                                Label {
-                                    text: qsTr("Auto-Group New Channels")
-                                    font.pixelSize: 12
-                                    color: AppleTheme.textPrimary
-                                    Layout.fillWidth: true
-                                }
-                                Label {
-                                    text: (scope && scope.autoGroupMode) ? "ON" : "OFF"
-                                    font.family: AppleTheme.fontMono
-                                    font.pixelSize: 10
-                                    font.bold: true
-                                    color: (scope && scope.autoGroupMode) ? AppleTheme.accent : AppleTheme.textTertiary
-                                }
-                            }
-                            MouseArea {
-                                id: autoGrpMouse
-                                anchors.fill: parent
-                                hoverEnabled: true
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: if (scope) scope.autoGroupMode = !scope.autoGroupMode
-                            }
-                        }
-
-                        // Auto-Save Capture on Stop Toggle (matches Serial/RTT & SSH auto-save UX)
-                        Rectangle {
-                            Layout.fillWidth: true
-                            height: 28
+                            height: 32
                             radius: 6
                             color: autoSaveMouse.containsMouse ? AppleTheme.surfaceHover : "transparent"
                             RowLayout {
                                 anchors.fill: parent
-                                anchors.leftMargin: 8
-                                anchors.rightMargin: 8
+                                anchors.leftMargin: 10
+                                anchors.rightMargin: 10
+                                spacing: 8
                                 Label {
-                                    text: qsTr("Auto-Save Capture on Stop")
+                                    text: qsTr("Auto-Save Capture")
                                     font.pixelSize: 12
+                                    font.bold: true
                                     color: AppleTheme.textPrimary
                                     Layout.fillWidth: true
                                 }
-                                Label {
-                                    text: (scope && scope.autoSaveEnabled) ? "ON" : "OFF"
-                                    font.family: AppleTheme.fontMono
-                                    font.pixelSize: 10
-                                    font.bold: true
-                                    color: (scope && scope.autoSaveEnabled) ? AppleTheme.accent : AppleTheme.textTertiary
+                                Rectangle {
+                                    implicitWidth: 34
+                                    implicitHeight: 18
+                                    radius: 9
+                                    color: (scope && scope.autoSaveEnabled)
+                                           ? AppleTheme.successTint : AppleTheme.surfaceSubtle
+                                    border.width: 1
+                                    border.color: (scope && scope.autoSaveEnabled)
+                                                  ? AppleTheme.success : AppleTheme.hairline
+                                    Label {
+                                        anchors.centerIn: parent
+                                        text: (scope && scope.autoSaveEnabled) ? "ON" : "OFF"
+                                        font.family: AppleTheme.fontMono
+                                        font.pixelSize: 9
+                                        font.bold: true
+                                        color: (scope && scope.autoSaveEnabled)
+                                               ? AppleTheme.success : AppleTheme.textTertiary
+                                    }
                                 }
                             }
                             MouseArea {
@@ -826,23 +810,53 @@ AppleCard {
                             }
                         }
 
-                        Rectangle { Layout.fillWidth: true; height: 1; color: AppleTheme.hairline }
+                        // Last saved filename (or naming pattern) + folder path hint
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            Layout.leftMargin: 10
+                            Layout.rightMargin: 10
+                            spacing: 2
+
+                            Label {
+                                visible: scope && (scope.autoSaveFileName !== "" || scope.autoSaveEnabled)
+                                Layout.fillWidth: true
+                                text: (scope && scope.autoSaveFileName !== "")
+                                      ? (qsTr("Saved: ") + scope.autoSaveFileName)
+                                      : (qsTr("File: ") + (scope ? scope.autoSavePreviewName : ""))
+                                font.family: AppleTheme.fontMono
+                                font.pixelSize: 10
+                                color: (scope && scope.autoSaveFileName !== "") ? AppleTheme.textSecondary : AppleTheme.textTertiary
+                                elide: Text.ElideMiddle
+                                ToolTip.visible: savedNameHover.hovered && scope && scope.autoSaveFilePath !== ""
+                                ToolTip.text: scope ? scope.autoSaveFilePath : ""
+                                HoverHandler { id: savedNameHover }
+                            }
+
+                            Label {
+                                Layout.fillWidth: true
+                                text: qsTr("Folder: ") + (scope ? scope.autoSaveDir : "")
+                                font.family: AppleTheme.fontMono
+                                font.pixelSize: 10
+                                color: AppleTheme.textTertiary
+                                elide: Text.ElideMiddle
+                            }
+                        }
 
                         Repeater {
                             model: [
-                                { label: qsTr("Save Capture (.embcap)…"), action: "saveData", needSamples: true },
-                                { label: qsTr("Load / Replay Capture…"),  action: "loadData", needSamples: false },
-                                { label: qsTr("Export CSV…"),             action: "exportCsv", needSamples: true },
-                                { label: "---",                           action: "", needSamples: false },
-                                { label: qsTr("Choose Auto-Save Folder…"), action: "pickAutoSaveDir", needSamples: false },
-                                { label: qsTr("Open Captures Folder"),     action: "openAutoSaveDir", needSamples: false },
-                                { label: "---",                           action: "", needSamples: false },
-                                { label: qsTr("Import Layout Profile…"),  action: "impProf", needSamples: false },
-                                { label: qsTr("Save Layout Profile…"),    action: "expProf", needSamples: false }
+                                { label: qsTr("Open Captures Folder…"),    action: "openAutoSaveDir", needSamples: false },
+                                { label: qsTr("Change Captures Folder…"),  action: "pickAutoSaveDir", needSamples: false },
+                                { label: "---",                            action: "",                needSamples: false },
+                                { label: qsTr("Save Capture (.embcap)…"),  action: "saveData",        needSamples: true  },
+                                { label: qsTr("Load / Replay Capture…"),   action: "loadData",        needSamples: false },
+                                { label: qsTr("Export CSV…"),              action: "exportCsv",       needSamples: true  },
+                                { label: "---",                            action: "",                needSamples: false },
+                                { label: qsTr("Import Layout Profile…"),   action: "impProf",         needSamples: false },
+                                { label: qsTr("Save Layout Profile…"),     action: "expProf",         needSamples: false }
                             ]
                             delegate: Item {
                                 Layout.fillWidth: true
-                                implicitHeight: modelData.label === "---" ? 5 : 28
+                                implicitHeight: modelData.label === "---" ? 5 : 30
 
                                 Rectangle {
                                     visible: modelData.label === "---"
@@ -861,7 +875,7 @@ AppleCard {
                                     Label {
                                         anchors.verticalCenter: parent.verticalCenter
                                         anchors.left: parent.left
-                                        anchors.leftMargin: 8
+                                        anchors.leftMargin: 10
                                         text: modelData.label
                                         font.pixelSize: 12
                                         color: AppleTheme.textPrimary
@@ -885,6 +899,54 @@ AppleCard {
                                         }
                                     }
                                 }
+                            }
+                        }
+
+                        Rectangle { Layout.fillWidth: true; height: 1; color: AppleTheme.hairline }
+
+                        // Auto-Group Mode Toggle (matching pill badge style)
+                        Rectangle {
+                            Layout.fillWidth: true
+                            height: 30
+                            radius: 6
+                            color: autoGrpMouse.containsMouse ? AppleTheme.surfaceHover : "transparent"
+                            RowLayout {
+                                anchors.fill: parent
+                                anchors.leftMargin: 10
+                                anchors.rightMargin: 10
+                                spacing: 8
+                                Label {
+                                    text: qsTr("Auto-Group New Channels")
+                                    font.pixelSize: 12
+                                    color: AppleTheme.textPrimary
+                                    Layout.fillWidth: true
+                                }
+                                Rectangle {
+                                    implicitWidth: 34
+                                    implicitHeight: 18
+                                    radius: 9
+                                    color: (scope && scope.autoGroupMode)
+                                           ? AppleTheme.accentTint : AppleTheme.surfaceSubtle
+                                    border.width: 1
+                                    border.color: (scope && scope.autoGroupMode)
+                                                  ? AppleTheme.accent : AppleTheme.hairline
+                                    Label {
+                                        anchors.centerIn: parent
+                                        text: (scope && scope.autoGroupMode) ? "ON" : "OFF"
+                                        font.family: AppleTheme.fontMono
+                                        font.pixelSize: 9
+                                        font.bold: true
+                                        color: (scope && scope.autoGroupMode)
+                                               ? AppleTheme.accent : AppleTheme.textTertiary
+                                    }
+                                }
+                            }
+                            MouseArea {
+                                id: autoGrpMouse
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: if (scope) scope.autoGroupMode = !scope.autoGroupMode
                             }
                         }
                     }

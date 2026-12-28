@@ -71,6 +71,9 @@ class ScopeViewModel : public QObject
     Q_PROPERTY(bool autoGroupMode READ autoGroupMode WRITE setAutoGroupMode NOTIFY runtimeStateChanged)
     Q_PROPERTY(bool autoSaveEnabled READ autoSaveEnabled WRITE setAutoSaveEnabled NOTIFY autoSaveChanged)
     Q_PROPERTY(QString autoSaveDir READ autoSaveDir WRITE setAutoSaveDir NOTIFY autoSaveChanged)
+    Q_PROPERTY(QString autoSaveFilePath READ autoSaveFilePath NOTIFY autoSaveChanged)
+    Q_PROPERTY(QString autoSaveFileName READ autoSaveFileName NOTIFY autoSaveChanged)
+    Q_PROPERTY(QString autoSavePreviewName READ autoSavePreviewName NOTIFY sourceConfigChanged)
     Q_PROPERTY(QString endpointSummary READ endpointSummary NOTIFY runtimeStateChanged)
     Q_PROPERTY(int sampleCount READ sampleCount NOTIFY metricsChanged)
     Q_PROPERTY(int streamCount READ streamCount NOTIFY metricsChanged)
@@ -193,6 +196,9 @@ public:
     void setAutoSaveEnabled(bool enabled);
     QString autoSaveDir() const { return m_autoSaveDir; }
     void setAutoSaveDir(const QString &dir);
+    QString autoSaveFilePath() const { return m_autoSaveFilePath; }
+    QString autoSaveFileName() const;
+    QString autoSavePreviewName() const;
     Q_INVOKABLE void pickAutoSaveDir();
     Q_INVOKABLE void openAutoSaveFolder() const;
     QString endpointSummary() const;
@@ -253,10 +259,12 @@ public:
     Q_INVOKABLE void setGroupLogicMode(int groupId, bool isLogic);
     Q_INVOKABLE void setGroupAutoY(int groupId, bool autoY);
     Q_INVOKABLE void setGroupCollapsed(int groupId, bool collapsed);
+    Q_INVOKABLE void soloGroup(int groupId);
 
     Q_INVOKABLE void moveChannelToGroup(int channelIndex, int targetGroupId);
     Q_INVOKABLE int createGroupWithChannel(int channelIndex, const QString &name = QString());
     Q_INVOKABLE void setChannelVisible(int channelIndex, bool visible);
+    Q_INVOKABLE void soloGroupChannel(int groupId, int channelIndex);
     Q_INVOKABLE void setChannelName(int channelIndex, const QString &name);
     Q_INVOKABLE void setChannelColor(int channelIndex, const QString &hexColor);
     Q_INVOKABLE void setChannelScaleOffset(int channelIndex, double scale, double offset);
@@ -390,6 +398,7 @@ private:
     int m_autoGroupChannelCount = 0;
     bool m_autoSaveEnabled = true;
     QString m_autoSaveDir;
+    QString m_autoSaveFilePath;
     bool m_captureDirty = false;
     QString m_statusMessage;
     bool m_statusIsError = false;

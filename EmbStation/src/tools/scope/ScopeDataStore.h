@@ -133,9 +133,11 @@ public:
     void setGroupAutoY(int groupId, bool autoY);
     void setGroupYRange(int groupId, double yMin, double yMax);
     void setGroupCollapsed(int groupId, bool collapsed);
+    void soloGroup(int groupId);
 
     void moveChannelToGroup(int channelIndex, int targetGroupId);
     void setChannelVisible(int channelIndex, bool visible);
+    void soloGroupChannel(int groupId, int channelIndex);
     void setAllChannelsVisible(bool visible, const QString &nameFilter = QString());
     void setChannelName(int channelIndex, const QString &name);
     void setChannelColor(int channelIndex, const QString &hexColor);

@@ -120,6 +120,7 @@ SshViewModel::SshViewModel(ExportService *exportService,
                                        {}, QStringLiteral("[SFTP] ") + msg, false });
     });
     connect(&m_sftpClient, &SftpClient::errorOccurred, this, [this](const QString &msg) {
+        m_sftpNavigatingHistory = false;
         m_sftpStatusText = msg;
         emit sftpStateChanged();
         emit sftpNotice(false, msg, QString());
@@ -747,8 +748,10 @@ void SshViewModel::startAutoSaveSession(const QString &sessionTag)
 
     const QString dirPath = m_autoSaveDir.isEmpty() ? defaultAutoSaveDir() : m_autoSaveDir;
     QDir dir(dirPath);
-    if (!dir.exists() && !dir.mkpath(QStringLiteral(".")))
+    if (!dir.exists() && !dir.mkpath(QStringLiteral("."))) {
+        setLastError(QStringLiteral("Failed to create SSH auto-save folder: %1").arg(dirPath));
         return;
+    }
 
     QString safeTag = sessionTag.trimmed();
     safeTag.replace(QRegularExpression(QStringLiteral("[^A-Za-z0-9._-]+")), QStringLiteral("_"));
@@ -761,8 +764,10 @@ void SshViewModel::startAutoSaveSession(const QString &sessionTag)
 
     const QString header = QStringLiteral("# EmbStation SSH Log — %1 (%2)\n")
                                .arg(m_activeHostLabel, QDateTime::currentDateTime().toString(Qt::ISODate));
-    if (!m_autoSaveWriter.open(fullPath, header.toUtf8(), true))
+    if (!m_autoSaveWriter.open(fullPath, header.toUtf8(), true)) {
+        setLastError(QStringLiteral("Failed to open SSH auto-save file: %1").arg(fullPath));
         return;
+    }
 
     m_autoSaveFilePath = QDir::toNativeSeparators(fullPath);
     emit autoSaveChanged();
@@ -861,6 +866,23 @@ void SshViewModel::exportLogAsync(const QString &format, const QString &targetPa
                 arr.push_back(obj);
             }
             return QJsonDocument(arr).toJson(QJsonDocument::Indented);
+        }
+        if (fmt == QStringLiteral("CSV")) {
+            auto csvEscape = [](QString s) {
+                s.replace(QLatin1Char('"'), QStringLiteral("\"\""));
+                return QStringLiteral("\"") + s + QStringLiteral("\"");
+            };
+            QByteArray out = "Timestamp,Tag,Message\n";
+            for (const auto &e : entries) {
+                const QString text = e.hasRawBytes ? ProtocolUtils::formatTerminalPlainText(e.rawBytes) : e.message;
+                out.append(csvEscape(e.timestamp).toUtf8());
+                out.append(',');
+                out.append(csvEscape(e.tag).toUtf8());
+                out.append(',');
+                out.append(csvEscape(text).toUtf8());
+                out.append('\n');
+            }
+            return out;
         }
         QByteArray out;
         for (const auto &e : entries) {

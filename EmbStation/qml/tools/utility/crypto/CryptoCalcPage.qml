@@ -363,6 +363,7 @@ Page {
                             ScrollView {
                                 anchors.fill: parent
                                 anchors.margins: 8
+                                clip: true
                                 TextArea {
                                     id: cipherInputArea
                                     text: "6B C1 BE E2 2E 40 9F 96 E9 3D 7E 11 73 93 17 2A"
@@ -373,8 +374,9 @@ Page {
                                     font.pixelSize: 12
                                     wrapMode: TextEdit.Wrap
                                     background: null
-                                    selectionColor: AppleTheme.selectionBg
-                                    selectedTextColor: AppleTheme.selectionFg
+                                    selectionColor: AppleTheme.accent
+                                    selectedTextColor: AppleTheme.accentOnFill
+                                    ContextMenu.menu: AppleTextContextMenu { editor: cipherInputArea }
                                 }
                             }
                         }
@@ -467,7 +469,9 @@ Page {
                                 variant: "secondary"
                                 implicitHeight: 28
                                 text: qsTr("Copy")
-                                enabled: cryptoCalc && cryptoCalc.cipherOutputHex !== ""
+                                enabled: cryptoCalc && cryptoCalc.cipherOutputHex !== "" && !cryptoCalc.cipherOutputTruncated
+                                ToolTip.visible: hovered && cryptoCalc && cryptoCalc.cipherOutputTruncated
+                                ToolTip.text: qsTr("Output > 16 KB (preview truncated) — use Save File...")
                                 onClicked: if (cryptoCalc) cryptoCalc.copyText(cryptoCalc.cipherOutputHex)
                             }
                         }
@@ -486,7 +490,9 @@ Page {
                                 variant: "secondary"
                                 implicitHeight: 28
                                 text: qsTr("Copy")
-                                enabled: cryptoCalc && cryptoCalc.cipherOutputBase64 !== ""
+                                enabled: cryptoCalc && cryptoCalc.cipherOutputBase64 !== "" && !cryptoCalc.cipherOutputTruncated
+                                ToolTip.visible: hovered && cryptoCalc && cryptoCalc.cipherOutputTruncated
+                                ToolTip.text: qsTr("Output > 16 KB (preview truncated) — use Save File...")
                                 onClicked: if (cryptoCalc) cryptoCalc.copyText(cryptoCalc.cipherOutputBase64)
                             }
                         }
@@ -505,7 +511,9 @@ Page {
                                 variant: "secondary"
                                 implicitHeight: 28
                                 text: qsTr("Copy")
-                                enabled: cryptoCalc && cryptoCalc.cipherOutputUtf8 !== ""
+                                enabled: cryptoCalc && cryptoCalc.cipherOutputUtf8 !== "" && !cryptoCalc.cipherOutputTruncated
+                                ToolTip.visible: hovered && cryptoCalc && cryptoCalc.cipherOutputTruncated
+                                ToolTip.text: qsTr("Output > 16 KB (preview truncated) — use Save File...")
                                 onClicked: if (cryptoCalc) cryptoCalc.copyText(cryptoCalc.cipherOutputUtf8)
                             }
                         }
@@ -629,7 +637,6 @@ Page {
                                         font.pixelSize: 11
                                         text: "0x0"
                                         placeholderText: "0x0 or dec"
-                                        onAccepted: refreshHashes()
                                         onEditingFinished: refreshHashes()
                                     }
                                 }
@@ -651,7 +658,6 @@ Page {
                                     font.pixelSize: 11
                                     text: ""
                                     placeholderText: hashEndModeSeg.currentIndex === 1 ? "EOF (0x... / dec)" : "All (0x... / dec)"
-                                    onAccepted: refreshHashes()
                                     onEditingFinished: refreshHashes()
                                 }
 
@@ -688,6 +694,7 @@ Page {
                             ScrollView {
                                 anchors.fill: parent
                                 anchors.margins: 8
+                                clip: true
                                 TextArea {
                                     id: hashInput
                                     text: "EmbStation"
@@ -698,6 +705,7 @@ Page {
                                     font.pixelSize: 12
                                     wrapMode: TextEdit.Wrap
                                     background: null
+                                    ContextMenu.menu: AppleTextContextMenu { editor: hashInput }
                                     onTextChanged: scheduleRefreshHashes()
                                 }
                             }
@@ -846,6 +854,7 @@ Page {
                             ScrollView {
                                 anchors.fill: parent
                                 anchors.margins: 8
+                                clip: true
                                 TextArea {
                                     id: encInput
                                     text: "Hello MCU!"
@@ -854,6 +863,7 @@ Page {
                                     font.pixelSize: 12
                                     wrapMode: TextEdit.Wrap
                                     background: null
+                                    ContextMenu.menu: AppleTextContextMenu { editor: encInput }
                                     onTextChanged: refreshEncoding()
                                 }
                             }

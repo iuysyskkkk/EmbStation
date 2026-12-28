@@ -9,6 +9,7 @@ Page {
     id: calcPage
 
     property alias inputAsHex: protocolUiSettings.inputAsHex
+    onInputAsHexChanged: recompute()
 
     Settings {
         id: protocolUiSettings
@@ -18,6 +19,8 @@ Page {
     property string sampleText: "01 03 00 00 00 02"
     property var result: protocolCalc ? protocolCalc.analyze(sampleText, inputAsHex) : ({})
     property string copiedNotice: ""
+
+    Component.onCompleted: recompute()
 
     function recompute() {
         if (protocolCalc)
@@ -159,6 +162,8 @@ Page {
                             font.pixelSize: 11
                             font.weight: Font.DemiBold
                             color: AppleTheme.success
+                            elide: Text.ElideRight
+                            Layout.maximumWidth: 260
                         }
 
                         AppleButton {
@@ -191,6 +196,7 @@ Page {
                                 wrapMode: TextEdit.Wrap
                                 selectByMouse: true
                                 background: null
+                                ContextMenu.menu: AppleTextContextMenu { editor: inputArea }
                                 onTextChanged: recompute()
                             }
                         }

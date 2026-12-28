@@ -1,6 +1,10 @@
 #include "FirmwareDiffViewModel.h"
 
+#include <QDir>
+#include <QFile>
 #include <QFileInfo>
+#include <QMetaObject>
+#include <QThread>
 #include <QUrl>
 
 FirmwareDiffViewModel::FirmwareDiffViewModel(ExportService *exportService,
@@ -198,15 +202,20 @@ bool FirmwareDiffViewModel::loadSide(bool isA, const QString &localPath, bool de
         m_statusMessage = errRef;
         m_statusIsError = true;
         imgRef.clear();
+        if (!deferCompare)
+            runComparisonIfReady();
         emit stateChanged();
         return false;
     }
 
     const auto res = imgRef.loadFromFile(localPath, FirmwareImage::parseFormatName(fmtRef), baseAddr);
     if (!res.ok) {
+        imgRef.clear();
         errRef = res.error;
         m_statusMessage = QStringLiteral("File %1: %2").arg(isA ? QStringLiteral("A") : QStringLiteral("B"), res.error);
         m_statusIsError = true;
+        if (!deferCompare)
+            runComparisonIfReady();
         emit stateChanged();
         return false;
     }
@@ -236,11 +245,22 @@ bool FirmwareDiffViewModel::loadSide(bool isA, const QString &localPath, bool de
 
 void FirmwareDiffViewModel::reloadAndCompare()
 {
+    bool okA = true;
+    bool okB = true;
     if (!m_fileAPath.isEmpty())
-        loadSide(true, m_fileAPath, true);
+        okA = loadSide(true, m_fileAPath, true);
     if (!m_fileBPath.isEmpty())
-        loadSide(false, m_fileBPath, true);
+        okB = loadSide(false, m_fileBPath, true);
     runComparisonIfReady();
+    if (!okA || !okB) {
+        m_statusIsError = true;
+        if (!okA && !okB)
+            m_statusMessage = QStringLiteral("File A: %1  |  File B: %2").arg(m_fileAError, m_fileBError);
+        else if (!okA)
+            m_statusMessage = QStringLiteral("File A: %1").arg(m_fileAError);
+        else
+            m_statusMessage = QStringLiteral("File B: %1").arg(m_fileBError);
+    }
     emit stateChanged();
 }
 
@@ -283,6 +303,10 @@ void FirmwareDiffViewModel::clearAll()
 {
     m_fileAPath.clear();
     m_fileBPath.clear();
+    m_fileAFormat = QStringLiteral("Auto");
+    m_fileBFormat = QStringLiteral("Auto");
+    m_fileABaseAddr = QStringLiteral("0x00000000");
+    m_fileBBaseAddr = QStringLiteral("0x00000000");
     m_fileAError.clear();
     m_fileBError.clear();
     m_fileADirty = false;
@@ -360,8 +384,17 @@ void FirmwareDiffViewModel::copySummary()
 {
     if (!m_clipboard || !m_hasComparison)
         return;
+    const QString statsLine = (m_stats.diffRows == 0)
+        ? QStringLiteral("Identical — %1 bytes match across identical addresses").arg(m_stats.comparedBytes)
+        : QStringLiteral("Found %1 diff byte(s) in %2 block(s) (%3% identical; Modified=%4, A-Only=%5, B-Only=%6)")
+              .arg(m_stats.modifiedBytes + m_stats.leftOnlyBytes + m_stats.rightOnlyBytes)
+              .arg(m_stats.diffBlocks)
+              .arg(QString::number(m_stats.identicalPercent, 'f', 2))
+              .arg(m_stats.modifiedBytes)
+              .arg(m_stats.leftOnlyBytes)
+              .arg(m_stats.rightOnlyBytes);
     const QString txt = QStringLiteral("File A: %1 (%2)\nFile B: %3 (%4)\n%5")
-                            .arg(m_fileAPath, fileASummary(), m_fileBPath, fileBSummary(), m_statusMessage);
+                            .arg(m_fileAPath, fileASummary(), m_fileBPath, fileBSummary(), statsLine);
     m_clipboard->copyText(txt);
     m_statusIsError = false;
     m_statusMessage = QStringLiteral("Summary copied to clipboard");
@@ -572,26 +605,44 @@ void FirmwareDiffViewModel::saveSideAs(int side, const QString &formatHint)
         saveFmt = FirmwareImage::Format::IntelHex;
     else if (outExt == QStringLiteral("s19") || outExt == QStringLiteral("s28")
              || outExt == QStringLiteral("s37") || outExt == QStringLiteral("srec")
-             || outExt == QStringLiteral("mot"))
+             || outExt == QStringLiteral("mot") || outExt == QStringLiteral("sx"))
         saveFmt = FirmwareImage::Format::MotorolaSrec;
     else if (outExt == QStringLiteral("bin"))
         saveFmt = FirmwareImage::Format::Bin;
 
+    // Only apply user BIN base address when the source image itself is BIN;
+    // for HEX/S19 images, preserve img.minAddress() so no unintended 0xFF padding is prepended.
     quint32 binBase = img.minAddress();
-    FirmwareImage::parseHexAddress(isA ? m_fileABaseAddr : m_fileBBaseAddr, &binBase);
+    if (img.detectedFormat() == FirmwareImage::Format::Bin)
+        FirmwareImage::parseHexAddress(isA ? m_fileABaseAddr : m_fileBBaseAddr, &binBase);
 
-    // Serialize firmware image on ExportService worker thread to keep GUI responsive on 16-64 MB files
+    // Serialize & write atomically on a background worker so serialization failures never
+    // truncate the destination file or report false success.
     FirmwareImage imgCopy = img;
-    m_exportService->writeAsync(
-        outPath,
-        [imgCopy, saveFmt, binBase]() -> QByteArray {
-            QByteArray payload;
-            QString serErr;
-            if (!imgCopy.serialize(saveFmt, &payload, &serErr, binBase, 0xFF))
-                return QByteArray();
-            return payload;
-        },
-        [this, isA, saveFmt](bool ok, const QString &path, const QString &err) {
+    QThread *worker = QThread::create([this, imgCopy = std::move(imgCopy), outPath, saveFmt, binBase, isA]() {
+        QByteArray payload;
+        QString errMsg;
+        bool ok = imgCopy.serialize(saveFmt, &payload, &errMsg, binBase, 0xFF);
+        if (ok) {
+            QFileInfo info(outPath);
+            QDir dir = info.absoluteDir();
+            if (!dir.exists() && !dir.mkpath(QStringLiteral("."))) {
+                ok = false;
+                errMsg = QStringLiteral("Failed to create output directory");
+            } else {
+                QFile file(outPath);
+                if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+                    ok = false;
+                    errMsg = file.errorString();
+                } else {
+                    ok = (file.write(payload) == payload.size());
+                    file.close();
+                    if (!ok)
+                        errMsg = QStringLiteral("Failed to write firmware file");
+                }
+            }
+        }
+        QMetaObject::invokeMethod(this, [this, isA, saveFmt, ok, outPath, errMsg]() {
             m_statusIsError = !ok;
             if (ok) {
                 if (isA)
@@ -601,11 +652,13 @@ void FirmwareDiffViewModel::saveSideAs(int side, const QString &formatHint)
                 m_statusMessage = QStringLiteral("Saved File %1 (%2) → %3")
                                       .arg(isA ? QStringLiteral("A") : QStringLiteral("B"),
                                            FirmwareImage::formatToString(saveFmt),
-                                           path);
+                                           outPath);
             } else {
-                m_statusMessage = QStringLiteral("Save failed: %1").arg(err);
+                m_statusMessage = QStringLiteral("Save failed: %1").arg(errMsg);
             }
             emit stateChanged();
-        },
-        true /* binaryMode */);
+        }, Qt::QueuedConnection);
+    });
+    connect(worker, &QThread::finished, worker, &QObject::deleteLater);
+    worker->start();
 }

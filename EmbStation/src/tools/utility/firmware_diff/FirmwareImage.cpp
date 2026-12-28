@@ -216,6 +216,9 @@ FirmwareImage::LoadResult FirmwareImage::loadFromBytes(const QByteArray &raw,
         m_formatName = formatToString(fmt);
         res.detectedFormat = fmt;
         res.formatName = m_formatName;
+    } else {
+        // Ensure no partial/unfinalized segments survive a failed parse
+        clear();
     }
     return res;
 }
@@ -297,9 +300,13 @@ FirmwareImage::LoadResult FirmwareImage::parseIntelHex(const QByteArray &raw)
 
         switch (recType) {
         case 0x00: { // Data
-            const quint32 addr = upperBase + offset;
+            const quint64 addr64 = static_cast<quint64>(upperBase) + static_cast<quint64>(offset);
+            if (addr64 + static_cast<quint64>(byteCount) > 0x100000000ULL) {
+                res.error = QStringLiteral("Intel HEX line %1: address overflows 32-bit space").arg(lineNo);
+                return res;
+            }
             if (byteCount > 0)
-                addChunk(addr, rec.constData() + 4, byteCount);
+                addChunk(static_cast<quint32>(addr64), rec.constData() + 4, byteCount);
             break;
         }
         case 0x01: // EOF
@@ -418,6 +425,10 @@ FirmwareImage::LoadResult FirmwareImage::parseMotorolaSrec(const QByteArray &raw
             addr = (addr << 8) | static_cast<quint8>(rec[1 + i]);
 
         const int dataLen = count - addrBytes - 1;
+        if (static_cast<quint64>(addr) + static_cast<quint64>(dataLen) > 0x100000000ULL) {
+            res.error = QStringLiteral("S-Record line %1: address overflows 32-bit space").arg(lineNo);
+            return res;
+        }
         if (dataLen > 0)
             addChunk(addr, rec.constData() + 1 + addrBytes, dataLen);
     }

@@ -123,8 +123,11 @@ Item {
     function toggleNotify(indicate, uuid, nodeType, properties, title) {
         if (!bleManager) return
         bleManager.selectGattNode(nodeType, uuid, properties, title)
-        if (bleManager.isSubscribed(uuid)) bleManager.unsubscribe()
-        else bleManager.subscribeNotify(indicate)
+        var targetMode = indicate ? "Indicate" : "Notify"
+        if (bleManager.isSubscribed(uuid) && bleManager.subscriptionMode(uuid) === targetMode)
+            bleManager.unsubscribe()
+        else
+            bleManager.subscribeNotify(indicate)
     }
 
     component PropActionPill: Button {
@@ -210,12 +213,12 @@ Item {
                     text: qsTr("Recent") + " (" + (bleManager ? bleManager.writeHistory.length : 0) + ")"
                     enabled: bleManager && bleManager.writeHistory.length > 0
                     onClicked: writeHistMenu.open()
-                    Menu {
+                    AppleMenu {
                         id: writeHistMenu
                         y: writeHistBtn.height + 4
                         Repeater {
                             model: bleManager ? bleManager.writeHistory : []
-                            MenuItem {
+                            AppleMenuItem {
                                 text: modelData.label
                                 onTriggered: {
                                     if (bleManager) bleManager.dataFormat = modelData.format
@@ -249,6 +252,7 @@ Item {
                         wrapMode: TextEdit.Wrap
                         selectByMouse: true
                         background: null
+                        ContextMenu.menu: AppleTextContextMenu { editor: writePayloadArea }
                     }
                 }
             }
@@ -284,6 +288,8 @@ Item {
                 }
                 AppleButton {
                     visible: bleManager && bleManager.selectedNodeType !== "Descriptor"
+                             && (!gattView.canWriteCmd(bleManager ? bleManager.selectedNodeProperties : "")
+                                 || gattView.canWriteReq(bleManager ? bleManager.selectedNodeProperties : ""))
                     variant: "primary"
                     text: qsTr("Write")
                     enabled: writePopup.payloadValid && gattView.canWriteChar(bleManager ? bleManager.selectedNodeProperties : "")

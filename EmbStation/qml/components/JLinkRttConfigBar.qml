@@ -583,6 +583,21 @@ ColumnLayout {
             if (!addrField.activeFocus && addrField.text !== rttBar.rttAddress)
                 addrField.text = rttBar.rttAddress
         }
+        function onIfaceChanged() {
+            var idx = (rttBar.iface === "JTAG") ? 1 : 0
+            if (ifaceCombo.currentIndex !== idx)
+                ifaceCombo.currentIndex = idx
+        }
+        function onUpChannelChanged() {
+            var idx = Math.max(0, Math.min(upChCombo.count - 1, rttBar.upChannel))
+            if (upChCombo.currentIndex !== idx)
+                upChCombo.currentIndex = idx
+        }
+        function onDownChannelChanged() {
+            var idx = Math.max(0, Math.min(downChCombo.count - 1, rttBar.downChannel))
+            if (downChCombo.currentIndex !== idx)
+                downChCombo.currentIndex = idx
+        }
     }
 
     readonly property var defaultChModel: ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15"]

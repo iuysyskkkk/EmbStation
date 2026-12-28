@@ -294,10 +294,12 @@ AppleCard {
                                                { key: "copy",      label: qsTr("Copy MAC Address"),       danger: false }
                                              ]
                                     delegate: Rectangle {
+                                        readonly property bool actionBlocked: modelData.key !== "copy" && typeof bleapp !== "undefined" && bleapp && bleapp.pairingBusy
                                         Layout.fillWidth: true
                                         height: 28
                                         radius: 6
-                                        color: cardActMouse.containsMouse ? AppleTheme.surfaceHover : "transparent"
+                                        opacity: actionBlocked ? 0.45 : 1.0
+                                        color: (!actionBlocked && cardActMouse.containsMouse) ? AppleTheme.surfaceHover : "transparent"
                                         Label {
                                             anchors.verticalCenter: parent.verticalCenter
                                             anchors.left: parent.left
@@ -309,6 +311,7 @@ AppleCard {
                                         MouseArea {
                                             id: cardActMouse
                                             anchors.fill: parent
+                                            enabled: !actionBlocked
                                             hoverEnabled: true
                                             cursorShape: Qt.PointingHandCursor
                                             onClicked: {

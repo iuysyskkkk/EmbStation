@@ -282,6 +282,7 @@ AppleCard {
                                 }
 
                                 AppleComboBox {
+                                    id: scopeBaudCombo
                                     Layout.fillWidth: true
                                     editable: true
                                     enabled: !scope.connected && !scope.connecting
@@ -291,6 +292,14 @@ AppleCard {
                                     onEditTextChanged: {
                                         var v = Number(editText)
                                         if (scope && v > 0) scope.serialBaudRate = v
+                                    }
+                                    Connections {
+                                        target: scope
+                                        function onSourceConfigChanged() {
+                                            var desired = String(scope.serialBaudRate)
+                                            if (scopeBaudCombo.editText !== desired && !scopeBaudCombo.activeFocus)
+                                                scopeBaudCombo.editText = desired
+                                        }
                                     }
                                 }
                             }

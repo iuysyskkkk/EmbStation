@@ -2,6 +2,28 @@
 
 All notable changes to **EmbStation (Embedded Workstation)** are documented in this file.
 
+## [v4.11.0] - 2026-12-28
+
+### Comprehensive Cross-Module Audit & Reliability Fixes
+- **File Dialogs & Export Consistency (`ExportService`, `ScopeViewModel`, `SerialViewModel`, `SshViewModel`)**:
+  - Added `EMBCAP`, `BIN`, `HEX`, `S19` suffix mapping in `ExportService::buildSuggestedFileName()` and `detectFormatFromPath()` so Wave Scope `.embcap` saves no longer default to `.txt`.
+  - Added `"ALL"` save filter (SFTP Download As no longer defaults to `*.txt` or appends `.txt` to extensionless files) and dedicated `"DLL"` / `"CODEC"` open filters (`JLink_x64.dll` and external protocol codecs); stopped system DLL/codec/SSH-key opens from polluting the default export directory.
+  - Added `*.ihx` and `*.sx` to firmware open/save extension filters.
+- **Wave Scope & App Shell (`ScopeDataStore`, `ScopeViewModel`, `ScopeToolPage`, `ScopeCommandDrawer`, `ScopeChannelSidebar`, `ScopeSourceBar`, `ToolRegistry`, `PluginManager`, `McpServer`, `main.qml`)**:
+  - Fixed `Auto Y` button staying stuck ON after manual Y-zoom/pan (`setGroupYRange()` now emits `structureChanged()` when `autoY` flips) and hid `Auto Y` on Logic groups in sidebar.
+  - Fixed Commands drawer `AppleSlider` aborting mid-drag (stopped recreating `Repeater` delegates on value ticks) and fixed `Max = 0` parsing in the Add Command form.
+  - Fixed `ScopeFftPanel` floating window sizing/collapsing by removing `anchors.fill: parent` on its `Loader`.
+  - Restored external JSON/DLL codec selection before startup settings save, persisted sidebar tool order (`Plugins/ToolOrder`), prevented disabling the last enabled tool from blanking the workspace, prevented hibernating the visible Split View right pane, fixed `replayFullView()` stale values, preserved Drop markers (`level = 3`) in `.embcap` reload, and fixed Preferences Cancel rollback + Language/MCP segmented control sync + MCP Port layout/validation.
+  - Fixed MCP `scope_get_fft` stripping `"amps"`, `scope_send_command` reporting real errors, and `scope_control` simulator name normalization.
+  - Replaced Qt 6.11 Basic style's default square right-click context menus across all `TextField`/`TextArea` inputs and app dropdown/context menus with native Apple-styled `AppleMenu` / `AppleMenuItem` / `AppleTextContextMenu`.
+- **Serial / J-Link RTT, SSH / SFTP & BLE (`SerialViewModel`, `SerialToolPage`, `JLinkRttConfigBar`, `SftpClient`, `SshViewModel`, `SshToolPage`, `BleService`, `BleGattView`, `BleLogView`, `BleSessionView`, `BleDeviceCard`)**:
+  - Fixed RTT Stream Capture when armed before connect, closed RTT capture file on unexpected drop, fixed RTT flush order, repaired `JLinkRttConfigBar` ComboBox sync, prevented mode switching during Connecting / waitingReconnect, refreshed Quick Send groups on edits, and enabled mouse drag-selection + `Ctrl+C` / right-click / double-click copy in both Serial/RTT (`SerialToolPage`) and BLE (`BleLogView`) log consoles (matching SSH).
+  - Implemented real RFC-4180 CSV export for SSH logs, fixed SFTP `Home`/`Back` when remote home is `/` or on reconnect, added `clearLastError()` so the SSH error toast `×` dismisses backend errors, restored saved SSH alias & remembered DPAPI password on startup, guarded premature SFTP reconnect during auth, and added page-level `Ctrl+F`.
+  - Fixed BLE GATT `N`/`I` pill switching, 5,000-row ring-buffer Pause tracking, added session status/error toast in `BleSessionView`, guarded `pairingBusy` in card overflow menu, and reset `connectState` on invalid address early return.
+- **Firmware Diff, Crypto Lab & Protocol Lab (`FirmwareImage`, `FirmwareDiffModel`, `FirmwareDiffViewModel`, `FirmwareDiffPage`, `CryptoCalcViewModel`, `CryptoCalcPage`, `ProtocolCalcPage`)**:
+  - Made Firmware Diff `saveSideAs()` atomic (never truncates to 0 bytes on serialization failure), preserved HEX/S19 `minAddress` when saving as BIN (no unintended `0xFF` padding), guarded 32-bit address wrap in HEX/S19 parsers, cleared partial segments & stale comparisons on load failure, scoped `Ctrl+Z` to visible non-text-input focus, synced row selection on `Diffs Only` toggle, aligned `diffBlocks`/`Next`/`Prev` across address gaps, and fixed `copySummary()` / `clearAll()` / control syncing.
+  - Enabled strict `AbortOnBase64DecodingErrors` in Crypto Lab, fixed undefined `AppleTheme.selectionBg`/`selectionFg`, skipped hidden IV validation for ECB/CMAC/XXTEA, cleared stale outputs/hashes on failure, disabled `Copy` on truncated >16 KB previews, removed duplicate Enter hashing, and fixed Protocol Lab startup `ASCII / UTF-8` recompute + notice elision.
+
 ## [v4.10.2] - 2026-12-28
 
 ### Bug Fixes & Improvements

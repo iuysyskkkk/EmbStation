@@ -587,6 +587,9 @@ void PluginManager::applySavedToolPreferences()
     if (!m_registry)
         return;
     QSettings s;
+    const QStringList toolOrder = s.value(QStringLiteral("Plugins/ToolOrder")).toStringList();
+    if (!toolOrder.isEmpty())
+        m_registry->applyToolOrder(toolOrder);
     const QStringList disabledIds = s.value(QStringLiteral("Plugins/DisabledTools")).toStringList();
     for (const QString &id : disabledIds)
         m_registry->setToolEnabled(id, false);
@@ -597,11 +600,14 @@ void PluginManager::saveToolPreferences() const
     if (!m_registry)
         return;
     QStringList disabledIds;
+    QStringList toolOrder;
     for (const ToolDescriptor &t : m_registry->descriptors()) {
+        toolOrder << t.id;
         if (!t.enabled)
             disabledIds << t.id;
     }
     QSettings s;
+    s.setValue(QStringLiteral("Plugins/ToolOrder"), toolOrder);
     s.setValue(QStringLiteral("Plugins/DisabledTools"), disabledIds);
 }
 
@@ -693,9 +699,13 @@ void PluginManager::setToolEnabled(const QString &toolId, bool enabled)
 {
     if (!m_registry)
         return;
+    if (!m_registry->setToolEnabled(toolId, enabled)) {
+        if (!enabled)
+            setLastMessage(QStringLiteral("At least one tool must remain enabled"), true);
+        return;
+    }
     if (!enabled)
         hibernateTool(toolId);
-    m_registry->setToolEnabled(toolId, enabled);
     saveToolPreferences();
 }
 

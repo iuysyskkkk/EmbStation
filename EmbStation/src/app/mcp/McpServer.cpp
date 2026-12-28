@@ -903,7 +903,7 @@ QJsonArray McpServer::buildToolSchemas() const
                               QStringLiteral("[WRITE] Control Wave Scope acquisition: start, stop, pause, resume, clear, or switch source_type."),
                               QJsonObject{
                                   { QStringLiteral("action"), prop(QStringLiteral("string"), QStringLiteral("start, stop, pause, resume, or clear")) },
-                                  { QStringLiteral("source_type"), prop(QStringLiteral("string"), QStringLiteral("Optional source type before start (e.g. 'Motor FOC Simulator', 'Serial (COM / CDC)', 'J-Link RTT (Native)')")) }
+                                  { QStringLiteral("source_type"), prop(QStringLiteral("string"), QStringLiteral("Optional source type before start (e.g. 'Motor FOC Sim', 'Serial (COM / CDC)', 'J-Link RTT (Native)')")) }
                               },
                               { QStringLiteral("action") }));
     arr.append(makeToolSchema(QStringLiteral("scope_get_fft"),
@@ -1844,7 +1844,16 @@ QJsonObject McpServer::toolScopeSendCommand(const QJsonObject &args, bool *isErr
         if (isError) *isError = true;
         return QJsonObject{ { QStringLiteral("error"), QStringLiteral("data is required") } };
     }
-    m_deps.scopeVm->sendRawCommand(data, asHex);
+    const bool ok = m_deps.scopeVm->sendRawCommand(data, asHex);
+    if (!ok) {
+        if (isError) *isError = true;
+        return QJsonObject{
+            { QStringLiteral("ok"), false },
+            { QStringLiteral("error"), m_deps.scopeVm->statusMessage().isEmpty()
+                                           ? QStringLiteral("Failed to send command")
+                                           : m_deps.scopeVm->statusMessage() }
+        };
+    }
     return QJsonObject{ { QStringLiteral("ok"), true } };
 #else
     Q_UNUSED(args)
@@ -1927,6 +1936,7 @@ QJsonObject McpServer::toolScopeGetFft(const QJsonObject &args, bool *isError) c
     }
     // Keep MCP payload compact: omit dense per-bin arrays and return concise summary + top peaks
     res.remove(QStringLiteral("freqs"));
+    res.remove(QStringLiteral("amps"));
     res.remove(QStringLiteral("magsDb"));
     res.remove(QStringLiteral("magsLin"));
     return QJsonObject::fromVariantMap(res);

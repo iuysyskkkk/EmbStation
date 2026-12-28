@@ -313,6 +313,7 @@ Rectangle {
                     color: AppleTheme.textPrimary
                     selectByMouse: true
                     background: null
+                    ContextMenu.menu: AppleTextContextMenu { editor: pathField }
                     onAccepted: {
                         editingPath = false
                         if (serialApp && text.trim() !== "")
@@ -629,40 +630,47 @@ Rectangle {
             }
 
             // Right-Click MobaXterm Context Menu
-            Menu {
+            AppleMenu {
                 id: ctxMenu
                 property var targetEntry: null
 
-                MenuItem {
+                AppleMenuItem {
                     text: qsTr("Open Folder")
                     visible: !!ctxMenu.targetEntry && (ctxMenu.targetEntry.isDir || ctxMenu.targetEntry.isSymlink)
                     height: visible ? implicitHeight : 0
                     onTriggered: openEntry(ctxMenu.targetEntry)
                 }
-                MenuItem {
+                AppleMenuItem {
                     text: qsTr("Download")
                     onTriggered: if (serialApp && ctxMenu.targetEntry) serialApp.sftpDownload(ctxMenu.targetEntry.name, !!ctxMenu.targetEntry.isDir)
                 }
-                MenuItem {
+                AppleMenuItem {
                     text: qsTr("Download As…")
                     onTriggered: if (serialApp && ctxMenu.targetEntry) serialApp.sftpDownloadAs(ctxMenu.targetEntry.name, !!ctxMenu.targetEntry.isDir)
                 }
-                MenuSeparator {}
-                MenuItem {
+                MenuSeparator {
+                    topPadding: 4; bottomPadding: 4; leftPadding: 6; rightPadding: 6
+                    contentItem: Rectangle { implicitHeight: 1; color: AppleTheme.hairline }
+                }
+                AppleMenuItem {
                     text: qsTr("Rename…")
                     onTriggered: { selectEntry(ctxMenu.targetEntry); beginRenameSelected() }
                 }
-                MenuItem {
+                AppleMenuItem {
                     text: qsTr("Copy Remote Path")
                     onTriggered: if (serialApp && ctxMenu.targetEntry) serialApp.sftpCopyRemotePath(ctxMenu.targetEntry.name)
                 }
-                MenuItem {
+                AppleMenuItem {
                     text: qsTr("New Folder…")
                     onTriggered: { newDirVisible = true; newDirField.forceActiveFocus() }
                 }
-                MenuSeparator {}
-                MenuItem {
+                MenuSeparator {
+                    topPadding: 4; bottomPadding: 4; leftPadding: 6; rightPadding: 6
+                    contentItem: Rectangle { implicitHeight: 1; color: AppleTheme.hairline }
+                }
+                AppleMenuItem {
                     text: qsTr("Delete")
+                    danger: true
                     onTriggered: beginDeleteEntry(ctxMenu.targetEntry)
                 }
             }

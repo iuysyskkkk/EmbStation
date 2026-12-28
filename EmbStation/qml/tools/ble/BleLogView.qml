@@ -14,6 +14,14 @@ Item {
 
     property bool paused: false
     property int pausedCountSnapshot: 0
+    property int pausedDroppedBase: 0
+    property string selectedLogText: ""
+    readonly property int pendingPausedRows: {
+        if (!paused || !bleManager) return 0
+        var curTotal = bleManager.sessionLogs.count + (bleManager.droppedLogCount || 0)
+        var baseTotal = pausedCountSnapshot + pausedDroppedBase
+        return Math.max(0, curTotal - baseTotal)
+    }
     property string keyword: ""
     property bool showRx: true
     property bool showTx: true
@@ -21,7 +29,11 @@ Item {
     property bool showErrOnly: false
 
     function rowMatches(index, direction, operation, status, payload) {
-        if (paused && index >= pausedCountSnapshot) return false
+        if (paused && bleManager) {
+            var droppedSincePause = Math.max(0, (bleManager.droppedLogCount || 0) - pausedDroppedBase)
+            var cutoff = Math.max(0, pausedCountSnapshot - droppedSincePause)
+            if (index >= cutoff) return false
+        }
         if (showErrOnly && status !== "ERROR") return false
         if (direction === "RX" && !showRx) return false
         if (direction === "TX" && !showTx) return false
@@ -107,12 +119,12 @@ Item {
                     active: paused
                     implicitHeight: 26
                     text: paused
-                          ? (qsTr("Resume") + (bleManager && bleManager.sessionLogs.count > pausedCountSnapshot
-                                         ? (" +" + (bleManager.sessionLogs.count - pausedCountSnapshot)) : ""))
+                          ? (qsTr("Resume") + (pendingPausedRows > 0 ? (" +" + pendingPausedRows) : ""))
                           : qsTr("Pause")
                     onClicked: {
                         if (!paused) {
                             pausedCountSnapshot = bleManager ? bleManager.sessionLogs.count : 0
+                            pausedDroppedBase = bleManager ? (bleManager.droppedLogCount || 0) : 0
                             paused = true
                         } else {
                             paused = false
@@ -121,13 +133,23 @@ Item {
                     }
                 }
 
-                AppleButton { implicitHeight: 26; text: "CSV"; onClicked: triggerExport("CSV") }
-                AppleButton { implicitHeight: 26; text: "JSON"; onClicked: triggerExport("JSON") }
+                AppleButton {
+                    implicitHeight: 26
+                    text: "CSV"
+                    enabled: bleManager && bleManager.sessionLogs.count > 0
+                    onClicked: triggerExport("CSV")
+                }
+                AppleButton {
+                    implicitHeight: 26
+                    text: "JSON"
+                    enabled: bleManager && bleManager.sessionLogs.count > 0
+                    onClicked: triggerExport("JSON")
+                }
                 AppleButton {
                     variant: "ghost"
                     implicitHeight: 26
                     text: qsTr("Clear")
-                    onClicked: { paused = false; pausedCountSnapshot = 0; if (bleManager) bleManager.clearLogs() }
+                    onClicked: { paused = false; pausedCountSnapshot = 0; pausedDroppedBase = 0; if (bleManager) bleManager.clearLogs() }
                 }
             }
         }
@@ -242,14 +264,61 @@ Item {
                                 }
                             }
 
-                            // Full-width payload body (never squished!)
-                            Text {
+                            // Full-width payload body (selectable + Ctrl+C / Right-Click / Double-Click copy)
+                            TextEdit {
+                                id: bleRowText
                                 Layout.fillWidth: true
+                                readOnly: true
+                                selectByMouse: true
+                                persistentSelection: true
+                                padding: 0
+                                selectedTextColor: "#FFFFFF"
+                                selectionColor: AppleTheme.accent
                                 text: payload
+                                textFormat: TextEdit.PlainText
                                 font.family: AppleTheme.fontMono
                                 font.pixelSize: AppleTheme.logFontSize
                                 color: status === "ERROR" ? AppleTheme.danger : AppleTheme.textPrimary
-                                wrapMode: Text.WrapAnywhere
+                                wrapMode: TextEdit.WrapAnywhere
+
+                                onSelectedTextChanged: {
+                                    if (selectedText && selectedText.length > 0)
+                                        logViewRoot.selectedLogText = selectedText
+                                }
+
+                                Keys.onPressed: function(event) {
+                                    if ((event.modifiers & Qt.ControlModifier) && event.key === Qt.Key_C) {
+                                        var sel = bleRowText.selectedText || logViewRoot.selectedLogText
+                                        if (sel && sel.length > 0 && bleManager) {
+                                            bleManager.copyText(sel)
+                                            bleRowText.deselect()
+                                            logViewRoot.selectedLogText = ""
+                                            event.accepted = true
+                                        }
+                                    }
+                                }
+
+                                TapHandler {
+                                    acceptedButtons: Qt.LeftButton
+                                    onDoubleTapped: {
+                                        if (bleManager) {
+                                            bleManager.copyText(payload)
+                                            bleRowText.deselect()
+                                            logViewRoot.selectedLogText = ""
+                                        }
+                                    }
+                                }
+
+                                TapHandler {
+                                    acceptedButtons: Qt.RightButton
+                                    onTapped: {
+                                        if (!bleManager) return
+                                        var sel = bleRowText.selectedText || logViewRoot.selectedLogText
+                                        bleManager.copyText(sel && sel.length > 0 ? sel : payload)
+                                        bleRowText.deselect()
+                                        logViewRoot.selectedLogText = ""
+                                    }
+                                }
                             }
                         }
 

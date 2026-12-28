@@ -180,6 +180,14 @@ QString ExportService::buildSuggestedFileName(const QString &prefixOverride,
         ext = QStringLiteral("json");
     else if (fmt == QStringLiteral("LOG"))
         ext = QStringLiteral("log");
+    else if (fmt == QStringLiteral("EMBCAP"))
+        ext = QStringLiteral("embcap");
+    else if (fmt == QStringLiteral("BIN") || fmt == QStringLiteral("FIRMWARE_BIN"))
+        ext = QStringLiteral("bin");
+    else if (fmt == QStringLiteral("HEX") || fmt == QStringLiteral("FIRMWARE_HEX"))
+        ext = QStringLiteral("hex");
+    else if (fmt == QStringLiteral("S19") || fmt == QStringLiteral("FIRMWARE_S19"))
+        ext = QStringLiteral("s19");
 
     return parts.join(QLatin1Char('_')) + QLatin1Char('.') + ext;
 }
@@ -217,7 +225,11 @@ QString ExportService::pickSaveFile(const QString &title,
         L"Log Files (*.log)\0*.log\0"
         L"All Files (*.*)\0*.*\0\0";
 
-    if (fmt == QStringLiteral("EMBCAP")) {
+    if (fmt == QStringLiteral("ALL")) {
+        filterStr = L"All Files (*.*)\0*.*\0\0";
+        filterIdx = 1;
+        defExt = nullptr;
+    } else if (fmt == QStringLiteral("EMBCAP")) {
         filterStr =
             L"EmbStation Capture (*.embcap)\0*.embcap\0"
             L"CSV Waveform (*.csv)\0*.csv\0"
@@ -276,7 +288,11 @@ QString ExportService::pickSaveFile(const QString &title,
         return QString();
 
     const QString chosen = QString::fromWCharArray(fileBuf);
-    if (!chosen.isEmpty()) {
+    // Avoid polluting the user's default export folder when picking system DLLs, codecs, or SSH keys
+    if (!chosen.isEmpty()
+        && fmt != QStringLiteral("DLL")
+        && fmt != QStringLiteral("CODEC")
+        && fmt != QStringLiteral("SSHKEY")) {
         const QString chosenDir = QFileInfo(chosen).absolutePath();
         if (!chosenDir.isEmpty())
             setDefaultDir(chosenDir);
@@ -323,10 +339,22 @@ QString ExportService::pickOpenFile(const QString &title,
         filterIdx = 1;
     } else if (fmt == QStringLiteral("FIRMWARE")) {
         filterStr =
-            L"MCU Firmware (*.bin;*.hex;*.ihex;*.s19;*.s28;*.s37;*.srec;*.mot)\0*.bin;*.hex;*.ihex;*.s19;*.s28;*.s37;*.srec;*.mot\0"
+            L"MCU Firmware (*.bin;*.hex;*.ihex;*.ihx;*.s19;*.s28;*.s37;*.srec;*.mot;*.sx)\0*.bin;*.hex;*.ihex;*.ihx;*.s19;*.s28;*.s37;*.srec;*.mot;*.sx\0"
             L"Binary Files (*.bin)\0*.bin\0"
             L"Intel HEX (*.hex;*.ihex;*.ihx)\0*.hex;*.ihex;*.ihx\0"
-            L"Motorola S-Record (*.s19;*.s28;*.s37;*.srec;*.mot)\0*.s19;*.s28;*.s37;*.srec;*.mot\0"
+            L"Motorola S-Record (*.s19;*.s28;*.s37;*.srec;*.mot;*.sx)\0*.s19;*.s28;*.s37;*.srec;*.mot;*.sx\0"
+            L"All Files (*.*)\0*.*\0\0";
+        filterIdx = 1;
+    } else if (fmt == QStringLiteral("DLL")) {
+        filterStr =
+            L"Dynamic Link Libraries (*.dll)\0*.dll\0"
+            L"All Files (*.*)\0*.*\0\0";
+        filterIdx = 1;
+    } else if (fmt == QStringLiteral("CODEC")) {
+        filterStr =
+            L"Protocol Codecs (*.json;*.dll)\0*.json;*.dll\0"
+            L"JSON Codec Template (*.json)\0*.json\0"
+            L"Native C-ABI Codec (*.dll)\0*.dll\0"
             L"All Files (*.*)\0*.*\0\0";
         filterIdx = 1;
     } else if (fmt == QStringLiteral("SSHKEY")) {
@@ -369,7 +397,11 @@ QString ExportService::pickOpenFile(const QString &title,
         return QString();
 
     const QString chosen = QString::fromWCharArray(fileBuf);
-    if (!chosen.isEmpty()) {
+    // Avoid polluting the user's default export folder when picking system DLLs, codecs, or SSH keys
+    if (!chosen.isEmpty()
+        && fmt != QStringLiteral("DLL")
+        && fmt != QStringLiteral("CODEC")
+        && fmt != QStringLiteral("SSHKEY")) {
         const QString chosenDir = QFileInfo(chosen).absolutePath();
         if (!chosenDir.isEmpty())
             setDefaultDir(chosenDir);
@@ -441,6 +473,15 @@ QString ExportService::detectFormatFromPath(const QString &filePath, const QStri
         return QStringLiteral("CSV");
     if (ext == QStringLiteral("JSON"))
         return QStringLiteral("JSON");
+    if (ext == QStringLiteral("EMBCAP"))
+        return QStringLiteral("EMBCAP");
+    if (ext == QStringLiteral("BIN"))
+        return QStringLiteral("BIN");
+    if (ext == QStringLiteral("HEX") || ext == QStringLiteral("IHEX") || ext == QStringLiteral("IHX"))
+        return QStringLiteral("HEX");
+    if (ext == QStringLiteral("S19") || ext == QStringLiteral("S28") || ext == QStringLiteral("S37")
+        || ext == QStringLiteral("SREC") || ext == QStringLiteral("MOT") || ext == QStringLiteral("SX"))
+        return QStringLiteral("S19");
     if (ext == QStringLiteral("TXT") || ext == QStringLiteral("LOG"))
         return QStringLiteral("TXT");
     return fallbackFormat.trimmed().isEmpty() ? m_defaultFormat : fallbackFormat.trimmed().toUpper();

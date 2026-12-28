@@ -990,6 +990,9 @@ ApplicationWindow {
         }
 
         onOpened: {
+            if (typeof i18n !== "undefined" && i18n) {
+                langSeg.currentIndex = (i18n.language === "en_US") ? 1 : ((i18n.language === "zh_CN") ? 2 : 0)
+            }
             if (typeof exportService !== "undefined" && exportService) {
                 exportDirField.text = exportService.defaultDir
                 exportPrefixField.text = exportService.filePrefix
@@ -998,6 +1001,13 @@ ApplicationWindow {
                 var fIdx = ["TXT", "CSV", "JSON"].indexOf(exportService.defaultFormat)
                 exportFormatSeg.currentIndex = fIdx >= 0 ? fIdx : 0
             }
+            frameTimeoutField.text = String(appUiSettings.serialFrameTimeoutMs)
+            batchFlushField.text = String(appUiSettings.serialBatchFlushMs)
+            maxEntriesField.text = String(appUiSettings.serialMaxLogEntries)
+            bleAutoReconnectSwitch.checked = appUiSettings.bleAutoReconnect
+            bleTimeoutField.text = String(appUiSettings.bleConnectTimeoutMs)
+            bleReconnectIntervalField.text = String(appUiSettings.bleReconnectIntervalMs)
+            bleMaxRetriesField.text = String(appUiSettings.bleMaxReconnectAttempts)
         }
 
         contentItem: ColumnLayout {
@@ -1045,6 +1055,7 @@ ApplicationWindow {
                         spacing: 8
                         Label { text: qsTr("Language"); color: AppleTheme.textPrimary; font.pixelSize: 13; Layout.fillWidth: true }
                         AppleSegmentedControl {
+                            id: langSeg
                             visible: typeof i18n !== "undefined" && i18n
                             model: [qsTr("System"), "English", "简体中文"]
                             currentIndex: {
@@ -1058,6 +1069,12 @@ ApplicationWindow {
                                 if (idx === 1) i18n.setLanguage("en_US")
                                 else if (idx === 2) i18n.setLanguage("zh_CN")
                                 else i18n.setLanguage("auto")
+                            }
+                            Connections {
+                                target: typeof i18n !== "undefined" ? i18n : null
+                                function onLanguageChanged() {
+                                    langSeg.currentIndex = (i18n.language === "en_US") ? 1 : ((i18n.language === "zh_CN") ? 2 : 0)
+                                }
                             }
                         }
                         AppleButton {
@@ -1404,6 +1421,7 @@ ApplicationWindow {
             }
         }
         function onAllToolsChanged() {
+            window.refreshSecondaryChoices()
             if (pluginPopupLoader.active && pluginPopupLoader.item && pluginPopupLoader.item.opened)
                 window.refreshAllToolsSnapshot()
         }
@@ -1559,6 +1577,7 @@ ApplicationWindow {
 
                                 AppleButton {
                                     visible: !!t.loaded && t.toolId !== window.activeToolId
+                                             && !(window.splitEnabled && t.toolId === window.secondaryToolId)
                                     variant: "secondary"
                                     implicitHeight: 24
                                     font.pixelSize: 10
@@ -1919,11 +1938,18 @@ ApplicationWindow {
                             Layout.preferredWidth: 96
                         }
                         AppleSegmentedControl {
+                            id: mcpPolicySeg
                             model: [qsTr("Read-Only (Safe)"), qsTr("Read + Hardware Write")]
                             currentIndex: (mcpServer && mcpServer.allowHardwareWrite) ? 1 : 0
-                            onCurrentIndexChanged: {
+                            onSelected: function(idx) {
                                 if (mcpServer)
-                                    mcpServer.allowHardwareWrite = (currentIndex === 1)
+                                    mcpServer.allowHardwareWrite = (idx === 1)
+                            }
+                            Connections {
+                                target: typeof mcpServer !== "undefined" ? mcpServer : null
+                                function onAllowHardwareWriteChanged() {
+                                    mcpPolicySeg.currentIndex = mcpServer.allowHardwareWrite ? 1 : 0
+                                }
                             }
                         }
                         Item { Layout.fillWidth: true }
@@ -1934,14 +1960,20 @@ ApplicationWindow {
                         }
                         AppleTextField {
                             id: mcpPortField
-                            width: 74
+                            Layout.preferredWidth: 74
                             implicitHeight: 28
                             font.family: AppleTheme.fontMono
                             font.pixelSize: 11
+                            validator: IntValidator { bottom: 1024; top: 65535 }
                             text: mcpServer ? String(mcpServer.port) : "27182"
                             onEditingFinished: {
                                 var p = parseInt(text)
-                                if (mcpServer && !isNaN(p)) mcpServer.port = p
+                                if (mcpServer && !isNaN(p)) {
+                                    mcpServer.port = p
+                                    text = String(mcpServer.port)
+                                } else if (mcpServer) {
+                                    text = String(mcpServer.port)
+                                }
                             }
                         }
                     }

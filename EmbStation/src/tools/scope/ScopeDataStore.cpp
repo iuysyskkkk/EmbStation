@@ -725,10 +725,13 @@ void ScopeDataStore::setGroupYRange(int groupId, double yMin, double yMax)
         return;
     if (yMax - yMin < 1e-6)
         return;
+    const bool autoYChanged = m_groups[idx].autoY;
     m_groups[idx].autoY = false;
     m_groups[idx].yMin = yMin;
     m_groups[idx].yMax = yMax;
     emit axesChanged();
+    if (autoYChanged)
+        emit structureChanged();
 }
 
 void ScopeDataStore::setGroupCollapsed(int groupId, bool collapsed)
@@ -842,7 +845,8 @@ void ScopeDataStore::setCommandValue(int index, double value)
     if (qFuzzyCompare(m_commands[index].value, clamped))
         return;
     m_commands[index].value = clamped;
-    emit commandsChanged();
+    // Note: intentionally do not emit commandsChanged() here so QML Repeater does not
+    // recreate AppleSlider delegates mid-drag; UI delegates track live slider position locally.
 }
 
 void ScopeDataStore::removeCommand(int index)
@@ -1031,6 +1035,7 @@ int ScopeDataStore::createGroupWithChannel(int channelIndex, const QString &name
     const QString groupName = name.trimmed().isEmpty() ? ch.name : name.trimmed();
     const int gid = addGroup(groupName, kind);
     m_channels[channelIndex].groupId = gid;
+    m_channels[channelIndex].userCustomizedGroup = true;
     emit structureChanged();
     emit axesChanged();
     return gid;
@@ -1710,7 +1715,7 @@ bool ScopeDataStore::loadCaptureArchive(const QByteArray &rawBytes, QString *err
         const QJsonObject mo = mv.toObject();
         ScopeEventMarker mk;
         mk.timestampSec = mo.value(QStringLiteral("t")).toDouble(0.0);
-        mk.level = static_cast<uint8_t>(qBound(0, mo.value(QStringLiteral("level")).toInt(0), 2));
+        mk.level = static_cast<uint8_t>(qBound(0, mo.value(QStringLiteral("level")).toInt(0), 3));
         mk.label = mo.value(QStringLiteral("label")).toString();
         m_markers.push_back(std::move(mk));
     }

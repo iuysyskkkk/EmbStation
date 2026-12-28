@@ -265,7 +265,7 @@ public:
 
     // Custom commands
     Q_INVOKABLE void sendCommand(int index);
-    Q_INVOKABLE void sendRawCommand(const QString &text, bool asHex);
+    Q_INVOKABLE bool sendRawCommand(const QString &text, bool asHex);
     Q_INVOKABLE void addCommand(const QString &name, const QString &tpl, bool asHex,
                                 bool hasParam, double value, double minVal, double maxVal,
                                 double step, int decimals);
@@ -329,6 +329,7 @@ private:
     ScopeDataStore m_store;
     CodecRegistry m_codecRegistry;
     std::shared_ptr<IProtocolCodec> m_activeCodec;
+    QString m_pendingSavedProtocolId;
     struct ExternalCodecEntry {
         QString id;
         QString name;

@@ -352,8 +352,10 @@ void SerialViewModel::setTransportMode(const QString &mode)
                              : QStringLiteral("Serial");
     if (m_transportMode == norm)
         return;
-    if (m_connected)
+    if (m_connected || m_waitingReconnect || m_rttActive
+        || m_connectionState == QStringLiteral("Connecting")) {
         closePort();
+    }
     m_transportMode = norm;
     emit transportModeChanged();
 }
@@ -372,7 +374,7 @@ void SerialViewModel::pickJLinkDll()
     if (!m_exportService)
         return;
     const QString p = m_exportService->pickOpenFile(
-        QStringLiteral("Select SEGGER JLink_x64.dll"), QStringLiteral("BIN"));
+        QStringLiteral("Select SEGGER JLink_x64.dll"), QStringLiteral("DLL"));
     if (!p.isEmpty())
         setRttDllPath(p);
 }
@@ -578,6 +580,8 @@ void SerialViewModel::closePort()
 
     if (m_rttActive || m_rttSource.isConnected()) {
         m_rttFlushTimer.stop();
+        m_rttBatchTimer.stop();
+        onRttBatchFlush();
         onRttFlushTick();
         if (m_rttCaptureFile.isOpen()) {
             m_rttCaptureFile.close();
@@ -730,9 +734,15 @@ void SerialViewModel::setBatchFlushMs(int ms)
 
 void SerialViewModel::startCapture(const QString &filePath)
 {
-    if (m_rttActive) {
+    if (m_rttActive || m_transportMode == QStringLiteral("J-Link RTT")) {
         if (m_rttCaptureFile.isOpen())
             m_rttCaptureFile.close();
+        const QFileInfo fi(filePath);
+        QDir dir = fi.absoluteDir();
+        if (!dir.exists() && !dir.mkpath(QStringLiteral("."))) {
+            setLastError(QStringLiteral("Failed to create capture directory: %1").arg(dir.absolutePath()));
+            return;
+        }
         m_rttCaptureFile.setFileName(filePath);
         if (!m_rttCaptureFile.open(QIODevice::WriteOnly | QIODevice::Append)) {
             setLastError(QStringLiteral("Failed to open RTT capture file: %1").arg(m_rttCaptureFile.errorString()));
@@ -1199,8 +1209,14 @@ void SerialViewModel::onRttConnectedChanged(bool isConn)
     } else {
         m_rttFlushTimer.stop();
         m_rttBatchTimer.stop();
-        onRttFlushTick();
         onRttBatchFlush();
+        onRttFlushTick();
+        if (m_rttCaptureFile.isOpen()) {
+            m_rttCaptureFile.close();
+            m_capturing = false;
+            m_capturePath.clear();
+            emit captureChanged();
+        }
         stopAutoSaveSession();
         m_rttActive = false;
         m_activeRttSessionId.clear();

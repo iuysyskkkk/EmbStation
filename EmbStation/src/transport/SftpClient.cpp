@@ -443,6 +443,7 @@ void SftpClient::disconnectFromHost()
         m_readerThread.join();
 
     cleanupHandles();
+    m_currentPath.clear();
 
     m_taskQueue.clear();
     m_hasActiveTask = false;
@@ -736,7 +737,7 @@ void SftpClient::handleTaskFinished(const Task &task, const QString &rawOutput)
         const QRegularExpressionMatch m = kPwdRe.match(rawOutput);
         if (m.hasMatch()) {
             const QString nextPath = m.captured(1).trimmed();
-            if (!nextPath.isEmpty() && nextPath != m_currentPath) {
+            if (!nextPath.isEmpty() && (m_currentPath.isEmpty() || nextPath != m_currentPath)) {
                 m_currentPath = nextPath;
                 emit currentPathChanged(m_currentPath);
             }

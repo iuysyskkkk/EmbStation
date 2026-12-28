@@ -26,6 +26,15 @@ Page {
     property bool cursorBlinkOn: true
     property string editingSessionId: ""
 
+    Shortcut {
+        sequence: StandardKey.Find
+        enabled: sshPage.visible
+        onActivated: {
+            searchField.forceActiveFocus()
+            searchField.selectAll()
+        }
+    }
+
     Settings {
         id: sshUiSettings
         category: "SshTools"
@@ -323,8 +332,25 @@ Page {
         sshPortField.text = sshUiSettings.lastSshPort || "22"
         sshUserField.text = sshUiSettings.lastSshUser || "root"
         sshKeyField.text = sshUiSettings.lastSshKeyPath || ""
-        sshAliasField.text = ""
+        sshAliasField.text = sshUiSettings.lastSshAlias || ""
         sshRememberPwdCheck.checked = sshUiSettings.lastSshRememberPwd
+        if (sshRememberPwdCheck.checked && sshapp && sshHostField.text.trim() !== "") {
+            var wantHost = sshHostField.text.trim().toLowerCase()
+            var wantPort = Number(sshPortField.text) || 22
+            var wantUser = sshUserField.text.trim()
+            var sessions = sshapp.savedSessions || []
+            for (var i = 0; i < sessions.length; ++i) {
+                var s = sessions[i]
+                var cfg = s.config || {}
+                if (s.hasSavedPassword
+                    && String(cfg.host || "").trim().toLowerCase() === wantHost
+                    && (Number(cfg.port) || 22) === wantPort
+                    && String(cfg.username || "").trim() === wantUser) {
+                    sshPasswordField.text = sshapp.revealSessionPassword(s.id) || ""
+                    break
+                }
+            }
+        }
         ptyResizeTimer.restart()
     }
 
@@ -683,8 +709,10 @@ Page {
                                             Layout.preferredWidth: 96
                                             text: connected ? (connPhase === "Connecting" ? qsTr("Cancel") : qsTr("Disconnect")) : qsTr("Connect")
                                             onClicked: {
+                                                var wasConn = connected
                                                 toggleSshConnect()
-                                                connConfigPopup.close()
+                                                if (wasConn || sshHostField.text.trim() !== "")
+                                                    connConfigPopup.close()
                                             }
                                         }
                                     }
@@ -972,7 +1000,7 @@ Page {
                                           : qsTr("Show SFTP file browser (drag & drop upload / download)")
                             onClicked: {
                                 sftpDrawerOpen = !sftpDrawerOpen
-                                if (sftpDrawerOpen && sshapp && connected && !sshapp.sftpConnected)
+                                if (sftpDrawerOpen && sshapp && connPhase === "Connected" && !sshapp.sftpConnected && !sshapp.sftpBusy)
                                     sshapp.sftpReconnect()
                             }
                         }
@@ -1016,6 +1044,7 @@ Page {
                                     font.pixelSize: 12
                                     selectByMouse: true
                                     background: null
+                                    ContextMenu.menu: AppleTextContextMenu { editor: searchField }
                                     onTextChanged: if (logModel) logModel.searchKeyword = text
                                     Keys.onPressed: function(event) {
                                         if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
@@ -1692,7 +1721,10 @@ Page {
                                     MouseArea {
                                         anchors.fill: parent
                                         cursorShape: Qt.PointingHandCursor
-                                        onClicked: actionMessage = ""
+                                        onClicked: {
+                                            actionMessage = ""
+                                            if (sshapp) sshapp.clearLastError()
+                                        }
                                     }
                                 }
                             }

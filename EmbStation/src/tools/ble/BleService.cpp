@@ -508,7 +508,9 @@ void BleService::connectToDevice(const QString &address)
         // Fallback for devices captured by WinRtBleAdvWatcher before Qt discovery reported them
         const QBluetoothAddress btAddr(address);
         if (btAddr.isNull()) {
-            emit errorOccurred(QStringLiteral("Device not found in scan cache: %1").arg(address));
+            const QString msg = QStringLiteral("Device not found in scan cache: %1").arg(address);
+            updateConnectState(address, QStringLiteral("Disconnected"), msg);
+            emit errorOccurred(msg);
             return;
         }
         const auto cached = m_advCache.value(address.toUpper());

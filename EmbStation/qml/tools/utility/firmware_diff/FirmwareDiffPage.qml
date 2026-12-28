@@ -16,7 +16,8 @@ Page {
 
     Shortcut {
         sequence: StandardKey.Undo
-        enabled: fwDiff && fwDiff.canUndo
+        enabled: fwDiffPage.visible && fwDiff && fwDiff.canUndo
+                 && !(Window.activeFocusItem instanceof TextInput || Window.activeFocusItem instanceof TextEdit)
         onActivated: if (fwDiff) fwDiff.undoEdit()
     }
 
@@ -40,11 +41,23 @@ Page {
     Connections {
         target: fwDiff
         function onStateChanged() {
-            if (selectedRow >= 0 && fwDiff && fwDiff.diffModel && selectedRow < fwDiff.diffModel.count)
+            if (selectedRow >= 0 && fwDiff && fwDiff.diffModel && selectedRow < fwDiff.diffModel.count) {
                 selectedDetail = fwDiff.inspectRow(selectedRow)
-            else {
+                if (selectedDetail.firstDiffAddr && !patchAddrField.activeFocus)
+                    patchAddrField.text = selectedDetail.firstDiffAddr
+            } else {
                 selectedRow = -1
                 selectedDetail = ({})
+            }
+            if (fwDiff) {
+                var idxA = formatComboA.model.indexOf(fwDiff.fileAFormat)
+                if (idxA >= 0 && formatComboA.currentIndex !== idxA) formatComboA.currentIndex = idxA
+                var idxB = formatComboB.model.indexOf(fwDiff.fileBFormat)
+                if (idxB >= 0 && formatComboB.currentIndex !== idxB) formatComboB.currentIndex = idxB
+                if (!baseAddrA.activeFocus && baseAddrA.text !== fwDiff.fileABaseAddr)
+                    baseAddrA.text = fwDiff.fileABaseAddr
+                if (!baseAddrB.activeFocus && baseAddrB.text !== fwDiff.fileBBaseAddr)
+                    baseAddrB.text = fwDiff.fileBBaseAddr
             }
         }
     }
@@ -70,6 +83,8 @@ Page {
         function onDiffOnlyChanged() {
             if (fwDiff && fwDiff.diffModel)
                 fwDiffUiSettings.diffOnly = fwDiff.diffModel.diffOnly
+            selectedRow = -1
+            selectedDetail = ({})
         }
         function onDisplayFormatChanged() {
             if (fwDiff && fwDiff.diffModel) {
@@ -186,6 +201,7 @@ Page {
                                         spacing: 6
                                         Label { text: qsTr("Format"); font.pixelSize: 11; color: AppleTheme.textSecondary }
                                         AppleComboBox {
+                                            id: formatComboA
                                             Layout.preferredWidth: 88
                                             model: ["Auto", "BIN", "HEX", "S19"]
                                             currentIndex: {
@@ -369,6 +385,7 @@ Page {
                                         spacing: 6
                                         Label { text: qsTr("Format"); font.pixelSize: 11; color: AppleTheme.textSecondary }
                                         AppleComboBox {
+                                            id: formatComboB
                                             Layout.preferredWidth: 88
                                             model: ["Auto", "BIN", "HEX", "S19"]
                                             currentIndex: {
@@ -525,7 +542,7 @@ Page {
                             font.pixelSize: 11
                             placeholderText: qsTr("Jump 0x...")
                             onAccepted: {
-                                if (!fwDiff) return
+                                if (!fwDiff || !fwDiff.hasComparison || text.trim() === "") return
                                 var r = fwDiff.jumpToAddress(text)
                                 if (r >= 0) selectAndScrollTo(r)
                             }
@@ -559,14 +576,14 @@ Page {
                         enabled: fwDiff && fwDiff.hasComparison && fwDiff.diffRows > 0
                         onClicked: syncAllMenu.open()
 
-                        Menu {
+                        AppleMenu {
                             id: syncAllMenu
                             y: parent.height + 4
-                            MenuItem {
+                            AppleMenuItem {
                                 text: qsTr("Sync All: A → B (overwrite File B)")
                                 onTriggered: if (fwDiff) fwDiff.syncAllDiffs(true)
                             }
-                            MenuItem {
+                            AppleMenuItem {
                                 text: qsTr("Sync All: B → A (overwrite File A)")
                                 onTriggered: if (fwDiff) fwDiff.syncAllDiffs(false)
                             }
@@ -576,7 +593,7 @@ Page {
                     AppleButton {
                         variant: "secondary"
                         text: qsTr("Reload")
-                        enabled: fwDiff && (fwDiff.fileALoaded || fwDiff.fileBLoaded)
+                        enabled: fwDiff && (fwDiff.fileALoaded || fwDiff.fileBLoaded || fwDiff.fileAPath !== "" || fwDiff.fileBPath !== "")
                         onClicked: if (fwDiff) fwDiff.reloadAndCompare()
                     }
 
@@ -601,7 +618,7 @@ Page {
                     AppleButton {
                         variant: "secondary"
                         text: qsTr("Clear")
-                        enabled: fwDiff && (fwDiff.fileALoaded || fwDiff.fileBLoaded)
+                        enabled: fwDiff && (fwDiff.fileALoaded || fwDiff.fileBLoaded || fwDiff.fileAPath !== "" || fwDiff.fileBPath !== "" || fwDiff.fileAError !== "" || fwDiff.fileBError !== "")
                         onClicked: { selectedRow = -1; selectedDetail = ({}); if (fwDiff) fwDiff.clearAll() }
                     }
                 }
@@ -986,6 +1003,7 @@ Page {
                                     implicitHeight: 24
                                     font.pixelSize: 11
                                     text: qsTr("Row A → B")
+                                    enabled: !!selectedDetail.hasDiff
                                     ToolTip.visible: hovered
                                     ToolTip.text: qsTr("Copy this 16-byte row from File A to File B")
                                     onClicked: if (fwDiff) fwDiff.syncRow(fwDiffPage.selectedRow, true)
@@ -995,6 +1013,7 @@ Page {
                                     implicitHeight: 24
                                     font.pixelSize: 11
                                     text: qsTr("Row B → A")
+                                    enabled: !!selectedDetail.hasDiff
                                     ToolTip.visible: hovered
                                     ToolTip.text: qsTr("Copy this 16-byte row from File B to File A")
                                     onClicked: if (fwDiff) fwDiff.syncRow(fwDiffPage.selectedRow, false)
@@ -1057,6 +1076,7 @@ Page {
                                         : (qsTr("e.g.") + " DE AD BE EF")
                                 }
                                 onAccepted: {
+                                    if (patchAddrField.text.trim() === "" || text.trim() === "") return
                                     if (fwDiff && fwDiff.patchBytes(fwDiffPage.editSide, patchAddrField.text, text))
                                         text = ""
                                 }

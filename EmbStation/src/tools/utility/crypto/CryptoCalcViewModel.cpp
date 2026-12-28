@@ -126,6 +126,7 @@ void CryptoCalcViewModel::clearCipherFile()
 {
     m_cipherFilePath.clear();
     m_cipherFileSize = 0;
+    m_lastError.clear();
     m_statusMessage.clear();
     emit cipherChanged();
     emit stateChanged();
@@ -144,6 +145,18 @@ bool CryptoCalcViewModel::runCipher(bool encrypt,
     m_lastError.clear();
     m_statusMessage.clear();
 
+    auto failCipher = [this]() -> bool {
+        m_lastCipherRaw.clear();
+        m_cipherOutputBytes = 0;
+        m_cipherOutputTruncated = false;
+        m_cipherOutputHex.clear();
+        m_cipherOutputBase64.clear();
+        m_cipherOutputUtf8.clear();
+        emit cipherChanged();
+        emit stateChanged();
+        return false;
+    };
+
     QByteArray inputBytes;
     QByteArray keyBytes;
     QByteArray ivBytes;
@@ -153,46 +166,45 @@ bool CryptoCalcViewModel::runCipher(bool encrypt,
         QFileInfo info(m_cipherFilePath);
         if (!info.isFile()) {
             m_lastError = QStringLiteral("File no longer exists: %1").arg(m_cipherFilePath);
-            emit stateChanged();
-            return false;
+            return failCipher();
         }
         m_cipherFileSize = info.size();
         qint64 offset = 0;
         qint64 length = 0;
         if (!CryptoEngine::resolveByteRange(m_cipherFileSize, useRange, startText, endOrLenText,
                                             useEndOffset, &offset, &length, &m_lastError)) {
-            emit stateChanged();
-            return false;
+            return failCipher();
         }
         if (!CryptoEngine::readFileSlice(m_cipherFilePath, offset, length, &inputBytes, &m_lastError)) {
-            emit stateChanged();
-            return false;
+            return failCipher();
         }
         rangeDesc = QStringLiteral(" [0x%1 +%2 B]")
                         .arg(QString::number(offset, 16).toUpper())
                         .arg(length);
     } else {
         if (!decodeField(inputText, inputAsHex, &inputBytes, &m_lastError, QStringLiteral("Input"))) {
-            emit stateChanged();
-            return false;
+            return failCipher();
         }
     }
 
+    const QString alg = algorithm.trimmed().toUpper();
+    const QString modeUpper = mode.trimmed().toUpper();
+    const bool needsIv = (alg != QStringLiteral("AES-CMAC")
+                          && alg != QStringLiteral("XXTEA")
+                          && modeUpper != QStringLiteral("ECB"));
+
     if (!decodeField(keyText, keyAsHex, &keyBytes, &m_lastError, QStringLiteral("Key"))
-        || !decodeField(ivText, ivAsHex, &ivBytes, &m_lastError, QStringLiteral("IV"))) {
-        emit stateChanged();
-        return false;
+        || (needsIv && !decodeField(ivText, ivAsHex, &ivBytes, &m_lastError, QStringLiteral("IV")))) {
+        return failCipher();
     }
 
-    const QString alg = algorithm.trimmed().toUpper();
     CryptoEngine::Result res;
 
     if (alg == QStringLiteral("AES-128") || alg == QStringLiteral("AES-192") || alg == QStringLiteral("AES-256")) {
         const int expectedKeyBytes = (alg == QStringLiteral("AES-128")) ? 16 : (alg == QStringLiteral("AES-192") ? 24 : 32);
         if (keyBytes.size() != expectedKeyBytes) {
             m_lastError = QStringLiteral("%1 requires a %2-byte key (currently %3 bytes)").arg(alg).arg(expectedKeyBytes).arg(keyBytes.size());
-            emit stateChanged();
-            return false;
+            return failCipher();
         }
         res = CryptoEngine::aesCrypt(encrypt, inputBytes, keyBytes, ivBytes, mode, padding);
     } else if (alg == QStringLiteral("AES-CMAC")) {
@@ -203,14 +215,12 @@ bool CryptoCalcViewModel::runCipher(bool encrypt,
         res = CryptoEngine::xxteaCrypt(encrypt, inputBytes, keyBytes);
     } else {
         m_lastError = QStringLiteral("Unsupported algorithm: %1").arg(algorithm);
-        emit stateChanged();
-        return false;
+        return failCipher();
     }
 
     if (!res.ok) {
         m_lastError = res.error;
-        emit stateChanged();
-        return false;
+        return failCipher();
     }
 
     m_lastCipherRaw = res.data;
@@ -278,6 +288,8 @@ void CryptoCalcViewModel::computeHashes(const QString &inputText, bool inputAsHe
     m_lastError.clear();
     QByteArray keyBytes;
     if (!hmacKeyText.isEmpty() && !decodeField(hmacKeyText, hmacKeyAsHex, &keyBytes, &m_lastError, QStringLiteral("HMAC Key"))) {
+        m_hashResults.clear();
+        emit hashChanged();
         emit stateChanged();
         return;
     }
@@ -286,6 +298,8 @@ void CryptoCalcViewModel::computeHashes(const QString &inputText, bool inputAsHe
         QFileInfo info(m_hashedFilePath);
         if (!info.isFile()) {
             m_lastError = QStringLiteral("File no longer exists: %1").arg(m_hashedFilePath);
+            m_hashResults.clear();
+            emit hashChanged();
             emit stateChanged();
             return;
         }
@@ -295,6 +309,7 @@ void CryptoCalcViewModel::computeHashes(const QString &inputText, bool inputAsHe
         if (!CryptoEngine::resolveByteRange(m_hashedFileSize, useRange, startText, endOrLenText,
                                             useEndOffset, &offset, &length, &m_lastError)) {
             m_hashedRangeText = m_lastError;
+            m_hashResults.clear();
             emit hashChanged();
             emit stateChanged();
             return;
@@ -303,6 +318,7 @@ void CryptoCalcViewModel::computeHashes(const QString &inputText, bool inputAsHe
         m_hashResults = CryptoEngine::computeFileHashesRange(m_hashedFilePath, offset, length, keyBytes);
         if (!m_hashResults.value(QStringLiteral("ok")).toBool()) {
             m_lastError = m_hashResults.value(QStringLiteral("error")).toString();
+            m_hashResults.clear();
         } else {
             m_hashedRangeText = describeRange(m_hashedFileSize, useRange, startText, endOrLenText, useEndOffset);
             m_statusMessage = QStringLiteral("Hashed %1 %2").arg(info.fileName(), m_hashedRangeText);
@@ -312,8 +328,11 @@ void CryptoCalcViewModel::computeHashes(const QString &inputText, bool inputAsHe
         return;
     }
 
+    m_statusMessage.clear();
     QByteArray dataBytes;
     if (!decodeField(inputText, inputAsHex, &dataBytes, &m_lastError, QStringLiteral("Input"))) {
+        m_hashResults.clear();
+        emit hashChanged();
         emit stateChanged();
         return;
     }
@@ -377,7 +396,9 @@ QVariantMap CryptoCalcViewModel::convertEncoding(const QString &input, const QSt
             return out;
         }
     } else if (fmt == QStringLiteral("BASE64")) {
-        const auto dec = QByteArray::fromBase64Encoding(input.trimmed().toLatin1(), QByteArray::Base64Encoding);
+        const auto dec = QByteArray::fromBase64Encoding(
+            input.trimmed().toLatin1(),
+            QByteArray::Base64Encoding | QByteArray::AbortOnBase64DecodingErrors);
         if (dec.decodingStatus != QByteArray::Base64DecodingStatus::Ok) {
             out.insert(QStringLiteral("ok"), false);
             out.insert(QStringLiteral("error"), QStringLiteral("Invalid Base64 input"));
@@ -385,8 +406,9 @@ QVariantMap CryptoCalcViewModel::convertEncoding(const QString &input, const QSt
         }
         bytes = dec.decoded;
     } else if (fmt == QStringLiteral("BASE64URL")) {
-        const auto dec = QByteArray::fromBase64Encoding(input.trimmed().toLatin1(),
-                                                        QByteArray::Base64UrlEncoding | QByteArray::OmitTrailingEquals);
+        const auto dec = QByteArray::fromBase64Encoding(
+            input.trimmed().toLatin1(),
+            QByteArray::Base64UrlEncoding | QByteArray::OmitTrailingEquals | QByteArray::AbortOnBase64DecodingErrors);
         if (dec.decodingStatus != QByteArray::Base64DecodingStatus::Ok) {
             out.insert(QStringLiteral("ok"), false);
             out.insert(QStringLiteral("error"), QStringLiteral("Invalid Base64URL input"));
@@ -410,6 +432,10 @@ QVariantMap CryptoCalcViewModel::convertEncoding(const QString &input, const QSt
 
 void CryptoCalcViewModel::copyText(const QString &text)
 {
-    if (m_clipboard && !text.isEmpty())
+    if (m_clipboard && !text.isEmpty()) {
         m_clipboard->copyText(text);
+        m_lastError.clear();
+        m_statusMessage = QStringLiteral("Copied to clipboard");
+        emit stateChanged();
+    }
 }

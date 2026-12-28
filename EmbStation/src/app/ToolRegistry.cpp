@@ -153,15 +153,17 @@ void ToolRegistry::updateToolStatus(const QString &id, const QString &statusText
     emit toolStatusUpdated(id);
 }
 
-void ToolRegistry::setToolEnabled(const QString &id, bool enabled)
+bool ToolRegistry::setToolEnabled(const QString &id, bool enabled)
 {
     const int allIdx = allIndexOf(id);
     if (allIdx < 0 || m_allTools[allIdx].enabled == enabled)
-        return;
+        return false;
 
-    // Never allow hiding the last visible tool
-    if (!enabled && m_visibleIndices.size() <= 1)
-        return;
+    // Never allow hiding the last visible tool; emit allToolsChanged so UI switch snaps back
+    if (!enabled && m_visibleIndices.size() <= 1) {
+        emit allToolsChanged();
+        return false;
+    }
 
     m_allTools[allIdx].enabled = enabled;
     if (enabled) {
@@ -179,6 +181,50 @@ void ToolRegistry::setToolEnabled(const QString &id, bool enabled)
             endRemoveRows();
         }
     }
+    emit countChanged();
+    emit allToolsChanged();
+    return true;
+}
+
+void ToolRegistry::applyToolOrder(const QStringList &orderedIds)
+{
+    if (orderedIds.isEmpty() || m_allTools.size() <= 1)
+        return;
+
+    QVector<ToolDescriptor> reordered;
+    reordered.reserve(m_allTools.size());
+    QVector<bool> taken(m_allTools.size(), false);
+
+    for (const QString &id : orderedIds) {
+        const int idx = allIndexOf(id);
+        if (idx >= 0 && !taken[idx]) {
+            reordered.push_back(m_allTools.at(idx));
+            taken[idx] = true;
+        }
+    }
+    for (int i = 0; i < m_allTools.size(); ++i) {
+        if (!taken[i])
+            reordered.push_back(m_allTools.at(i));
+    }
+
+    bool changed = false;
+    for (int i = 0; i < m_allTools.size(); ++i) {
+        if (m_allTools.at(i).id != reordered.at(i).id) {
+            changed = true;
+            break;
+        }
+    }
+    if (!changed)
+        return;
+
+    beginResetModel();
+    m_allTools = std::move(reordered);
+    m_visibleIndices.clear();
+    for (int i = 0; i < m_allTools.size(); ++i) {
+        if (m_allTools.at(i).enabled)
+            m_visibleIndices.push_back(i);
+    }
+    endResetModel();
     emit countChanged();
     emit allToolsChanged();
 }

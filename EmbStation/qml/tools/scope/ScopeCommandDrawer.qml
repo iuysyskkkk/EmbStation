@@ -110,9 +110,12 @@ AppleCard {
                     text: qsTr("Add Command")
                     onClicked: {
                         if (!scope || newTpl.text.trim() === "") return
-                        var mn = Number(newMin.text) || 0
-                        var mx = Number(newMax.text) || 100
-                        var st = Number(newStep.text) || 1
+                        var mnNum = Number(newMin.text)
+                        var mxNum = Number(newMax.text)
+                        var stNum = Number(newStep.text)
+                        var mn = (newMin.text.trim() === "" || isNaN(mnNum)) ? 0 : mnNum
+                        var mx = (newMax.text.trim() === "" || isNaN(mxNum)) ? 100 : mxNum
+                        var st = (newStep.text.trim() === "" || isNaN(stNum) || stNum <= 0) ? 1 : stNum
                         var dec = st < 0.01 ? 3 : (st < 0.1 ? 2 : (st < 1 ? 1 : 0))
                         scope.addCommand(newName.text, newTpl.text, newHex.checked, newHasParam.checked, mn, mn, mx, st, dec)
                         newName.text = ""
@@ -138,7 +141,9 @@ AppleCard {
                     model: scope ? scope.commandsList : []
 
                     delegate: Rectangle {
+                        id: cmdCard
                         readonly property var cmd: modelData
+                        property real localVal: Number(cmd.value)
                         Layout.fillWidth: true
                         implicitHeight: cmdItemCol.implicitHeight + 14
                         radius: AppleTheme.radiusMd
@@ -165,7 +170,7 @@ AppleCard {
                                 }
                                 Label {
                                     visible: !!cmd.hasParam
-                                    text: Number(cmd.value).toFixed(cmd.decimals || 0)
+                                    text: cmdCard.localVal.toFixed(cmd.decimals || 0)
                                     font.family: AppleTheme.fontMono
                                     font.pixelSize: 11
                                     font.bold: true
@@ -196,8 +201,9 @@ AppleCard {
                                 from: cmd.minVal
                                 to: cmd.maxVal
                                 stepSize: cmd.step
-                                value: cmd.value
+                                value: cmdCard.localVal
                                 onMoved: {
+                                    cmdCard.localVal = value
                                     if (scope)
                                         scope.setCommandValue(cmd.index, value, cmdDrawer.liveSliderSend)
                                 }

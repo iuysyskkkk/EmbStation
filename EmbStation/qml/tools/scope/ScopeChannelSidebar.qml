@@ -35,23 +35,23 @@ Item {
     }
 
     // Shared context menu for channel actions (keeps each channel row uncluttered)
-    Menu {
+    AppleMenu {
         id: channelContextMenu
         property int targetIndex: -1
         property string targetName: ""
         property string targetKind: "A"
         property bool targetVisible: true
 
-        MenuItem {
+        AppleMenuItem {
             text: qsTr("Open FFT Spectrum…")
             enabled: (channelContextMenu.targetKind || "A") === "A"
             onTriggered: channelSidebar.fftRequested(channelContextMenu.targetIndex, channelContextMenu.targetName)
         }
-        MenuItem {
+        AppleMenuItem {
             text: channelContextMenu.targetVisible ? qsTr("Hide Channel") : qsTr("Show Channel")
             onTriggered: if (scope) scope.setChannelVisible(channelContextMenu.targetIndex, !channelContextMenu.targetVisible)
         }
-        MenuItem {
+        AppleMenuItem {
             text: qsTr("Move to New Group")
             onTriggered: if (scope) scope.createGroupWithChannel(channelContextMenu.targetIndex)
         }
@@ -189,6 +189,7 @@ Item {
                                 }
 
                                 AppleButton {
+                                    visible: !groupData.isLogic
                                     variant: "ghost"
                                     implicitHeight: 20
                                     font.pixelSize: 10

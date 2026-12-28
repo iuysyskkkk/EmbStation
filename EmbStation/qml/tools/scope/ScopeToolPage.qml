@@ -693,10 +693,13 @@ Page {
                 }
             }
 
-            // Lazy-loaded FFT Spectrum floating panel (zero startup overhead when unused)
+            // Lazy-loaded FFT Spectrum floating panel (zero startup overhead when unused).
+            // Do NOT set anchors.fill: parent on Loader, or Qt Quick forces item.width/height
+            // and breaks AppleFloatingPanel's independent resize & title-bar collapse bindings.
             Loader {
                 id: scopeFftLoader
-                anchors.fill: parent
+                x: 0
+                y: 0
                 z: 28
                 active: false
                 source: "qrc:/tools/scope/ScopeFftPanel.qml"

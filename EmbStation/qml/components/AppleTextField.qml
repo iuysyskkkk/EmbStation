@@ -19,6 +19,8 @@ TextField {
 
     property bool errorState: false
 
+    ContextMenu.menu: AppleTextContextMenu { editor: control }
+
     background: Rectangle {
         radius: AppleTheme.radiusSm
         border.width: control.activeFocus || control.errorState ? 2 : 1

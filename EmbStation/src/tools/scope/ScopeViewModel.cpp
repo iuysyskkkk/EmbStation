@@ -85,10 +85,19 @@ ScopeViewModel::ScopeViewModel(ExportService *exportService,
     loadSourceSettings();
     connect(this, &ScopeViewModel::sourceConfigChanged, this, &ScopeViewModel::saveSourceSettings);
 
-    // Defer non-critical serial port & external codec disk scans until after first UI frame
+    // Defer non-critical external codec & serial port disk scans until after first UI frame.
+    // Scan external codecs BEFORE refreshSerialPorts() so saved external protocolId is restored
+    // before sourceConfigChanged() persists settings.
     QTimer::singleShot(0, this, [this]() {
-        refreshSerialPorts();
         scanExternalCodecs();
+        if (!m_pendingSavedProtocolId.isEmpty()) {
+            if (auto codec = m_codecRegistry.findById(m_pendingSavedProtocolId)) {
+                m_activeCodec = std::move(codec);
+                m_simSource.setProtocolId(m_activeCodec->id());
+            }
+            m_pendingSavedProtocolId.clear();
+        }
+        refreshSerialPorts();
     });
 }
 
@@ -229,6 +238,9 @@ void ScopeViewModel::loadSourceSettings()
         if (auto codec = m_codecRegistry.findById(savedProtoId)) {
             m_activeCodec = std::move(codec);
             m_simSource.setProtocolId(m_activeCodec->id());
+        } else {
+            // May belong to an external JSON/DLL codec loaded in deferred scanExternalCodecs()
+            m_pendingSavedProtocolId = savedProtoId;
         }
     }
 
@@ -342,6 +354,8 @@ void ScopeViewModel::setSourceType(const QString &type)
         norm = QStringLiteral("Serial (COM / CDC)");
     else if (norm == QStringLiteral("J-Link RTT / TCP"))
         norm = QStringLiteral("TCP / RTT Bridge");
+    else if (norm == QStringLiteral("Motor FOC Simulator"))
+        norm = QStringLiteral("Motor FOC Sim");
 
     if (m_sourceType == norm)
         return;
@@ -710,7 +724,7 @@ void ScopeViewModel::pickJLinkDll()
     if (!m_exportService)
         return;
     const QString p = m_exportService->pickOpenFile(
-        QStringLiteral("Select SEGGER JLink_x64.dll"), QStringLiteral("BIN"));
+        QStringLiteral("Select SEGGER JLink_x64.dll"), QStringLiteral("DLL"));
     if (!p.isEmpty())
         setRttDllPath(p);
 }
@@ -929,7 +943,7 @@ void ScopeViewModel::pickAndLoadExternalCodec()
         return;
     const QString path = m_exportService->pickOpenFile(
         QStringLiteral("Load Protocol Codec (.json template or C-ABI .dll)"),
-        QStringLiteral("BIN"));
+        QStringLiteral("CODEC"));
     if (!path.isEmpty())
         loadExternalCodecFromPath(path);
 }
@@ -1396,24 +1410,25 @@ void ScopeViewModel::sendCommand(int index)
     sendRawCommand(rendered, c.asHex);
 }
 
-void ScopeViewModel::sendRawCommand(const QString &text, bool asHex)
+bool ScopeViewModel::sendRawCommand(const QString &text, bool asHex)
 {
     if (!m_connected) {
         setStatus(QStringLiteral("Connect a data source before sending commands"), true);
-        return;
+        return false;
     }
     bool ok = false;
     QString err;
     const QByteArray payload = buildCommandPayload(text, asHex, &ok, &err);
     if (!ok || payload.isEmpty()) {
         setStatus(err.isEmpty() ? QStringLiteral("Empty command") : err, true);
-        return;
+        return false;
     }
     if (!activeSource()->sendBytes(payload, &err)) {
         setStatus(err.isEmpty() ? QStringLiteral("Failed to send command") : err, true);
-        return;
+        return false;
     }
     setStatus(QStringLiteral("Sent: %1").arg(asHex ? ProtocolUtils::formatHex(payload) : text.trimmed()), false);
+    return true;
 }
 
 void ScopeViewModel::addCommand(const QString &name, const QString &tpl, bool asHex,
@@ -1791,6 +1806,7 @@ void ScopeViewModel::replayFullView()
     m_replayPositionSec = m_replayEndSec;
     m_store.setPlaybackLimit(false);
     m_store.setXRange(m_replayStartSec, m_replayEndSec);
+    m_latestTextsDirty = true;
     emit replayChanged();
     emit liveValuesChanged();
 }

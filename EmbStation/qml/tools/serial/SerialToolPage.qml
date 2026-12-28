@@ -23,6 +23,7 @@ Page {
     property string quickSearchText: ""
     property string actionMessage: ""
     property bool actionIsError: false
+    property string selectedLogText: ""
     property var sendHistory: []
     property int historyIndex: -1
     property string historyDraft: ""
@@ -228,7 +229,10 @@ Page {
         }
     }
 
-    function quickGroups() {
+    property int quickSendVersion: 0
+
+    function quickGroups(ver) {
+        var _unused = ver
         var seen = { "All": true }
         var out = ["All"]
         for (var i = 0; i < quickSendModel.count; ++i) {
@@ -239,14 +243,13 @@ Page {
         return out
     }
 
-    function quickItemVisible(item) {
-        if (!item) return false
-        var g = (item.groupName || "General").trim()
+    function quickItemVisible(groupName, title, payload) {
+        var g = (groupName || "General").trim()
         if (quickGroupFilter !== "All" && g !== quickGroupFilter) return false
         var kw = quickSearchText.trim().toLowerCase()
         if (kw === "") return true
-        return (item.title || "").toLowerCase().indexOf(kw) !== -1
-               || (item.payload || "").toLowerCase().indexOf(kw) !== -1
+        return (title || "").toLowerCase().indexOf(kw) !== -1
+               || (payload || "").toLowerCase().indexOf(kw) !== -1
                || g.toLowerCase().indexOf(kw) !== -1
     }
 
@@ -282,6 +285,7 @@ Page {
             })
         }
         serialUiSettings.quickSendJson = JSON.stringify(out)
+        quickSendVersion += 1
     }
 
     function quickSendJsonText() {
@@ -741,7 +745,7 @@ Page {
                                         spacing: 8
                                         AppleSegmentedControl {
                                             id: serialTransportSeg
-                                            enabled: !connected
+                                            enabled: !connected && !isConnecting && !waitingReconnect
                                             model: [qsTr("Serial"), "J-Link RTT"]
                                             currentIndex: isRttMode ? 1 : 0
                                             onSelected: function(idx, text) {
@@ -946,7 +950,7 @@ Page {
                                         visible: isRttMode
                                         Layout.fillWidth: true
                                         allowSharedReuse: false
-                                        controlsEnabled: !connected
+                                        controlsEnabled: !connected && !isConnecting && !waitingReconnect
                                         channelsEnabled: true
                                         sessionConnected: connected
                                         device: serialUiSettings.lastRttDevice
@@ -1017,8 +1021,10 @@ Page {
                                             Layout.preferredWidth: 96
                                             text: connected ? qsTr("Disconnect") : ((isConnecting || waitingReconnect) ? qsTr("Cancel") : qsTr("Connect"))
                                             onClicked: {
+                                                var wasActive = connected || isConnecting || waitingReconnect
                                                 toggleSerialConnect()
-                                                connConfigPopup.close()
+                                                if (wasActive || connected || isConnecting || waitingReconnect)
+                                                    connConfigPopup.close()
                                             }
                                         }
                                     }
@@ -1459,6 +1465,7 @@ Page {
                                     font.pixelSize: 12
                                     selectByMouse: true
                                     background: null
+                                    ContextMenu.menu: AppleTextContextMenu { editor: searchField }
                                     onTextChanged: if (logModel) logModel.searchKeyword = text
                                     Keys.onPressed: function(event) {
                                         if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
@@ -1692,6 +1699,22 @@ Page {
                                 id: rMouse
                                 anchors.fill: parent
                                 hoverEnabled: true
+                                acceptedButtons: Qt.LeftButton | Qt.RightButton
+                                onPressed: function(mouse) {
+                                    if (mouse.button === Qt.RightButton) {
+                                        var sel = serialPage.selectedLogText
+                                        if (sel && sel.length > 0) {
+                                            serialapp.copyToClipboard(sel)
+                                            serialPage.selectedLogText = ""
+                                            setToast("Copied selection", false)
+                                        } else {
+                                            serialapp.copyToClipboard(model.formattedLine)
+                                            setToast("Copied line", false)
+                                        }
+                                        return
+                                    }
+                                    serialPage.selectedLogText = ""
+                                }
                                 onDoubleClicked: {
                                     serialapp.copyToClipboard(model.formattedLine)
                                     setToast("Copied line", false)
@@ -1748,18 +1771,71 @@ Page {
                                     Layout.alignment: Qt.AlignTop
                                 }
 
-                                Text {
+                                TextEdit {
+                                    id: serialRowText
                                     Layout.fillWidth: true
+                                    readOnly: true
+                                    selectByMouse: true
+                                    persistentSelection: true
+                                    padding: 0
+                                    selectedTextColor: "#FFFFFF"
+                                    selectionColor: AppleTheme.accent
                                     readonly property string rowStyled: model.styledText
                                     readonly property bool useRich: model.isSearchHit && rowStyled !== ""
                                     readonly property bool useStyled: !useRich && logModel && logModel.viewMode !== "HEX" && rowStyled !== ""
                                     text: (useRich || useStyled) ? rowStyled : model.displayText
-                                    textFormat: useRich ? Text.RichText : (useStyled ? Text.StyledText : Text.PlainText)
+                                    textFormat: (useRich || useStyled) ? TextEdit.RichText : TextEdit.PlainText
                                     font.family: AppleTheme.fontMono
                                     font.pixelSize: AppleTheme.logFontSize
-                                    lineHeight: 1.0
                                     color: model.tag === "ERR" ? AppleTheme.danger : AppleTheme.textPrimary
-                                    wrapMode: Text.WrapAnywhere
+                                    wrapMode: TextEdit.WrapAnywhere
+
+                                    onSelectedTextChanged: {
+                                        if (selectedText && selectedText.length > 0)
+                                            serialPage.selectedLogText = selectedText
+                                    }
+
+                                    Keys.onPressed: function(event) {
+                                        if ((event.modifiers & Qt.ControlModifier) && event.key === Qt.Key_C) {
+                                            var sel = serialRowText.selectedText || serialPage.selectedLogText
+                                            if (sel && sel.length > 0 && serialapp) {
+                                                serialapp.copyToClipboard(sel)
+                                                serialRowText.deselect()
+                                                serialPage.selectedLogText = ""
+                                                setToast("Copied selection", false)
+                                                event.accepted = true
+                                            }
+                                        }
+                                    }
+
+                                    TapHandler {
+                                        acceptedButtons: Qt.LeftButton
+                                        onDoubleTapped: {
+                                            if (serialapp) {
+                                                serialapp.copyToClipboard(model.formattedLine)
+                                                serialRowText.deselect()
+                                                serialPage.selectedLogText = ""
+                                                setToast("Copied line", false)
+                                            }
+                                        }
+                                    }
+
+                                    TapHandler {
+                                        acceptedButtons: Qt.RightButton
+                                        onTapped: {
+                                            if (!serialapp) return
+                                            var sel = serialRowText.selectedText || serialPage.selectedLogText
+                                            if (sel && sel.length > 0) {
+                                                serialapp.copyToClipboard(sel)
+                                                setToast("Copied selection", false)
+                                            } else {
+                                                serialapp.copyToClipboard(model.formattedLine)
+                                                setToast("Copied line", false)
+                                            }
+                                            serialRowText.deselect()
+                                            serialPage.selectedLogText = ""
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -2311,6 +2387,7 @@ Page {
                                 font.pixelSize: AppleTheme.logFontSize
                                 selectByMouse: true
                                 background: null
+                                ContextMenu.menu: AppleTextContextMenu { editor: sendArea }
                                 onTextEdited: historyIndex = -1
                                 Keys.onPressed: function(event) {
                                     if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
@@ -2420,7 +2497,7 @@ Page {
                         }
                         AppleComboBox {
                             Layout.preferredWidth: 92
-                            model: quickGroups()
+                            model: quickGroups(quickSendVersion)
                             onCurrentTextChanged: quickGroupFilter = currentText || "All"
                         }
                         AppleTextField {
@@ -2459,7 +2536,7 @@ Page {
                         ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
 
                         delegate: Item {
-                            property bool shown: quickItemVisible(quickSendModel.get(index))
+                            property bool shown: quickItemVisible(model.groupName, model.title, model.payload)
                             visible: shown
                             width: quickListView.width - 8
                             height: shown ? 38 : 0

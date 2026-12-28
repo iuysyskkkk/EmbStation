@@ -63,7 +63,7 @@ public:
     QString fileABaseAddr() const { return m_fileABaseAddr; }
     void setFileABaseAddr(const QString &addr);
     bool fileALoaded() const { return !m_imageA.isEmpty(); }
-    bool fileAIsBin() const { return m_imageA.detectedFormat() == FirmwareImage::Format::Bin || m_fileAFormat == QStringLiteral("BIN"); }
+    bool fileAIsBin() const { return (!m_imageA.isEmpty() && m_imageA.detectedFormat() == FirmwareImage::Format::Bin) || m_fileAFormat == QStringLiteral("BIN"); }
     QString fileASummary() const;
     QString fileAError() const { return m_fileAError; }
 
@@ -74,7 +74,7 @@ public:
     QString fileBBaseAddr() const { return m_fileBBaseAddr; }
     void setFileBBaseAddr(const QString &addr);
     bool fileBLoaded() const { return !m_imageB.isEmpty(); }
-    bool fileBIsBin() const { return m_imageB.detectedFormat() == FirmwareImage::Format::Bin || m_fileBFormat == QStringLiteral("BIN"); }
+    bool fileBIsBin() const { return (!m_imageB.isEmpty() && m_imageB.detectedFormat() == FirmwareImage::Format::Bin) || m_fileBFormat == QStringLiteral("BIN"); }
     QString fileBSummary() const;
     QString fileBError() const { return m_fileBError; }
 

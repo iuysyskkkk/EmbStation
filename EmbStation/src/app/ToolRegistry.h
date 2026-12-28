@@ -44,9 +44,10 @@ public:
     void registerTool(const ToolDescriptor &descriptor);
     bool unregisterTool(const QString &id);
     void updateToolStatus(const QString &id, const QString &statusText, bool active);
-    void setToolEnabled(const QString &id, bool enabled);
+    bool setToolEnabled(const QString &id, bool enabled);
     void setToolLoaded(const QString &id, bool loaded);
     bool moveTool(const QString &id, int delta); // -1 up, +1 down in allTools order
+    void applyToolOrder(const QStringList &orderedIds);
 
     const ToolDescriptor *findDescriptor(const QString &id) const;
     const QVector<ToolDescriptor> &descriptors() const { return m_allTools; }

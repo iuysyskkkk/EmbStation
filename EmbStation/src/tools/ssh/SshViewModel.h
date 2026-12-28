@@ -145,6 +145,7 @@ public:
     Q_INVOKABLE void pickAutoSaveDir();
     Q_INVOKABLE void openAutoSaveFolder() const;
     Q_INVOKABLE void clearLog();
+    Q_INVOKABLE void clearLastError() { setLastError(QString()); }
     Q_INVOKABLE void resetStats();
     Q_INVOKABLE void exportLogAsync(const QString &format, const QString &targetPath = QString());
 

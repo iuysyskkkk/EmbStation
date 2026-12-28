@@ -816,4 +816,47 @@ Page {
             }
         }
     }
+
+    // Floating status / error toast inside BLE Session (surfaces export errors & copy feedback)
+    Rectangle {
+        readonly property string toastMsg: bleManager ? (bleManager.lastStatusMessage || "") : ""
+        readonly property bool toastErr: bleManager ? !!bleManager.lastStatusError : false
+        visible: toastMsg !== ""
+        z: 30
+        anchors.left: parent.left
+        anchors.bottom: parent.bottom
+        anchors.leftMargin: 16
+        anchors.bottomMargin: 14
+        implicitWidth: Math.min(parent.width - 48, bleToastLbl.implicitWidth + 32)
+        height: 28
+        radius: 14
+        color: toastErr ? AppleTheme.dangerTint : AppleTheme.cardBg
+        border.width: 1
+        border.color: toastErr ? AppleTheme.danger : AppleTheme.border
+
+        RowLayout {
+            anchors.fill: parent
+            anchors.leftMargin: 10
+            anchors.rightMargin: 8
+            spacing: 6
+            Label {
+                id: bleToastLbl
+                Layout.fillWidth: true
+                text: parent.parent.toastMsg
+                font.pixelSize: 11
+                color: parent.parent.toastErr ? AppleTheme.danger : AppleTheme.textPrimary
+                elide: Text.ElideRight
+            }
+            Label {
+                text: "×"
+                font.pixelSize: 12
+                color: AppleTheme.textTertiary
+                MouseArea {
+                    anchors.fill: parent
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: if (bleManager) bleManager.setNotice("", false)
+                }
+            }
+        }
+    }
 }

@@ -7,7 +7,10 @@ Rectangle {
     id: seg
     property var model: []
     property int currentIndex: 0
+    readonly property bool hovered: segHover.hovered
     signal selected(int index, string text)
+
+    HoverHandler { id: segHover }
 
     implicitHeight: AppleTheme.controlHeight
     implicitWidth: row.implicitWidth + 6

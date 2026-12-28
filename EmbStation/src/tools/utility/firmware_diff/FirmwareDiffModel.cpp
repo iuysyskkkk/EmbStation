@@ -282,7 +282,8 @@ FirmwareDiffStats FirmwareDiffModel::computeDiff(const FirmwareImage &left, cons
             inDiffBlock = false;
         } else {
             ++stats.diffRows;
-            if (!inDiffBlock) {
+            const bool contiguousWithPrev = !built.isEmpty() && (dr.address == built.back().address + 16u);
+            if (!inDiffBlock || !contiguousWithPrev) {
                 ++stats.diffBlocks;
                 inDiffBlock = true;
             }
@@ -404,8 +405,12 @@ int FirmwareDiffModel::nextDiffRow(int currentVisibleRow) const
         }
         ++i;
         if (startInDiff) {
-            while (i < n && m_rows.at(m_visibleIndices.at(i)).diffMask != 0)
+            quint32 prevAddr = m_rows.at(m_visibleIndices.at(currentVisibleRow)).address;
+            while (i < n && m_rows.at(m_visibleIndices.at(i)).diffMask != 0
+                   && m_rows.at(m_visibleIndices.at(i)).address == prevAddr + 16u) {
+                prevAddr = m_rows.at(m_visibleIndices.at(i)).address;
                 ++i;
+            }
         }
     }
 
@@ -429,6 +434,8 @@ int FirmwareDiffModel::prevDiffRow(int currentVisibleRow) const
 
     int i = (currentVisibleRow < 0 || currentVisibleRow >= n) ? (n - 1) : (currentVisibleRow - 1);
     if (m_diffOnly && currentVisibleRow >= 0 && currentVisibleRow < n) {
+        if (i < 0)
+            i = n - 1;
         for (int k = i; k >= 0; --k) {
             if (k == 0 || m_rows.at(m_visibleIndices.at(k)).address != m_rows.at(m_visibleIndices.at(k - 1)).address + 16)
                 return k;

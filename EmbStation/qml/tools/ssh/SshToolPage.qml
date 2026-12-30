@@ -1481,6 +1481,7 @@ Page {
                             anchors.fill: parent
                             anchors.margins: 6
                             clip: true
+                            interactive: false
                             cacheBuffer: 160
                             model: logModel
                             spacing: 0
@@ -1488,103 +1489,6 @@ Page {
                             ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
                             onWidthChanged: ptyResizeTimer.restart()
                             onHeightChanged: ptyResizeTimer.restart()
-
-                            Timer {
-                                id: sshEdgeScrollTimer
-                                interval: 35
-                                repeat: true
-                                property int dir: 0
-                                onTriggered: {
-                                    if (!sshRowSelectHandler.active || !sshRowSelectHandler.dragSelecting || dir === 0) {
-                                        stop()
-                                        return
-                                    }
-                                    var minY = logListView.originY
-                                    var maxY = minY + Math.max(0, logListView.contentHeight - logListView.height)
-                                    var nextY = Math.max(minY, Math.min(maxY, logListView.contentY + dir * 20))
-                                    programmaticScroll = true
-                                    logListView.contentY = nextY
-                                    lastLogContentY = nextY
-                                    programmaticScroll = false
-                                    var probeY = dir < 0 ? 4 : Math.max(4, logListView.height - 6)
-                                    var row = logListView.indexAt(16, probeY + logListView.contentY)
-                                    if (row >= 0)
-                                        sshPage.multiSelEnd = row
-                                }
-                            }
-
-                            PointHandler {
-                                id: sshRowSelectHandler
-                                acceptedButtons: Qt.LeftButton
-                                target: null
-                                property int pressRow: -1
-                                property bool dragSelecting: false
-
-                                onActiveChanged: {
-                                    if (active) {
-                                        if (point.position.x > logListView.width - 14) {
-                                            pressRow = -1
-                                            dragSelecting = false
-                                            return
-                                        }
-                                        var hitX = Math.max(8, Math.min(logListView.width - 18, point.position.x))
-                                        var row = logListView.indexAt(hitX, point.position.y + logListView.contentY)
-                                        if (row < 0) {
-                                            pressRow = -1
-                                            dragSelecting = false
-                                            return
-                                        }
-                                        var shiftDown = (typeof windowAppearance !== "undefined" && windowAppearance)
-                                                        ? windowAppearance.isShiftPressed() : false
-                                        if (shiftDown && sshPage.multiSelAnchor >= 0) {
-                                            sshPage.multiSelEnd = row
-                                            sshPage.multiSelActive = true
-                                            pressRow = sshPage.multiSelAnchor
-                                            dragSelecting = true
-                                            sshPage.selectedTerminalText = ""
-                                            sshPage.selClearTick += 1
-                                            autoScrollLog = false
-                                        } else {
-                                            pressRow = row
-                                            dragSelecting = false
-                                            sshPage.multiSelActive = false
-                                            sshPage.multiSelAnchor = row
-                                            sshPage.multiSelEnd = row
-                                        }
-                                    } else {
-                                        dragSelecting = false
-                                        pressRow = -1
-                                        sshEdgeScrollTimer.stop()
-                                    }
-                                }
-
-                                onPointChanged: {
-                                    if (!active || pressRow < 0)
-                                        return
-                                    var py = point.position.y
-                                    var clampedY = Math.max(2, Math.min(logListView.height - 2, py))
-                                    var hitX = Math.max(8, Math.min(logListView.width - 18, point.position.x))
-                                    var row = logListView.indexAt(hitX, clampedY + logListView.contentY)
-                                    if (row >= 0 && (dragSelecting || row !== pressRow)) {
-                                        if (!dragSelecting) {
-                                            dragSelecting = true
-                                            sshPage.multiSelActive = true
-                                            sshPage.multiSelAnchor = pressRow
-                                            sshPage.selectedTerminalText = ""
-                                            sshPage.selClearTick += 1
-                                            autoScrollLog = false
-                                        }
-                                        sshPage.multiSelEnd = row
-                                    }
-                                    if (dragSelecting && (py < 16 || py > logListView.height - 16)) {
-                                        sshEdgeScrollTimer.dir = py < 16 ? -1 : 1
-                                        if (!sshEdgeScrollTimer.running)
-                                            sshEdgeScrollTimer.start()
-                                    } else {
-                                        sshEdgeScrollTimer.stop()
-                                    }
-                                }
-                            }
 
                             // Deterministic wheel scrolling (both up & down) with immediate auto-scroll unlock
                             WheelHandler {
@@ -1637,7 +1541,7 @@ Page {
                                 height: Math.max(AppleTheme.logFontSize + 2, lineRow.implicitHeight)
                                 radius: 2
                                 color: isMultiSelected
-                                       ? AppleTheme.accentTint
+                                       ? AppleTheme.logSelectionBg
                                        : (model.isCurrentHit
                                           ? AppleTheme.searchCurrentBg
                                           : (model.isSearchHit
@@ -1731,8 +1635,8 @@ Page {
                                         selectByMouse: true
                                         persistentSelection: true
                                         padding: 0
-                                        selectedTextColor: "#FFFFFF"
-                                        selectionColor: AppleTheme.accent
+                                        selectedTextColor: sshPage.multiSelActive ? color : AppleTheme.textPrimary
+                                        selectionColor: sshPage.multiSelActive ? "transparent" : AppleTheme.logSelectionBg
                                         readonly property string rowStyled: model.styledText
                                         readonly property bool useRich: model.isSearchHit && rowStyled !== ""
                                         readonly property bool useStyled: !useRich && rowStyled !== ""
@@ -1857,8 +1761,110 @@ Page {
                             }
                         }
 
+                        // Above-ListView passive pointer overlay for cross-row drag & Shift+Click multi-line selection
+                        Item {
+                            id: sshRowSelectOverlay
+                            anchors.fill: logListView
+                            anchors.rightMargin: 14
+                            z: 10
+
+                            Timer {
+                                id: sshEdgeScrollTimer
+                                interval: 35
+                                repeat: true
+                                property int dir: 0
+                                onTriggered: {
+                                    if (!sshRowSelectHandler.active || !sshRowSelectHandler.dragSelecting || dir === 0) {
+                                        stop()
+                                        return
+                                    }
+                                    var minY = logListView.originY
+                                    var maxY = minY + Math.max(0, logListView.contentHeight - logListView.height)
+                                    var nextY = Math.max(minY, Math.min(maxY, logListView.contentY + dir * 20))
+                                    programmaticScroll = true
+                                    logListView.contentY = nextY
+                                    lastLogContentY = nextY
+                                    programmaticScroll = false
+                                    var probeY = dir < 0 ? 4 : Math.max(4, logListView.height - 6)
+                                    var row = logListView.indexAt(16, probeY + logListView.contentY)
+                                    if (row >= 0)
+                                        sshPage.multiSelEnd = row
+                                }
+                            }
+
+                            PointHandler {
+                                id: sshRowSelectHandler
+                                acceptedButtons: Qt.LeftButton
+                                target: null
+                                property int pressRow: -1
+                                property bool dragSelecting: false
+
+                                onActiveChanged: {
+                                    if (active) {
+                                        var hitX = Math.max(8, Math.min(logListView.width - 18, point.position.x))
+                                        var row = logListView.indexAt(hitX, point.position.y + logListView.contentY)
+                                        if (row < 0) {
+                                            pressRow = -1
+                                            dragSelecting = false
+                                            sshPage.clearMultiSelection()
+                                            return
+                                        }
+                                        var shiftDown = (typeof windowAppearance !== "undefined" && windowAppearance)
+                                                        ? windowAppearance.isShiftPressed() : false
+                                        if (shiftDown && sshPage.multiSelAnchor >= 0) {
+                                            sshPage.multiSelEnd = row
+                                            sshPage.multiSelActive = true
+                                            pressRow = sshPage.multiSelAnchor
+                                            dragSelecting = true
+                                            sshPage.selectedTerminalText = ""
+                                            sshPage.selClearTick += 1
+                                            autoScrollLog = false
+                                        } else {
+                                            pressRow = row
+                                            dragSelecting = false
+                                            sshPage.multiSelActive = false
+                                            sshPage.multiSelAnchor = row
+                                            sshPage.multiSelEnd = row
+                                        }
+                                    } else {
+                                        dragSelecting = false
+                                        pressRow = -1
+                                        sshEdgeScrollTimer.stop()
+                                    }
+                                }
+
+                                onPointChanged: {
+                                    if (!active || pressRow < 0)
+                                        return
+                                    var py = point.position.y
+                                    var clampedY = Math.max(2, Math.min(logListView.height - 2, py))
+                                    var hitX = Math.max(8, Math.min(logListView.width - 18, point.position.x))
+                                    var row = logListView.indexAt(hitX, clampedY + logListView.contentY)
+                                    if (row >= 0 && (dragSelecting || row !== pressRow)) {
+                                        if (!dragSelecting) {
+                                            dragSelecting = true
+                                            sshPage.multiSelActive = true
+                                            sshPage.multiSelAnchor = pressRow
+                                            sshPage.selectedTerminalText = ""
+                                            sshPage.selClearTick += 1
+                                            autoScrollLog = false
+                                        }
+                                        sshPage.multiSelEnd = row
+                                    }
+                                    if (dragSelecting && (py < 16 || py > logListView.height - 16)) {
+                                        sshEdgeScrollTimer.dir = py < 16 ? -1 : 1
+                                        if (!sshEdgeScrollTimer.running)
+                                            sshEdgeScrollTimer.start()
+                                    } else {
+                                        sshEdgeScrollTimer.stop()
+                                    }
+                                }
+                            }
+                        }
+
                         // Subtle live input indicator at top-right of terminal
                         Rectangle {
+                            z: 20
                             visible: connected
                             anchors.top: parent.top
                             anchors.right: parent.right
@@ -1895,6 +1901,7 @@ Page {
 
                         // Floating multi-line selection pill (positioned below focus indicator)
                         Rectangle {
+                            z: 20
                             visible: sshPage.multiSelActive && sshPage.multiSelCount > 0
                             anchors.top: parent.top
                             anchors.right: parent.right
@@ -2028,6 +2035,7 @@ Page {
                         }
 
                         AppleButton {
+                            z: 20
                             visible: !autoScrollLog && logListView.count > 0 && !logListView.atBottom
                                      && !(logModel && logModel.paused)
                             anchors.right: parent.right

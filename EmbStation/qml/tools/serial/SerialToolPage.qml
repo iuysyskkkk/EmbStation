@@ -1697,111 +1697,13 @@ Page {
                         anchors.fill: parent
                         anchors.margins: 2
                         clip: true
+                        interactive: false
                         model: logModel
                         spacing: 0
                         boundsBehavior: Flickable.StopAtBounds
                         ScrollBar.vertical: ScrollBar {
                             id: logScrollBar
                             policy: ScrollBar.AsNeeded
-                        }
-
-                        Timer {
-                            id: edgeScrollTimer
-                            interval: 35
-                            repeat: true
-                            property int dir: 0
-                            onTriggered: {
-                                if (!rowSelectHandler.active || !rowSelectHandler.dragSelecting || dir === 0) {
-                                    stop()
-                                    return
-                                }
-                                var minY = logListView.originY
-                                var maxY = minY + Math.max(0, logListView.contentHeight - logListView.height)
-                                var nextY = Math.max(minY, Math.min(maxY, logListView.contentY + dir * 20))
-                                programmaticScroll = true
-                                logListView.contentY = nextY
-                                lastLogContentY = nextY
-                                programmaticScroll = false
-                                var probeY = dir < 0 ? 4 : Math.max(4, logListView.height - 6)
-                                var row = logListView.indexAt(16, probeY + logListView.contentY)
-                                if (row >= 0)
-                                    serialPage.multiSelEnd = row
-                            }
-                        }
-
-                        // Passive pointer observer: keeps single-row char selection intact while smoothly
-                        // switching to multi-line row selection on vertical cross-row drag or Shift+Click
-                        PointHandler {
-                            id: rowSelectHandler
-                            acceptedButtons: Qt.LeftButton
-                            target: null
-                            property int pressRow: -1
-                            property bool dragSelecting: false
-
-                            onActiveChanged: {
-                                if (active) {
-                                    if (point.position.x > logListView.width - 14) {
-                                        pressRow = -1
-                                        dragSelecting = false
-                                        return
-                                    }
-                                    var hitX = Math.max(8, Math.min(logListView.width - 18, point.position.x))
-                                    var row = logListView.indexAt(hitX, point.position.y + logListView.contentY)
-                                    if (row < 0) {
-                                        pressRow = -1
-                                        dragSelecting = false
-                                        return
-                                    }
-                                    var shiftDown = (typeof windowAppearance !== "undefined" && windowAppearance)
-                                                    ? windowAppearance.isShiftPressed() : false
-                                    if (shiftDown && serialPage.multiSelAnchor >= 0) {
-                                        serialPage.multiSelEnd = row
-                                        serialPage.multiSelActive = true
-                                        pressRow = serialPage.multiSelAnchor
-                                        dragSelecting = true
-                                        serialPage.selectedLogText = ""
-                                        serialPage.selClearTick += 1
-                                        autoScrollLog = false
-                                    } else {
-                                        pressRow = row
-                                        dragSelecting = false
-                                        serialPage.multiSelActive = false
-                                        serialPage.multiSelAnchor = row
-                                        serialPage.multiSelEnd = row
-                                    }
-                                } else {
-                                    dragSelecting = false
-                                    pressRow = -1
-                                    edgeScrollTimer.stop()
-                                }
-                            }
-
-                            onPointChanged: {
-                                if (!active || pressRow < 0)
-                                    return
-                                var py = point.position.y
-                                var clampedY = Math.max(2, Math.min(logListView.height - 2, py))
-                                var hitX = Math.max(8, Math.min(logListView.width - 18, point.position.x))
-                                var row = logListView.indexAt(hitX, clampedY + logListView.contentY)
-                                if (row >= 0 && (dragSelecting || row !== pressRow)) {
-                                    if (!dragSelecting) {
-                                        dragSelecting = true
-                                        serialPage.multiSelActive = true
-                                        serialPage.multiSelAnchor = pressRow
-                                        serialPage.selectedLogText = ""
-                                        serialPage.selClearTick += 1
-                                        autoScrollLog = false
-                                    }
-                                    serialPage.multiSelEnd = row
-                                }
-                                if (dragSelecting && (py < 16 || py > logListView.height - 16)) {
-                                    edgeScrollTimer.dir = py < 16 ? -1 : 1
-                                    if (!edgeScrollTimer.running)
-                                        edgeScrollTimer.start()
-                                } else {
-                                    edgeScrollTimer.stop()
-                                }
-                            }
                         }
 
                         // Deterministic wheel scrolling (both up & down) with immediate auto-scroll unlock
@@ -1851,7 +1753,7 @@ Page {
                             height: Math.max(AppleTheme.logFontSize + 2, lineRow.implicitHeight)
                             radius: 2
                             color: isMultiSelected
-                                   ? AppleTheme.accentTint
+                                   ? AppleTheme.logSelectionBg
                                    : (model.isCurrentHit
                                       ? AppleTheme.searchCurrentBg
                                       : (model.isSearchHit
@@ -1954,8 +1856,8 @@ Page {
                                     selectByMouse: true
                                     persistentSelection: true
                                     padding: 0
-                                    selectedTextColor: "#FFFFFF"
-                                    selectionColor: AppleTheme.accent
+                                    selectedTextColor: serialPage.multiSelActive ? color : AppleTheme.textPrimary
+                                    selectionColor: serialPage.multiSelActive ? "transparent" : AppleTheme.logSelectionBg
                                     readonly property string rowStyled: model.styledText
                                     readonly property bool useRich: model.isSearchHit && rowStyled !== ""
                                     readonly property bool useStyled: !useRich && logModel && logModel.viewMode !== "HEX" && rowStyled !== ""
@@ -2052,8 +1954,111 @@ Page {
                         }
                     }
 
+                    // Above-ListView passive pointer overlay so PointHandler receives presses BEFORE
+                    // delegate TextEdit/MouseArea accept them, while letting single-line selection pass through
+                    Item {
+                        id: rowSelectOverlay
+                        anchors.fill: logListView
+                        anchors.rightMargin: 14
+                        z: 10
+
+                        Timer {
+                            id: edgeScrollTimer
+                            interval: 35
+                            repeat: true
+                            property int dir: 0
+                            onTriggered: {
+                                if (!rowSelectHandler.active || !rowSelectHandler.dragSelecting || dir === 0) {
+                                    stop()
+                                    return
+                                }
+                                var minY = logListView.originY
+                                var maxY = minY + Math.max(0, logListView.contentHeight - logListView.height)
+                                var nextY = Math.max(minY, Math.min(maxY, logListView.contentY + dir * 20))
+                                programmaticScroll = true
+                                logListView.contentY = nextY
+                                lastLogContentY = nextY
+                                programmaticScroll = false
+                                var probeY = dir < 0 ? 4 : Math.max(4, logListView.height - 6)
+                                var row = logListView.indexAt(16, probeY + logListView.contentY)
+                                if (row >= 0)
+                                    serialPage.multiSelEnd = row
+                            }
+                        }
+
+                        PointHandler {
+                            id: rowSelectHandler
+                            acceptedButtons: Qt.LeftButton
+                            target: null
+                            property int pressRow: -1
+                            property bool dragSelecting: false
+
+                            onActiveChanged: {
+                                if (active) {
+                                    var hitX = Math.max(8, Math.min(logListView.width - 18, point.position.x))
+                                    var row = logListView.indexAt(hitX, point.position.y + logListView.contentY)
+                                    if (row < 0) {
+                                        pressRow = -1
+                                        dragSelecting = false
+                                        serialPage.clearMultiSelection()
+                                        return
+                                    }
+                                    var shiftDown = (typeof windowAppearance !== "undefined" && windowAppearance)
+                                                    ? windowAppearance.isShiftPressed() : false
+                                    if (shiftDown && serialPage.multiSelAnchor >= 0) {
+                                        serialPage.multiSelEnd = row
+                                        serialPage.multiSelActive = true
+                                        pressRow = serialPage.multiSelAnchor
+                                        dragSelecting = true
+                                        serialPage.selectedLogText = ""
+                                        serialPage.selClearTick += 1
+                                        autoScrollLog = false
+                                    } else {
+                                        pressRow = row
+                                        dragSelecting = false
+                                        serialPage.multiSelActive = false
+                                        serialPage.multiSelAnchor = row
+                                        serialPage.multiSelEnd = row
+                                    }
+                                } else {
+                                    dragSelecting = false
+                                    pressRow = -1
+                                    edgeScrollTimer.stop()
+                                }
+                            }
+
+                            onPointChanged: {
+                                if (!active || pressRow < 0)
+                                    return
+                                var py = point.position.y
+                                var clampedY = Math.max(2, Math.min(logListView.height - 2, py))
+                                var hitX = Math.max(8, Math.min(logListView.width - 18, point.position.x))
+                                var row = logListView.indexAt(hitX, clampedY + logListView.contentY)
+                                if (row >= 0 && (dragSelecting || row !== pressRow)) {
+                                    if (!dragSelecting) {
+                                        dragSelecting = true
+                                        serialPage.multiSelActive = true
+                                        serialPage.multiSelAnchor = pressRow
+                                        serialPage.selectedLogText = ""
+                                        serialPage.selClearTick += 1
+                                        autoScrollLog = false
+                                    }
+                                    serialPage.multiSelEnd = row
+                                }
+                                if (dragSelecting && (py < 16 || py > logListView.height - 16)) {
+                                    edgeScrollTimer.dir = py < 16 ? -1 : 1
+                                    if (!edgeScrollTimer.running)
+                                        edgeScrollTimer.start()
+                                } else {
+                                    edgeScrollTimer.stop()
+                                }
+                            }
+                        }
+                    }
+
                     // Floating multi-line selection pill
                     Rectangle {
+                        z: 20
                         visible: serialPage.multiSelActive && serialPage.multiSelCount > 0
                         anchors.top: parent.top
                         anchors.right: parent.right
@@ -2108,6 +2113,7 @@ Page {
 
                     // Floating "Jump to Bottom" pill shown only when scrolled up away from tail
                     AppleButton {
+                        z: 20
                         visible: !autoScrollLog && logListView.count > 0 && !logListView.atBottom
                                  && !(logModel && logModel.paused)
                         anchors.right: parent.right

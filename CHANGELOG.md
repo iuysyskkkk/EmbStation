@@ -2,6 +2,14 @@
 
 All notable changes to **EmbStation (Embedded Workstation)** are documented in this file.
 
+## [v4.12.1] - 2026-12-30
+
+### Bug Fixes
+- **Fix Multi-Line Log Selection Interception (`SerialToolPage`, `SshToolPage`, `BleLogView`)**:
+  - Set `interactive: false` on the Serial/RTT, SSH, and BLE log `ListView`s (with deterministic `WheelHandler` scrolling across all three) so vertical left-mouse drags are no longer hijacked by `Flickable` pan/flick gestures.
+  - Moved the passive `PointHandler` onto an above-list overlay (`z: 10`, with floating pills at `z: 20`) so it observes left-mouse presses and cross-row drags *before* delegate `TextEdit` / `MouseArea` items consume them, while keeping single-row character selection intact and eliminating partial-row selection flicker during multi-line drag.
+  - Unified single-line and multi-line log selection highlight colors via a shared `AppleTheme.logSelectionBg` token across Serial/RTT, SSH, and BLE.
+
 ## [v4.12.0] - 2026-12-30
 
 ### Overnight Long-Run Stability & Multi-Line Log Selection

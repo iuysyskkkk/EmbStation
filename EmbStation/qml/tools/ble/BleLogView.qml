@@ -225,99 +225,24 @@ Item {
                 anchors.fill: parent
                 anchors.margins: 4
                 clip: true
+                interactive: false
                 model: bleManager ? bleManager.sessionLogs : null
                 spacing: 0
                 boundsBehavior: Flickable.StopAtBounds
                 ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
 
-                Timer {
-                    id: bleEdgeScrollTimer
-                    interval: 35
-                    repeat: true
-                    property int dir: 0
-                    onTriggered: {
-                        if (!bleRowSelectHandler.active || !bleRowSelectHandler.dragSelecting || dir === 0) {
-                            stop()
-                            return
-                        }
+                WheelHandler {
+                    target: null
+                    acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+                    onWheel: function(event) {
+                        var dy = (event.pixelDelta && event.pixelDelta.y !== 0)
+                                 ? event.pixelDelta.y
+                                 : (event.angleDelta.y * 0.55)
+                        if (dy === 0) return
                         var minY = logList.originY
                         var maxY = minY + Math.max(0, logList.contentHeight - logList.height)
-                        logList.contentY = Math.max(minY, Math.min(maxY, logList.contentY + dir * 20))
-                        var probeY = dir < 0 ? 4 : Math.max(4, logList.height - 6)
-                        var row = logList.indexAt(16, probeY + logList.contentY)
-                        if (row >= 0)
-                            logViewRoot.multiSelEnd = row
-                    }
-                }
-
-                PointHandler {
-                    id: bleRowSelectHandler
-                    acceptedButtons: Qt.LeftButton
-                    target: null
-                    property int pressRow: -1
-                    property bool dragSelecting: false
-
-                    onActiveChanged: {
-                        if (active) {
-                            if (point.position.x > logList.width - 14) {
-                                pressRow = -1
-                                dragSelecting = false
-                                return
-                            }
-                            var hitX = Math.max(8, Math.min(logList.width - 18, point.position.x))
-                            var row = logList.indexAt(hitX, point.position.y + logList.contentY)
-                            if (row < 0) {
-                                pressRow = -1
-                                dragSelecting = false
-                                return
-                            }
-                            var shiftDown = (typeof windowAppearance !== "undefined" && windowAppearance)
-                                            ? windowAppearance.isShiftPressed() : false
-                            if (shiftDown && logViewRoot.multiSelAnchor >= 0) {
-                                logViewRoot.multiSelEnd = row
-                                logViewRoot.multiSelActive = true
-                                pressRow = logViewRoot.multiSelAnchor
-                                dragSelecting = true
-                                logViewRoot.selectedLogText = ""
-                                logViewRoot.selClearTick += 1
-                            } else {
-                                pressRow = row
-                                dragSelecting = false
-                                logViewRoot.multiSelActive = false
-                                logViewRoot.multiSelAnchor = row
-                                logViewRoot.multiSelEnd = row
-                            }
-                        } else {
-                            dragSelecting = false
-                            pressRow = -1
-                            bleEdgeScrollTimer.stop()
-                        }
-                    }
-
-                    onPointChanged: {
-                        if (!active || pressRow < 0)
-                            return
-                        var py = point.position.y
-                        var clampedY = Math.max(2, Math.min(logList.height - 2, py))
-                        var hitX = Math.max(8, Math.min(logList.width - 18, point.position.x))
-                        var row = logList.indexAt(hitX, clampedY + logList.contentY)
-                        if (row >= 0 && (dragSelecting || row !== pressRow)) {
-                            if (!dragSelecting) {
-                                dragSelecting = true
-                                logViewRoot.multiSelActive = true
-                                logViewRoot.multiSelAnchor = pressRow
-                                logViewRoot.selectedLogText = ""
-                                logViewRoot.selClearTick += 1
-                            }
-                            logViewRoot.multiSelEnd = row
-                        }
-                        if (dragSelecting && (py < 16 || py > logList.height - 16)) {
-                            bleEdgeScrollTimer.dir = py < 16 ? -1 : 1
-                            if (!bleEdgeScrollTimer.running)
-                                bleEdgeScrollTimer.start()
-                        } else {
-                            bleEdgeScrollTimer.stop()
-                        }
+                        logList.contentY = Math.max(minY, Math.min(maxY, logList.contentY - dy))
+                        event.accepted = true
                     }
                 }
 
@@ -339,7 +264,7 @@ Item {
                         implicitHeight: entryCol.implicitHeight + 6
                         radius: 6
                         color: isMultiSelected
-                               ? AppleTheme.accentTint
+                               ? AppleTheme.logSelectionBg
                                : (bMouse.containsMouse ? AppleTheme.surfaceHover : "transparent")
 
                         Rectangle {
@@ -456,8 +381,8 @@ Item {
                                 selectByMouse: true
                                 persistentSelection: true
                                 padding: 0
-                                selectedTextColor: "#FFFFFF"
-                                selectionColor: AppleTheme.accent
+                                selectedTextColor: logViewRoot.multiSelActive ? color : AppleTheme.textPrimary
+                                selectionColor: logViewRoot.multiSelActive ? "transparent" : AppleTheme.logSelectionBg
                                 text: payload
                                 textFormat: TextEdit.PlainText
                                 font.family: AppleTheme.fontMono
@@ -543,8 +468,104 @@ Item {
                 onCountChanged: { if (!paused && !logViewRoot.multiSelActive) Qt.callLater(function() { logList.positionViewAtEnd() }) }
             }
 
+            // Above-ListView passive pointer overlay for cross-row drag & Shift+Click multi-line selection
+            Item {
+                id: bleRowSelectOverlay
+                anchors.fill: logList
+                anchors.rightMargin: 14
+                z: 10
+
+                Timer {
+                    id: bleEdgeScrollTimer
+                    interval: 35
+                    repeat: true
+                    property int dir: 0
+                    onTriggered: {
+                        if (!bleRowSelectHandler.active || !bleRowSelectHandler.dragSelecting || dir === 0) {
+                            stop()
+                            return
+                        }
+                        var minY = logList.originY
+                        var maxY = minY + Math.max(0, logList.contentHeight - logList.height)
+                        logList.contentY = Math.max(minY, Math.min(maxY, logList.contentY + dir * 20))
+                        var probeY = dir < 0 ? 4 : Math.max(4, logList.height - 6)
+                        var row = logList.indexAt(16, probeY + logList.contentY)
+                        if (row >= 0)
+                            logViewRoot.multiSelEnd = row
+                    }
+                }
+
+                PointHandler {
+                    id: bleRowSelectHandler
+                    acceptedButtons: Qt.LeftButton
+                    target: null
+                    property int pressRow: -1
+                    property bool dragSelecting: false
+
+                    onActiveChanged: {
+                        if (active) {
+                            var hitX = Math.max(8, Math.min(logList.width - 18, point.position.x))
+                            var row = logList.indexAt(hitX, point.position.y + logList.contentY)
+                            if (row < 0) {
+                                pressRow = -1
+                                dragSelecting = false
+                                logViewRoot.clearMultiSelection()
+                                return
+                            }
+                            var shiftDown = (typeof windowAppearance !== "undefined" && windowAppearance)
+                                            ? windowAppearance.isShiftPressed() : false
+                            if (shiftDown && logViewRoot.multiSelAnchor >= 0) {
+                                logViewRoot.multiSelEnd = row
+                                logViewRoot.multiSelActive = true
+                                pressRow = logViewRoot.multiSelAnchor
+                                dragSelecting = true
+                                logViewRoot.selectedLogText = ""
+                                logViewRoot.selClearTick += 1
+                            } else {
+                                pressRow = row
+                                dragSelecting = false
+                                logViewRoot.multiSelActive = false
+                                logViewRoot.multiSelAnchor = row
+                                logViewRoot.multiSelEnd = row
+                            }
+                        } else {
+                            dragSelecting = false
+                            pressRow = -1
+                            bleEdgeScrollTimer.stop()
+                        }
+                    }
+
+                    onPointChanged: {
+                        if (!active || pressRow < 0)
+                            return
+                        var py = point.position.y
+                        var clampedY = Math.max(2, Math.min(logList.height - 2, py))
+                        var hitX = Math.max(8, Math.min(logList.width - 18, point.position.x))
+                        var row = logList.indexAt(hitX, clampedY + logList.contentY)
+                        if (row >= 0 && (dragSelecting || row !== pressRow)) {
+                            if (!dragSelecting) {
+                                dragSelecting = true
+                                logViewRoot.multiSelActive = true
+                                logViewRoot.multiSelAnchor = pressRow
+                                logViewRoot.selectedLogText = ""
+                                logViewRoot.selClearTick += 1
+                            }
+                            logViewRoot.multiSelEnd = row
+                        }
+                        if (dragSelecting && (py < 16 || py > logList.height - 16)) {
+                            bleEdgeScrollTimer.dir = py < 16 ? -1 : 1
+                            if (!bleEdgeScrollTimer.running)
+                                bleEdgeScrollTimer.start()
+                        } else {
+                            bleEdgeScrollTimer.stop()
+                        }
+                    }
+                }
+            }
+
             // Floating multi-line selection pill
             Rectangle {
+                z: 20
                 visible: logViewRoot.multiSelActive && logViewRoot.multiSelCount > 0
                 anchors.top: parent.top
                 anchors.right: parent.right

@@ -60,4 +60,5 @@ QtObject {
 
     readonly property color searchHitBg: dark ? "#3B3115" : "#FFF8C5"
     readonly property color searchCurrentBg: dark ? "#1B4A8B" : "#CCE5FF"
+    readonly property color logSelectionBg: dark ? "#1E4B7A" : "#B8DAFF"
 }

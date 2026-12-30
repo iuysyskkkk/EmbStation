@@ -3,14 +3,18 @@
 #include <QGuiApplication>
 #include <QIcon>
 #include <QPalette>
+#include <QPointer>
 #include <QQmlApplicationEngine>
 #include <QQmlComponent>
 #include <QQuickStyle>
+#include <QQuickWindow>
 #include <QTextStream>
+#include <QTimer>
 #include <cstring>
 
 #include "AppBootstrap.h"
 #include "AppVersion.h"
+#include "core/WindowAppearanceHelper.h"
 #include "mcp/McpServer.h"
 #include "plugin/PluginManager.h"
 
@@ -123,9 +127,46 @@ int main(int argc, char *argv[])
     bootstrap.startBackgroundServices();
     const QUrl url(QStringLiteral("qrc:/main.qml"));
     QObject::connect(&engine, &QQmlApplicationEngine::objectCreated,
-                     &app, [url](QObject *obj, const QUrl &objUrl) {
-        if (!obj && url == objUrl)
+                     &app, [&app, url](QObject *obj, const QUrl &objUrl) {
+        if (!obj && url == objUrl) {
             QCoreApplication::exit(-1);
+            return;
+        }
+        auto *win = qobject_cast<QQuickWindow *>(obj);
+        if (!win)
+            return;
+
+        QPointer<QQuickWindow> winGuard(win);
+        auto recoverSceneGraph = [winGuard]() {
+            if (!winGuard || !winGuard->isVisible())
+                return;
+            winGuard->releaseResources();
+            if (winGuard->isExposed())
+                winGuard->update();
+        };
+
+        // Recover gracefully from overnight D3D11/RHI device loss, DPMS monitor-off, or WDDM TDR
+        QObject::connect(win, &QQuickWindow::sceneGraphError, win,
+                         [recoverSceneGraph](QQuickWindow::SceneGraphError, const QString &) {
+                             QTimer::singleShot(150, recoverSceneGraph);
+                         });
+        QObject::connect(win, &QWindow::visibilityChanged, win, [winGuard](QWindow::Visibility vis) {
+            if (vis != QWindow::Hidden && vis != QWindow::Minimized && winGuard && winGuard->isExposed())
+                winGuard->update();
+        });
+        QObject::connect(win, &QWindow::activeChanged, win, [winGuard]() {
+            if (winGuard && winGuard->isActive() && winGuard->isExposed())
+                winGuard->update();
+        });
+        QObject::connect(&app, &QGuiApplication::applicationStateChanged, win,
+                         [winGuard](Qt::ApplicationState state) {
+                             if (state == Qt::ApplicationActive && winGuard && winGuard->isExposed())
+                                 winGuard->update();
+                         });
+        if (auto *helper = WindowAppearanceHelper::activeInstance()) {
+            QObject::connect(helper, &WindowAppearanceHelper::displayOrPowerResumed,
+                             win, recoverSceneGraph);
+        }
     }, Qt::QueuedConnection);
     engine.load(url);
 

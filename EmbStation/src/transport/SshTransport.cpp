@@ -704,25 +704,32 @@ void SshPtyTelemetrySource::readerLoop(QString initialPassword)
     if (!hRead)
         return;
 
-    while (!m_closing.load()) {
-        // Gentle backpressure if GUI thread falls behind during extreme flood (> 1 MB queued)
-        while (!m_closing.load()) {
-            int pendingSize = 0;
-            {
-                QMutexLocker rxLock(&m_rxMutex);
-                pendingSize = m_pendingRx.size();
+    // Keep draining hRead until EOF even while m_closing is true!
+    // Per Microsoft ConPTY spec, ClosePseudoConsole() synchronously flushes remaining output
+    // to the output pipe; stopping ReadFile early deadlocks ClosePseudoConsole() on the GUI thread.
+    while (true) {
+        if (!m_closing.load()) {
+            // Gentle backpressure if GUI thread falls behind during extreme flood (> 1 MB queued)
+            while (!m_closing.load()) {
+                int pendingSize = 0;
+                {
+                    QMutexLocker rxLock(&m_rxMutex);
+                    pendingSize = m_pendingRx.size();
+                }
+                if (pendingSize < 1024 * 1024)
+                    break;
+                Sleep(5);
             }
-            if (pendingSize < 1024 * 1024)
-                break;
-            Sleep(5);
         }
-        if (m_closing.load())
-            break;
 
         DWORD bytesRead = 0;
         const BOOL ok = ReadFile(hRead, buf.data(), static_cast<DWORD>(buf.size()), &bytesRead, nullptr);
         if (!ok || bytesRead == 0)
             break;
+
+        // While closing, purely drain and discard bytes so ClosePseudoConsole() can never block
+        if (m_closing.load())
+            continue;
 
         const QByteArray rawChunk(buf.data(), static_cast<int>(bytesRead));
         const QByteArray chunk = normalizeConPtyChunk(rawChunk, &lastPtyRow, &pendingEsc, &lineHasContent);

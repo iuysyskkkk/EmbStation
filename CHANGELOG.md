@@ -2,6 +2,22 @@
 
 All notable changes to **EmbStation (Embedded Workstation)** are documented in this file.
 
+## [v4.12.0] - 2026-12-30
+
+### Overnight Long-Run Stability & Multi-Line Log Selection
+- **Windows Sleep / Screen-Lock GPU Recovery & Popup Hardening (`WindowAppearanceHelper`, `main.cpp`, `WavePlotItem`, `SshToolPage`, `BleToolPage`, `BleGattView`, `ScopeToolPage`, `AppleComboBox`, `main.qml`)**:
+  - Installed a native Win32 event filter (`WM_POWERBROADCAST`, `WM_DISPLAYCHANGE`, `WM_WTSSESSION_CHANGE`) and connected root `QQuickWindow::sceneGraphError`, `exposedChanged`, and `applicationStateChanged` to automatically release and recreate the D3D11/RHI swapchain on wake/unlock—eliminating the overnight "UI visible but completely unclickable" failure mode.
+  - Gated `WavePlotItem` 60 FPS GPU repaints on `window()->isExposed()` and SSH cursor blink timers on `Qt.ApplicationActive` so locked/minimized sessions consume zero idle GPU/CPU.
+  - Pinned modal popups and dropdowns to `popupType: Popup.Item` (preventing stuck transparent overlays across wake), auto-closed tool popups on page hide, and ensured BLE SMP pairing modal always closes on timeout/finish.
+- **ConPTY Deadlock & COM Hotplug Thread-Storm Fixes (`SshTransport`, `SftpClient`, `SerialViewModel`)**:
+  - Fixed a guaranteed GUI-thread deadlock in `ClosePseudoConsole()` when SSH/SFTP drops overnight by keeping `readerLoop()` draining the ConPTY output pipe until EOF during shutdown.
+  - Replaced `SerialViewModel`'s 1-second COM polling thread storm (~19k–57k `QThread` spawns overnight) with event-driven Win32 `WM_DEVICECHANGE` notifications, reusable `QThreadPool` workers, and zero idle polling.
+- **Long-Run Numerical, USB RX & WinRT Async Hardening (`WavePlotItem`, `TelemetryProtocol`, `ScopeDataStore`, `UsbTransports`, `WinRtBleLinkManager`, `WinRtBlePairingManager`)**:
+  - Guarded all 5 `WavePlotItem` axis tick loops and `resolveYRange()` with `std::isfinite()` checks, ULP stagnation breaks, and 128-tick iteration caps so corrupted/extreme telemetry values can never spin the UI/render thread.
+  - Fixed `EmbPlotCodec` false MCU-reset detection after 32-bit microsecond rollover (> 1.19 h), capped `ScopeDataStore` to 16 streams / 128 channels, added 16 ms / 2 MB RX coalescing + overlapped cancel wait in both USB HID and WinUSB transports, and moved WinRT BLE async wait state to `std::shared_ptr` (eliminating stack UAF on sleep timeouts).
+- **Multi-Line Log Selection & Copy (`SerialLogModel`, `SerialToolPage`, `SshToolPage`, `BleLogView`)**:
+  - Added seamless multi-line selection across Serial/RTT, SSH Terminal, and BLE Session Log: drag horizontally inside a line for exact character selection, drag vertically across rows (with automatic edge scrolling) or `Shift+Click` to select a multi-line range, and copy via `Ctrl+C`, Right-Click, or the floating selection pill (capped safely at 5,000 lines; preserves SSH `Ctrl+C` → `SIGINT` when nothing is selected).
+
 ## [v4.11.1] - 2026-12-28
 
 ### UI & Consistency Polish

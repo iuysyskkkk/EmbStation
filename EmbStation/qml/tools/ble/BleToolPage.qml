@@ -52,11 +52,16 @@ Page {
                 smpPinInput.forceActiveFocus()
         }
         function onPairingFinished(address, ok, status, message) {
-            if (smpPromptPopup.visible && activePromptKind === "DisplayPin") {
+            if (smpPromptPopup.visible) {
                 activePromptHandled = true
                 smpPromptPopup.close()
             }
         }
+    }
+
+    onVisibleChanged: {
+        if (!visible && smpPromptPopup.opened)
+            smpPromptPopup.close()
     }
 
     background: Rectangle { color: AppleTheme.windowBg }
@@ -92,13 +97,14 @@ Page {
     // ── Interactive SMP Pairing Ceremony Modal (Passkey / Numeric Comparison / Display PIN) ──
     Popup {
         id: smpPromptPopup
+        popupType: Popup.Item
         anchors.centerIn: Overlay.overlay
         parent: Overlay.overlay
         modal: true
         focus: true
         width: 380
         padding: 16
-        closePolicy: Popup.CloseOnEscape
+        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
 
         onClosed: {
             if (!activePromptHandled && activePromptReqId > 0 && activePromptKind !== "DisplayPin"

@@ -9,6 +9,8 @@
 
 namespace {
 constexpr int kMaxMarkers = 2000;
+constexpr int kMaxStreams = 16;
+constexpr int kMaxTotalChannels = 128;
 }
 
 ScopeDataStore::ScopeDataStore(QObject *parent)
@@ -149,6 +151,8 @@ int ScopeDataStore::resolveOrCreateGroup(const QString &groupName, ScopeGroupKin
 
 void ScopeDataStore::configureStream(const ScopeStreamSchema &schema)
 {
+    if (!m_streams.contains(schema.streamId) && m_streams.size() >= kMaxStreams)
+        return;
     bool structDirty = !m_streams.contains(schema.streamId);
     ScopeStreamBuffer &sb = ensureStream(schema.streamId);
     const QString nextStreamName = schema.streamName.trimmed().isEmpty()
@@ -176,6 +180,8 @@ void ScopeDataStore::configureStream(const ScopeStreamSchema &schema)
         if (localIdx < sb.channelIndices.size()) {
             globalIdx = sb.channelIndices.at(localIdx);
         } else {
+            if (m_channels.size() >= kMaxTotalChannels)
+                break;
             isNewChannel = true;
             structDirty = true;
             ScopeChannel ch;
@@ -260,6 +266,8 @@ void ScopeDataStore::configureStream(const ScopeStreamSchema &schema)
 
 void ScopeDataStore::ensureStreamChannels(uint8_t streamId, int count, const QStringList &names)
 {
+    if (!m_streams.contains(streamId) && m_streams.size() >= kMaxStreams)
+        return;
     const int capped = qBound(0, count, 64);
     ScopeStreamBuffer &sb = ensureStream(streamId);
     bool changed = false;
@@ -268,7 +276,7 @@ void ScopeDataStore::ensureStreamChannels(uint8_t streamId, int count, const QSt
                                    ? addGroup(QStringLiteral("Group 1"), ScopeGroupKind::AnalogPlot)
                                    : m_groups.first().id;
 
-    while (sb.channelIndices.size() < capped) {
+    while (sb.channelIndices.size() < capped && m_channels.size() < kMaxTotalChannels) {
         const int localIdx = sb.channelIndices.size();
         const int globalIdx = m_channels.size();
         ScopeChannel ch;

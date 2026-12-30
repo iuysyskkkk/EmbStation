@@ -16,6 +16,60 @@ Item {
     property int pausedCountSnapshot: 0
     property int pausedDroppedBase: 0
     property string selectedLogText: ""
+    property int multiSelAnchor: -1
+    property int multiSelEnd: -1
+    property bool multiSelActive: false
+    property int selClearTick: 0
+    readonly property int multiSelMin: (multiSelActive && multiSelAnchor >= 0 && multiSelEnd >= 0)
+                                       ? Math.min(multiSelAnchor, multiSelEnd) : -1
+    readonly property int multiSelMax: (multiSelActive && multiSelAnchor >= 0 && multiSelEnd >= 0)
+                                       ? Math.max(multiSelAnchor, multiSelEnd) : -1
+    readonly property int multiSelCount: (multiSelActive && multiSelMin >= 0)
+                                         ? (multiSelMax - multiSelMin + 1) : 0
+
+    function clearMultiSelection() {
+        multiSelActive = false
+        multiSelAnchor = -1
+        multiSelEnd = -1
+        selClearTick += 1
+    }
+
+    function copyMultiSelection() {
+        if (!multiSelActive || multiSelMin < 0 || !bleManager || !bleManager.sessionLogs)
+            return false
+        var logs = bleManager.sessionLogs
+        var lo = Math.max(0, multiSelMin)
+        var hi = Math.min(logs.count - 1, multiSelMax)
+        if (hi - lo + 1 > 5000)
+            hi = lo + 4999
+        var lines = []
+        for (var i = lo; i <= hi; ++i) {
+            var row = logs.get(i)
+            if (!row) continue
+            if (!rowMatches(i, row.direction, row.operation, row.status, row.payload))
+                continue
+            lines.push("[" + (row.timestamp || "") + "] [" + (row.direction || "") + "] "
+                       + (row.operation || "") + " (" + (row.status || "") + "): " + (row.payload || ""))
+        }
+        clearMultiSelection()
+        if (lines.length > 0) {
+            bleManager.copyText(lines.join("\n"))
+            return true
+        }
+        return false
+    }
+
+    Shortcut {
+        sequence: StandardKey.Copy
+        enabled: logViewRoot.visible && logViewRoot.multiSelActive && !bleLogFilterField.activeFocus
+        onActivated: logViewRoot.copyMultiSelection()
+    }
+
+    Shortcut {
+        sequence: "Escape"
+        enabled: logViewRoot.visible && logViewRoot.multiSelActive
+        onActivated: logViewRoot.clearMultiSelection()
+    }
     readonly property int pendingPausedRows: {
         if (!paused || !bleManager) return 0
         var curTotal = bleManager.sessionLogs.count + (bleManager.droppedLogCount || 0)
@@ -74,6 +128,7 @@ Item {
             }
 
             AppleTextField {
+                id: bleLogFilterField
                 Layout.fillWidth: true
                 placeholderText: qsTr("Filter log...")
                 text: keyword
@@ -149,7 +204,11 @@ Item {
                     variant: "ghost"
                     implicitHeight: 26
                     text: qsTr("Clear")
-                    onClicked: { paused = false; pausedCountSnapshot = 0; pausedDroppedBase = 0; if (bleManager) bleManager.clearLogs() }
+                    onClicked: {
+                        logViewRoot.clearMultiSelection()
+                        paused = false; pausedCountSnapshot = 0; pausedDroppedBase = 0
+                        if (bleManager) bleManager.clearLogs()
+                    }
                 }
             }
         }
@@ -171,8 +230,102 @@ Item {
                 boundsBehavior: Flickable.StopAtBounds
                 ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
 
+                Timer {
+                    id: bleEdgeScrollTimer
+                    interval: 35
+                    repeat: true
+                    property int dir: 0
+                    onTriggered: {
+                        if (!bleRowSelectHandler.active || !bleRowSelectHandler.dragSelecting || dir === 0) {
+                            stop()
+                            return
+                        }
+                        var minY = logList.originY
+                        var maxY = minY + Math.max(0, logList.contentHeight - logList.height)
+                        logList.contentY = Math.max(minY, Math.min(maxY, logList.contentY + dir * 20))
+                        var probeY = dir < 0 ? 4 : Math.max(4, logList.height - 6)
+                        var row = logList.indexAt(16, probeY + logList.contentY)
+                        if (row >= 0)
+                            logViewRoot.multiSelEnd = row
+                    }
+                }
+
+                PointHandler {
+                    id: bleRowSelectHandler
+                    acceptedButtons: Qt.LeftButton
+                    target: null
+                    property int pressRow: -1
+                    property bool dragSelecting: false
+
+                    onActiveChanged: {
+                        if (active) {
+                            if (point.position.x > logList.width - 14) {
+                                pressRow = -1
+                                dragSelecting = false
+                                return
+                            }
+                            var hitX = Math.max(8, Math.min(logList.width - 18, point.position.x))
+                            var row = logList.indexAt(hitX, point.position.y + logList.contentY)
+                            if (row < 0) {
+                                pressRow = -1
+                                dragSelecting = false
+                                return
+                            }
+                            var shiftDown = (typeof windowAppearance !== "undefined" && windowAppearance)
+                                            ? windowAppearance.isShiftPressed() : false
+                            if (shiftDown && logViewRoot.multiSelAnchor >= 0) {
+                                logViewRoot.multiSelEnd = row
+                                logViewRoot.multiSelActive = true
+                                pressRow = logViewRoot.multiSelAnchor
+                                dragSelecting = true
+                                logViewRoot.selectedLogText = ""
+                                logViewRoot.selClearTick += 1
+                            } else {
+                                pressRow = row
+                                dragSelecting = false
+                                logViewRoot.multiSelActive = false
+                                logViewRoot.multiSelAnchor = row
+                                logViewRoot.multiSelEnd = row
+                            }
+                        } else {
+                            dragSelecting = false
+                            pressRow = -1
+                            bleEdgeScrollTimer.stop()
+                        }
+                    }
+
+                    onPointChanged: {
+                        if (!active || pressRow < 0)
+                            return
+                        var py = point.position.y
+                        var clampedY = Math.max(2, Math.min(logList.height - 2, py))
+                        var hitX = Math.max(8, Math.min(logList.width - 18, point.position.x))
+                        var row = logList.indexAt(hitX, clampedY + logList.contentY)
+                        if (row >= 0 && (dragSelecting || row !== pressRow)) {
+                            if (!dragSelecting) {
+                                dragSelecting = true
+                                logViewRoot.multiSelActive = true
+                                logViewRoot.multiSelAnchor = pressRow
+                                logViewRoot.selectedLogText = ""
+                                logViewRoot.selClearTick += 1
+                            }
+                            logViewRoot.multiSelEnd = row
+                        }
+                        if (dragSelecting && (py < 16 || py > logList.height - 16)) {
+                            bleEdgeScrollTimer.dir = py < 16 ? -1 : 1
+                            if (!bleEdgeScrollTimer.running)
+                                bleEdgeScrollTimer.start()
+                        } else {
+                            bleEdgeScrollTimer.stop()
+                        }
+                    }
+                }
+
                 delegate: Item {
                     property bool shown: logViewRoot.rowMatches(index, direction, operation, status, payload)
+                    readonly property bool isMultiSelected: shown && logViewRoot.multiSelActive
+                                                            && index >= logViewRoot.multiSelMin
+                                                            && index <= logViewRoot.multiSelMax
                     visible: shown
                     width: logList.width - 6
                     height: shown ? (entryCard.implicitHeight + 2) : 0
@@ -185,13 +338,44 @@ Item {
                         anchors.topMargin: 1
                         implicitHeight: entryCol.implicitHeight + 6
                         radius: 6
-                        color: bMouse.containsMouse ? AppleTheme.surfaceHover : "transparent"
+                        color: isMultiSelected
+                               ? AppleTheme.accentTint
+                               : (bMouse.containsMouse ? AppleTheme.surfaceHover : "transparent")
+
+                        Rectangle {
+                            visible: isMultiSelected
+                            anchors.left: parent.left
+                            anchors.top: parent.top
+                            anchors.bottom: parent.bottom
+                            width: 2
+                            radius: 1
+                            color: AppleTheme.accent
+                        }
 
                         MouseArea {
                             id: bMouse
                             anchors.fill: parent
                             hoverEnabled: true
-                            onDoubleClicked: if (bleManager) bleManager.copyText(payload)
+                            acceptedButtons: Qt.LeftButton | Qt.RightButton
+                            onPressed: function(mouse) {
+                                if (mouse.button === Qt.RightButton) {
+                                    if (logViewRoot.multiSelActive) {
+                                        logViewRoot.copyMultiSelection()
+                                        return
+                                    }
+                                    if (bleManager) {
+                                        var sel = logViewRoot.selectedLogText
+                                        bleManager.copyText(sel && sel.length > 0 ? sel : payload)
+                                        logViewRoot.selectedLogText = ""
+                                    }
+                                    return
+                                }
+                                logViewRoot.selectedLogText = ""
+                            }
+                            onDoubleClicked: {
+                                logViewRoot.clearMultiSelection()
+                                if (bleManager) bleManager.copyText(payload)
+                            }
                         }
 
                         ColumnLayout {
@@ -281,13 +465,25 @@ Item {
                                 color: status === "ERROR" ? AppleTheme.danger : AppleTheme.textPrimary
                                 wrapMode: TextEdit.WrapAnywhere
 
+                                readonly property int clearTick: logViewRoot.selClearTick
+                                onClearTickChanged: if (selectedText.length > 0) deselect()
+
                                 onSelectedTextChanged: {
+                                    if (logViewRoot.multiSelActive) {
+                                        if (selectedText.length > 0) deselect()
+                                        return
+                                    }
                                     if (selectedText && selectedText.length > 0)
                                         logViewRoot.selectedLogText = selectedText
                                 }
 
                                 Keys.onPressed: function(event) {
                                     if ((event.modifiers & Qt.ControlModifier) && event.key === Qt.Key_C) {
+                                        if (logViewRoot.multiSelActive) {
+                                            logViewRoot.copyMultiSelection()
+                                            event.accepted = true
+                                            return
+                                        }
                                         var sel = bleRowText.selectedText || logViewRoot.selectedLogText
                                         if (sel && sel.length > 0 && bleManager) {
                                             bleManager.copyText(sel)
@@ -295,6 +491,9 @@ Item {
                                             logViewRoot.selectedLogText = ""
                                             event.accepted = true
                                         }
+                                    } else if (event.key === Qt.Key_Escape && logViewRoot.multiSelActive) {
+                                        logViewRoot.clearMultiSelection()
+                                        event.accepted = true
                                     }
                                 }
 
@@ -302,6 +501,7 @@ Item {
                                     acceptedButtons: Qt.LeftButton
                                     onDoubleTapped: {
                                         if (bleManager) {
+                                            logViewRoot.clearMultiSelection()
                                             bleManager.copyText(payload)
                                             bleRowText.deselect()
                                             logViewRoot.selectedLogText = ""
@@ -313,6 +513,10 @@ Item {
                                     acceptedButtons: Qt.RightButton
                                     onTapped: {
                                         if (!bleManager) return
+                                        if (logViewRoot.multiSelActive) {
+                                            logViewRoot.copyMultiSelection()
+                                            return
+                                        }
                                         var sel = bleRowText.selectedText || logViewRoot.selectedLogText
                                         bleManager.copyText(sel && sel.length > 0 ? sel : payload)
                                         bleRowText.deselect()
@@ -336,7 +540,61 @@ Item {
                     }
                 }
 
-                onCountChanged: { if (!paused) Qt.callLater(function() { logList.positionViewAtEnd() }) }
+                onCountChanged: { if (!paused && !logViewRoot.multiSelActive) Qt.callLater(function() { logList.positionViewAtEnd() }) }
+            }
+
+            // Floating multi-line selection pill
+            Rectangle {
+                visible: logViewRoot.multiSelActive && logViewRoot.multiSelCount > 0
+                anchors.top: parent.top
+                anchors.right: parent.right
+                anchors.topMargin: 8
+                anchors.rightMargin: 16
+                implicitWidth: bleSelPillRow.implicitWidth + 16
+                height: 24
+                radius: 12
+                color: AppleTheme.cardBg
+                border.width: 1
+                border.color: AppleTheme.accent
+
+                RowLayout {
+                    id: bleSelPillRow
+                    anchors.centerIn: parent
+                    spacing: 6
+
+                    Label {
+                        text: logViewRoot.multiSelCount + (logViewRoot.multiSelCount === 1 ? qsTr(" row") : qsTr(" rows"))
+                        font.family: AppleTheme.fontMono
+                        font.pixelSize: 10
+                        font.bold: true
+                        color: AppleTheme.accent
+                    }
+                    Label {
+                        text: qsTr("Copy")
+                        font.pixelSize: 10
+                        font.bold: true
+                        color: bleCopySelMouse.containsMouse ? AppleTheme.accent : AppleTheme.textPrimary
+                        MouseArea {
+                            id: bleCopySelMouse
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: logViewRoot.copyMultiSelection()
+                        }
+                    }
+                    Label {
+                        text: "×"
+                        font.pixelSize: 12
+                        color: bleClearSelMouse.containsMouse ? AppleTheme.textPrimary : AppleTheme.textTertiary
+                        MouseArea {
+                            id: bleClearSelMouse
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: logViewRoot.clearMultiSelection()
+                        }
+                    }
+                }
             }
         }
     }

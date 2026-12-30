@@ -137,6 +137,7 @@ ComboBox {
     }
 
     popup: Popup {
+        popupType: Popup.Item
         y: control.height + 4
         width: Math.max(control.width, control.computedPopupWidth)
         margins: 8

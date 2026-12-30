@@ -227,12 +227,14 @@ double EmbPlotCodec::resolveTimestampSec(uint8_t streamId, bool hasTs, bool ts64
     }
 
     // Detect genuine MCU reboot / firmware reflash with 2-frame confirmation:
-    // - Must drop backward by > 0.5 s AND reset back toward zero (< half of last raw clock or < 5 s)
-    //   so minor cross-stream skew or a single rogue ts=0 frame never triggers a false reset or forward jump.
+    // - Must drop backward by > 0.5 s AND reset back toward zero (< half of last raw clock or < 5 s).
+    // - Compare raw 32-bit counter (candUs vs m_globalLastRaw32) when !ts64 so reboot detection
+    //   continues working accurately even after >1.19h (32-bit wrapOffset >= 2^32).
     if (m_hasGlobalBaseUs && m_hasGlobalLastRawUs && fullUs + 500000ULL < m_globalLastRawUs) {
-        const bool looksLikeReset = (fullUs < m_globalLastRawUs / 2ULL) || (fullUs < 5000000ULL);
+        const uint64_t candUs = ts64 ? rawUs : static_cast<uint64_t>(rawUs & 0xFFFFFFFFULL);
+        const uint64_t refRaw = ts64 ? m_globalLastRawUs : static_cast<uint64_t>(m_globalLastRaw32);
+        const bool looksLikeReset = (candUs < refRaw / 2ULL) || (candUs < 5000000ULL);
         if (looksLikeReset) {
-            const uint64_t candUs = ts64 ? rawUs : static_cast<uint64_t>(rawUs & 0xFFFFFFFFULL);
             if (m_rebootCandidateCount == 0) {
                 m_rebootCandidateCount = 1;
                 m_rebootCandidateRawUs = candUs;

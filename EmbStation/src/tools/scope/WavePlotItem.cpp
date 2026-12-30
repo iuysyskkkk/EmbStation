@@ -5,6 +5,7 @@
 #include <QMouseEvent>
 #include <QPainter>
 #include <QQuickPaintedItem>
+#include <QQuickWindow>
 #include <QSGClipNode>
 #include <QSGFlatColorMaterial>
 #include <QSGGeometry>
@@ -213,12 +214,12 @@ WavePlotItem::WavePlotItem(QQuickItem *parent)
 
     m_overlay = new WavePlotOverlayItem(this);
 
-    // 60 FPS GPU curve update coalescing
+    // 60 FPS GPU curve update coalescing (paused automatically while window is hidden/screen-locked)
     m_repaintTimer.setSingleShot(true);
     m_repaintTimer.setInterval(16);
     connect(&m_repaintTimer, &QTimer::timeout, this, [this]() {
         m_repaintPending = false;
-        if (isVisible()) {
+        if (canRenderNow()) {
             polish();
             update();
         }
@@ -229,9 +230,17 @@ WavePlotItem::WavePlotItem(QQuickItem *parent)
     m_overlayTimer.setInterval(40);
     connect(&m_overlayTimer, &QTimer::timeout, this, [this]() {
         m_overlayPending = false;
-        if (isVisible() && m_overlay)
+        if (canRenderNow() && m_overlay)
             m_overlay->update();
     });
+}
+
+bool WavePlotItem::canRenderNow() const
+{
+    if (!isVisible())
+        return false;
+    const QQuickWindow *win = window();
+    return win && win->isVisible() && win->isExposed();
 }
 
 void WavePlotItem::updatePolish()
@@ -261,12 +270,13 @@ void WavePlotItem::updatePolish()
 
 void WavePlotItem::scheduleRepaint(bool immediateOverlay, bool curvesChanged)
 {
-    if (!isVisible())
-        return;
-
     if (curvesChanged)
         m_curvesDirty = true;
     m_crosshairDirty = true;
+
+    // Never push GPU/QImage frames while minimized, hidden, or Windows screen-locked
+    if (!canRenderNow())
+        return;
 
     if (!m_repaintPending) {
         m_repaintPending = true;
@@ -341,8 +351,18 @@ void WavePlotItem::geometryChange(const QRectF &newGeometry, const QRectF &oldGe
 void WavePlotItem::itemChange(ItemChange change, const ItemChangeData &value)
 {
     QQuickItem::itemChange(change, value);
-    if (change == ItemVisibleHasChanged && value.boolValue)
+    if (change == ItemSceneChange) {
+        if (m_windowExposedConn)
+            disconnect(m_windowExposedConn);
+        if (QQuickWindow *win = value.window) {
+            m_windowExposedConn = connect(win, &QWindow::visibilityChanged, this, [this](QWindow::Visibility vis) {
+                if (vis != QWindow::Hidden && vis != QWindow::Minimized && isVisible())
+                    scheduleRepaint(true, true);
+            });
+        }
+    } else if (change == ItemVisibleHasChanged && value.boolValue) {
         scheduleRepaint(true);
+    }
 }
 
 void WavePlotItem::setStore(QObject *storeObj)
@@ -437,14 +457,19 @@ double WavePlotItem::niceStep(double range, int targetTicks)
     if (range <= 0.0 || !std::isfinite(range))
         return 1.0;
     const double raw = range / qMax(1, targetTicks);
+    if (raw <= 0.0 || !std::isfinite(raw))
+        return 1.0;
     const double exp10 = std::pow(10.0, std::floor(std::log10(raw)));
+    if (exp10 <= 0.0 || !std::isfinite(exp10))
+        return 1.0;
     const double norm = raw / exp10;
     double step = 1.0;
     if (norm < 1.5) step = 1.0;
     else if (norm < 3.5) step = 2.0;
     else if (norm < 7.5) step = 5.0;
     else step = 10.0;
-    return step * exp10;
+    const double res = step * exp10;
+    return (res > 0.0 && std::isfinite(res)) ? res : 1.0;
 }
 
 QString WavePlotItem::formatAxisValue(double v)
@@ -472,8 +497,15 @@ void WavePlotItem::resolveYRange(double xMin, double xMax, double *outYMin, doub
     const int gIdx = m_store->groupIndexById(m_groupId);
     if (gIdx >= 0 && !m_store->groups().at(gIdx).autoY) {
         m_autoYInitialized = false;
-        *outYMin = m_store->groups().at(gIdx).yMin;
-        *outYMax = m_store->groups().at(gIdx).yMax;
+        const double manualMin = m_store->groups().at(gIdx).yMin;
+        const double manualMax = m_store->groups().at(gIdx).yMax;
+        if (std::isfinite(manualMin) && std::isfinite(manualMax) && manualMax > manualMin) {
+            *outYMin = manualMin;
+            *outYMax = manualMax;
+        } else {
+            *outYMin = -10.0;
+            *outYMax = 10.0;
+        }
         return;
     }
 
@@ -539,6 +571,12 @@ void WavePlotItem::resolveYRange(double xMin, double xMax, double *outYMin, doub
     }
 
     double dataSpan = hi - lo;
+    if (!std::isfinite(dataSpan) || dataSpan < 0.0) {
+        m_autoYInitialized = false;
+        *outYMin = -10.0;
+        *outYMax = 10.0;
+        return;
+    }
     if (dataSpan < 1e-6)
         dataSpan = qMax(1.0, std::abs(hi) * 0.2);
 
@@ -546,8 +584,14 @@ void WavePlotItem::resolveYRange(double xMin, double xMax, double *outYMin, doub
     const double pad = dataSpan * 0.18;
     const double targetMin = lo - pad;
     const double targetMax = hi + pad;
+    if (!std::isfinite(targetMin) || !std::isfinite(targetMax) || !(targetMax > targetMin)) {
+        m_autoYInitialized = false;
+        *outYMin = -10.0;
+        *outYMax = 10.0;
+        return;
+    }
 
-    if (!m_autoYInitialized) {
+    if (!m_autoYInitialized || !std::isfinite(m_autoYStableMin) || !std::isfinite(m_autoYStableMax)) {
         m_autoYStableMin = targetMin;
         m_autoYStableMax = targetMax;
         m_autoYInitialized = true;
@@ -687,12 +731,19 @@ QSGNode *WavePlotItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *)
         const int targetXTicks = qBound(4, static_cast<int>(pr.width() / 95.0), 12);
         const double xStep = niceStep(xSpan, targetXTicks);
         const double xFirst = std::ceil(xMin / xStep) * xStep;
-        for (double xv = xFirst; xv <= xMax + xStep * 0.001; xv += xStep) {
-            const double px = mapX(xv);
-            if (px < pr.left() - 1.0 || px > pr.right() + 1.0)
-                continue;
-            gridPts.emplace_back(px, pr.top());
-            gridPts.emplace_back(px, pr.bottom());
+        if (xStep > 0.0 && std::isfinite(xStep) && std::isfinite(xFirst)) {
+            double xv = xFirst;
+            for (int tick = 0; tick < 128 && xv <= xMax + xStep * 0.001; ++tick) {
+                const double px = mapX(xv);
+                if (px >= pr.left() - 1.0 && px <= pr.right() + 1.0) {
+                    gridPts.emplace_back(px, pr.top());
+                    gridPts.emplace_back(px, pr.bottom());
+                }
+                const double next = xv + xStep;
+                if (!(next > xv))
+                    break;
+                xv = next;
+            }
         }
 
         // 3. Waveforms clip rect
@@ -720,17 +771,24 @@ QSGNode *WavePlotItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *)
             const int targetYTicks = qBound(3, static_cast<int>(pr.height() / 36.0), 8);
             const double yStep = niceStep(ySpan, targetYTicks);
             const double yFirst = std::ceil(yMin / yStep) * yStep;
-            for (double yv = yFirst; yv <= yMax + yStep * 0.001; yv += yStep) {
-                const double py = mapY(yv);
-                if (py < pr.top() - 1.0 || py > pr.bottom() + 1.0)
-                    continue;
-                const bool isZero = (std::abs(yv) < yStep * 1e-4);
-                if (isZero) {
-                    zeroPts.emplace_back(pr.left(), py);
-                    zeroPts.emplace_back(pr.right(), py);
-                } else {
-                    gridPts.emplace_back(pr.left(), py);
-                    gridPts.emplace_back(pr.right(), py);
+            if (yStep > 0.0 && std::isfinite(yStep) && std::isfinite(yFirst)) {
+                double yv = yFirst;
+                for (int tick = 0; tick < 128 && yv <= yMax + yStep * 0.001; ++tick) {
+                    const double py = mapY(yv);
+                    if (py >= pr.top() - 1.0 && py <= pr.bottom() + 1.0) {
+                        const bool isZero = (std::abs(yv) < yStep * 1e-4);
+                        if (isZero) {
+                            zeroPts.emplace_back(pr.left(), py);
+                            zeroPts.emplace_back(pr.right(), py);
+                        } else {
+                            gridPts.emplace_back(pr.left(), py);
+                            gridPts.emplace_back(pr.right(), py);
+                        }
+                    }
+                    const double next = yv + yStep;
+                    if (!(next > yv))
+                        break;
+                    yv = next;
                 }
             }
 
@@ -1079,13 +1137,20 @@ void WavePlotItem::paintAnalogOverlay(QPainter *painter, const QRectF &pr, doubl
     const int targetYTicks = qBound(3, static_cast<int>(pr.height() / 36.0), 8);
     const double yStep = niceStep(ySpan, targetYTicks);
     const double yFirst = std::ceil(yMin / yStep) * yStep;
-    for (double yv = yFirst; yv <= yMax + yStep * 0.001; yv += yStep) {
-        const double py = mapY(yv);
-        if (py < pr.top() - 1.0 || py > pr.bottom() + 1.0)
-            continue;
-        painter->drawText(QRectF(4, py - 8, pr.left() - 10, 16),
-                          Qt::AlignRight | Qt::AlignVCenter,
-                          formatAxisValue(yv));
+    if (yStep > 0.0 && std::isfinite(yStep) && std::isfinite(yFirst)) {
+        double yv = yFirst;
+        for (int tick = 0; tick < 128 && yv <= yMax + yStep * 0.001; ++tick) {
+            const double py = mapY(yv);
+            if (py >= pr.top() - 1.0 && py <= pr.bottom() + 1.0) {
+                painter->drawText(QRectF(4, py - 8, pr.left() - 10, 16),
+                                  Qt::AlignRight | Qt::AlignVCenter,
+                                  formatAxisValue(yv));
+            }
+            const double next = yv + yStep;
+            if (!(next > yv))
+                break;
+            yv = next;
+        }
     }
 
     // X Axis Labels (skipped when sharing X axis in compact 1-column stack)
@@ -1093,13 +1158,20 @@ void WavePlotItem::paintAnalogOverlay(QPainter *painter, const QRectF &pr, doubl
         const int targetXTicks = qBound(4, static_cast<int>(pr.width() / 95.0), 12);
         const double xStep = niceStep(xSpan, targetXTicks);
         const double xFirst = std::ceil(xMin / xStep) * xStep;
-        for (double xv = xFirst; xv <= xMax + xStep * 0.001; xv += xStep) {
-            const double px = mapX(xv);
-            if (px < pr.left() - 1.0 || px > pr.right() + 1.0)
-                continue;
-            painter->drawText(QRectF(px - 34, pr.bottom() + 2, 68, 15),
-                              Qt::AlignHCenter | Qt::AlignTop,
-                              QStringLiteral("%1s").arg(formatAxisValue(xv)));
+        if (xStep > 0.0 && std::isfinite(xStep) && std::isfinite(xFirst)) {
+            double xv = xFirst;
+            for (int tick = 0; tick < 128 && xv <= xMax + xStep * 0.001; ++tick) {
+                const double px = mapX(xv);
+                if (px >= pr.left() - 1.0 && px <= pr.right() + 1.0) {
+                    painter->drawText(QRectF(px - 34, pr.bottom() + 2, 68, 15),
+                                      Qt::AlignHCenter | Qt::AlignTop,
+                                      QStringLiteral("%1s").arg(formatAxisValue(xv)));
+                }
+                const double next = xv + xStep;
+                if (!(next > xv))
+                    break;
+                xv = next;
+            }
         }
     }
 
@@ -1198,13 +1270,20 @@ void WavePlotItem::paintLogicOverlay(QPainter *painter, const QRectF &pr, double
         const int targetXTicks = qBound(4, static_cast<int>(pr.width() / 95.0), 12);
         const double xStep = niceStep(xSpan, targetXTicks);
         const double xFirst = std::ceil(xMin / xStep) * xStep;
-        for (double xv = xFirst; xv <= xMax + xStep * 0.001; xv += xStep) {
-            const double px = mapX(xv);
-            if (px < pr.left() - 1.0 || px > pr.right() + 1.0)
-                continue;
-            painter->drawText(QRectF(px - 34, pr.bottom() + 2, 68, 15),
-                              Qt::AlignHCenter | Qt::AlignTop,
-                              QStringLiteral("%1s").arg(formatAxisValue(xv)));
+        if (xStep > 0.0 && std::isfinite(xStep) && std::isfinite(xFirst)) {
+            double xv = xFirst;
+            for (int tick = 0; tick < 128 && xv <= xMax + xStep * 0.001; ++tick) {
+                const double px = mapX(xv);
+                if (px >= pr.left() - 1.0 && px <= pr.right() + 1.0) {
+                    painter->drawText(QRectF(px - 34, pr.bottom() + 2, 68, 15),
+                                      Qt::AlignHCenter | Qt::AlignTop,
+                                      QStringLiteral("%1s").arg(formatAxisValue(xv)));
+                }
+                const double next = xv + xStep;
+                if (!(next > xv))
+                    break;
+                xv = next;
+            }
         }
     }
 

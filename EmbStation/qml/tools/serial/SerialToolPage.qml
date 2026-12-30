@@ -24,6 +24,37 @@ Page {
     property string actionMessage: ""
     property bool actionIsError: false
     property string selectedLogText: ""
+    property int multiSelAnchor: -1
+    property int multiSelEnd: -1
+    property bool multiSelActive: false
+    property int selClearTick: 0
+    readonly property int multiSelMin: (multiSelActive && multiSelAnchor >= 0 && multiSelEnd >= 0)
+                                       ? Math.min(multiSelAnchor, multiSelEnd) : -1
+    readonly property int multiSelMax: (multiSelActive && multiSelAnchor >= 0 && multiSelEnd >= 0)
+                                       ? Math.max(multiSelAnchor, multiSelEnd) : -1
+    readonly property int multiSelCount: (multiSelActive && multiSelMin >= 0)
+                                         ? (multiSelMax - multiSelMin + 1) : 0
+
+    function clearMultiSelection() {
+        multiSelActive = false
+        multiSelAnchor = -1
+        multiSelEnd = -1
+        selClearTick += 1
+    }
+
+    function copyMultiSelection() {
+        if (!multiSelActive || multiSelMin < 0 || !logModel || !serialapp)
+            return false
+        var text = logModel.copyRangeText(multiSelMin, multiSelMax, false)
+        var count = multiSelCount
+        clearMultiSelection()
+        if (text && text.length > 0) {
+            serialapp.copyToClipboard(text)
+            setToast("Copied " + count + (count === 1 ? " line" : " lines"), false)
+            return true
+        }
+        return false
+    }
     property var sendHistory: []
     property int historyIndex: -1
     property string historyDraft: ""
@@ -60,6 +91,19 @@ Page {
             searchField.forceActiveFocus()
             searchField.selectAll()
         }
+    }
+
+    Shortcut {
+        sequence: StandardKey.Copy
+        enabled: serialPage.visible && serialPage.multiSelActive
+                 && !searchField.activeFocus && !sendArea.activeFocus
+        onActivated: serialPage.copyMultiSelection()
+    }
+
+    Shortcut {
+        sequence: "Escape"
+        enabled: serialPage.visible && serialPage.multiSelActive
+        onActivated: serialPage.clearMultiSelection()
     }
 
     Settings {
@@ -491,6 +535,21 @@ Page {
         function onCountChanged() {
             if (serialPage.visible && autoScrollLog && logModel && !logModel.paused && logModel.count > 0)
                 Qt.callLater(scrollToBottom)
+        }
+        function onModelReset() {
+            serialPage.clearMultiSelection()
+        }
+        function onRowsRemoved(parent, first, last) {
+            if (!serialPage.multiSelActive || first !== 0) return
+            var removed = last - first + 1
+            serialPage.multiSelAnchor -= removed
+            serialPage.multiSelEnd -= removed
+            if (serialPage.multiSelAnchor < 0 && serialPage.multiSelEnd < 0) {
+                serialPage.clearMultiSelection()
+            } else {
+                serialPage.multiSelAnchor = Math.max(0, serialPage.multiSelAnchor)
+                serialPage.multiSelEnd = Math.max(0, serialPage.multiSelEnd)
+            }
         }
         function onSearchNavigated() {
             if (logModel && logModel.currentHitRow >= 0) {
@@ -1646,6 +1705,105 @@ Page {
                             policy: ScrollBar.AsNeeded
                         }
 
+                        Timer {
+                            id: edgeScrollTimer
+                            interval: 35
+                            repeat: true
+                            property int dir: 0
+                            onTriggered: {
+                                if (!rowSelectHandler.active || !rowSelectHandler.dragSelecting || dir === 0) {
+                                    stop()
+                                    return
+                                }
+                                var minY = logListView.originY
+                                var maxY = minY + Math.max(0, logListView.contentHeight - logListView.height)
+                                var nextY = Math.max(minY, Math.min(maxY, logListView.contentY + dir * 20))
+                                programmaticScroll = true
+                                logListView.contentY = nextY
+                                lastLogContentY = nextY
+                                programmaticScroll = false
+                                var probeY = dir < 0 ? 4 : Math.max(4, logListView.height - 6)
+                                var row = logListView.indexAt(16, probeY + logListView.contentY)
+                                if (row >= 0)
+                                    serialPage.multiSelEnd = row
+                            }
+                        }
+
+                        // Passive pointer observer: keeps single-row char selection intact while smoothly
+                        // switching to multi-line row selection on vertical cross-row drag or Shift+Click
+                        PointHandler {
+                            id: rowSelectHandler
+                            acceptedButtons: Qt.LeftButton
+                            target: null
+                            property int pressRow: -1
+                            property bool dragSelecting: false
+
+                            onActiveChanged: {
+                                if (active) {
+                                    if (point.position.x > logListView.width - 14) {
+                                        pressRow = -1
+                                        dragSelecting = false
+                                        return
+                                    }
+                                    var hitX = Math.max(8, Math.min(logListView.width - 18, point.position.x))
+                                    var row = logListView.indexAt(hitX, point.position.y + logListView.contentY)
+                                    if (row < 0) {
+                                        pressRow = -1
+                                        dragSelecting = false
+                                        return
+                                    }
+                                    var shiftDown = (typeof windowAppearance !== "undefined" && windowAppearance)
+                                                    ? windowAppearance.isShiftPressed() : false
+                                    if (shiftDown && serialPage.multiSelAnchor >= 0) {
+                                        serialPage.multiSelEnd = row
+                                        serialPage.multiSelActive = true
+                                        pressRow = serialPage.multiSelAnchor
+                                        dragSelecting = true
+                                        serialPage.selectedLogText = ""
+                                        serialPage.selClearTick += 1
+                                        autoScrollLog = false
+                                    } else {
+                                        pressRow = row
+                                        dragSelecting = false
+                                        serialPage.multiSelActive = false
+                                        serialPage.multiSelAnchor = row
+                                        serialPage.multiSelEnd = row
+                                    }
+                                } else {
+                                    dragSelecting = false
+                                    pressRow = -1
+                                    edgeScrollTimer.stop()
+                                }
+                            }
+
+                            onPointChanged: {
+                                if (!active || pressRow < 0)
+                                    return
+                                var py = point.position.y
+                                var clampedY = Math.max(2, Math.min(logListView.height - 2, py))
+                                var hitX = Math.max(8, Math.min(logListView.width - 18, point.position.x))
+                                var row = logListView.indexAt(hitX, clampedY + logListView.contentY)
+                                if (row >= 0 && (dragSelecting || row !== pressRow)) {
+                                    if (!dragSelecting) {
+                                        dragSelecting = true
+                                        serialPage.multiSelActive = true
+                                        serialPage.multiSelAnchor = pressRow
+                                        serialPage.selectedLogText = ""
+                                        serialPage.selClearTick += 1
+                                        autoScrollLog = false
+                                    }
+                                    serialPage.multiSelEnd = row
+                                }
+                                if (dragSelecting && (py < 16 || py > logListView.height - 16)) {
+                                    edgeScrollTimer.dir = py < 16 ? -1 : 1
+                                    if (!edgeScrollTimer.running)
+                                        edgeScrollTimer.start()
+                                } else {
+                                    edgeScrollTimer.stop()
+                                }
+                            }
+                        }
+
                         // Deterministic wheel scrolling (both up & down) with immediate auto-scroll unlock
                         WheelHandler {
                             target: null
@@ -1686,14 +1844,28 @@ Page {
                         }
 
                         delegate: Rectangle {
+                            readonly property bool isMultiSelected: serialPage.multiSelActive
+                                                                    && index >= serialPage.multiSelMin
+                                                                    && index <= serialPage.multiSelMax
                             width: logListView.width - 4
                             height: Math.max(AppleTheme.logFontSize + 2, lineRow.implicitHeight)
                             radius: 2
-                            color: model.isCurrentHit
-                                   ? AppleTheme.searchCurrentBg
-                                   : (model.isSearchHit
-                                      ? AppleTheme.searchHitBg
-                                      : (rMouse.containsMouse ? AppleTheme.surfaceHover : "transparent"))
+                            color: isMultiSelected
+                                   ? AppleTheme.accentTint
+                                   : (model.isCurrentHit
+                                      ? AppleTheme.searchCurrentBg
+                                      : (model.isSearchHit
+                                         ? AppleTheme.searchHitBg
+                                         : (rMouse.containsMouse ? AppleTheme.surfaceHover : "transparent")))
+
+                            Rectangle {
+                                visible: isMultiSelected
+                                anchors.left: parent.left
+                                anchors.top: parent.top
+                                anchors.bottom: parent.bottom
+                                width: 2
+                                color: AppleTheme.accent
+                            }
 
                             MouseArea {
                                 id: rMouse
@@ -1702,6 +1874,10 @@ Page {
                                 acceptedButtons: Qt.LeftButton | Qt.RightButton
                                 onPressed: function(mouse) {
                                     if (mouse.button === Qt.RightButton) {
+                                        if (serialPage.multiSelActive) {
+                                            serialPage.copyMultiSelection()
+                                            return
+                                        }
                                         var sel = serialPage.selectedLogText
                                         if (sel && sel.length > 0) {
                                             serialapp.copyToClipboard(sel)
@@ -1790,13 +1966,25 @@ Page {
                                     color: model.tag === "ERR" ? AppleTheme.danger : AppleTheme.textPrimary
                                     wrapMode: TextEdit.WrapAnywhere
 
+                                    readonly property int clearTick: serialPage.selClearTick
+                                    onClearTickChanged: if (selectedText.length > 0) deselect()
+
                                     onSelectedTextChanged: {
+                                        if (serialPage.multiSelActive) {
+                                            if (selectedText.length > 0) deselect()
+                                            return
+                                        }
                                         if (selectedText && selectedText.length > 0)
                                             serialPage.selectedLogText = selectedText
                                     }
 
                                     Keys.onPressed: function(event) {
                                         if ((event.modifiers & Qt.ControlModifier) && event.key === Qt.Key_C) {
+                                            if (serialPage.multiSelActive) {
+                                                serialPage.copyMultiSelection()
+                                                event.accepted = true
+                                                return
+                                            }
                                             var sel = serialRowText.selectedText || serialPage.selectedLogText
                                             if (sel && sel.length > 0 && serialapp) {
                                                 serialapp.copyToClipboard(sel)
@@ -1805,6 +1993,9 @@ Page {
                                                 setToast("Copied selection", false)
                                                 event.accepted = true
                                             }
+                                        } else if (event.key === Qt.Key_Escape && serialPage.multiSelActive) {
+                                            serialPage.clearMultiSelection()
+                                            event.accepted = true
                                         }
                                     }
 
@@ -1812,6 +2003,7 @@ Page {
                                         acceptedButtons: Qt.LeftButton
                                         onDoubleTapped: {
                                             if (serialapp) {
+                                                serialPage.clearMultiSelection()
                                                 serialapp.copyToClipboard(model.formattedLine)
                                                 serialRowText.deselect()
                                                 serialPage.selectedLogText = ""
@@ -1824,6 +2016,10 @@ Page {
                                         acceptedButtons: Qt.RightButton
                                         onTapped: {
                                             if (!serialapp) return
+                                            if (serialPage.multiSelActive) {
+                                                serialPage.copyMultiSelection()
+                                                return
+                                            }
                                             var sel = serialRowText.selectedText || serialPage.selectedLogText
                                             if (sel && sel.length > 0) {
                                                 serialapp.copyToClipboard(sel)
@@ -1853,6 +2049,60 @@ Page {
                             font.family: AppleTheme.fontSans
                             font.pixelSize: 13
                             color: waitingReconnect ? AppleTheme.warning : AppleTheme.textTertiary
+                        }
+                    }
+
+                    // Floating multi-line selection pill
+                    Rectangle {
+                        visible: serialPage.multiSelActive && serialPage.multiSelCount > 0
+                        anchors.top: parent.top
+                        anchors.right: parent.right
+                        anchors.topMargin: 8
+                        anchors.rightMargin: 16
+                        implicitWidth: selPillRow.implicitWidth + 16
+                        height: 24
+                        radius: 12
+                        color: AppleTheme.cardBg
+                        border.width: 1
+                        border.color: AppleTheme.accent
+
+                        RowLayout {
+                            id: selPillRow
+                            anchors.centerIn: parent
+                            spacing: 6
+
+                            Label {
+                                text: serialPage.multiSelCount + (serialPage.multiSelCount === 1 ? qsTr(" line") : qsTr(" lines"))
+                                font.family: AppleTheme.fontMono
+                                font.pixelSize: 10
+                                font.bold: true
+                                color: AppleTheme.accent
+                            }
+                            Label {
+                                text: qsTr("Copy")
+                                font.pixelSize: 10
+                                font.bold: true
+                                color: copySelMouse.containsMouse ? AppleTheme.accent : AppleTheme.textPrimary
+                                MouseArea {
+                                    id: copySelMouse
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: serialPage.copyMultiSelection()
+                                }
+                            }
+                            Label {
+                                text: "×"
+                                font.pixelSize: 12
+                                color: clearSelMouse.containsMouse ? AppleTheme.textPrimary : AppleTheme.textTertiary
+                                MouseArea {
+                                    id: clearSelMouse
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: serialPage.clearMultiSelection()
+                                }
+                            }
                         }
                     }
 

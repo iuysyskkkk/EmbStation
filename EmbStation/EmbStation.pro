@@ -1,7 +1,7 @@
 QT += quick quickcontrols2 bluetooth serialport network
 
 TARGET = EmbStation
-VERSION = 4.11.1
+VERSION = 4.12.0
 QMAKE_TARGET_PRODUCT = EmbStation
 QMAKE_TARGET_DESCRIPTION = EmbStation Embedded Workstation
 CONFIG += c++17
@@ -12,7 +12,7 @@ lessThan(QT_MAJOR_VERSION, 6) {
 
 DEFINES += QT_DEPRECATED_WARNINGS
 
-win32: LIBS += -ldwmapi -luser32 -lcomdlg32 -lole32 -lshell32 -luuid -lsetupapi -ladvapi32
+win32: LIBS += -ldwmapi -luser32 -lcomdlg32 -lole32 -lshell32 -luuid -lsetupapi -ladvapi32 -lwtsapi32
 win32-msvc*: LIBS += -lruntimeobject
 
 INCLUDEPATH += $$PWD/src $$PWD/../sdk

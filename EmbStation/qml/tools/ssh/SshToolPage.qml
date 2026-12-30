@@ -20,11 +20,44 @@ Page {
     property string actionMessage: ""
     property bool actionIsError: false
     property string selectedTerminalText: ""
+    property int multiSelAnchor: -1
+    property int multiSelEnd: -1
+    property bool multiSelActive: false
+    property int selClearTick: 0
+    readonly property int multiSelMin: (multiSelActive && multiSelAnchor >= 0 && multiSelEnd >= 0)
+                                       ? Math.min(multiSelAnchor, multiSelEnd) : -1
+    readonly property int multiSelMax: (multiSelActive && multiSelAnchor >= 0 && multiSelEnd >= 0)
+                                       ? Math.max(multiSelAnchor, multiSelEnd) : -1
+    readonly property int multiSelCount: (multiSelActive && multiSelMin >= 0)
+                                         ? (multiSelMax - multiSelMin + 1) : 0
     property bool showSshPassword: false
     property bool sftpDrawerOpen: false
     property real sftpDrawerWidth: 292
     property bool cursorBlinkOn: true
     property string editingSessionId: ""
+
+    function clearMultiSelection() {
+        multiSelActive = false
+        multiSelAnchor = -1
+        multiSelEnd = -1
+        selClearTick += 1
+    }
+
+    function copyMultiSelection() {
+        if (!multiSelActive || multiSelMin < 0 || !logModel || !sshapp)
+            return false
+        var text = logModel.copyRangeText(multiSelMin, multiSelMax, true)
+        var count = multiSelCount
+        clearMultiSelection()
+        if (text && text.length > 0) {
+            sshapp.copyToClipboard(text)
+            setToast("Copied " + count + (count === 1 ? " line" : " lines"), false)
+            focusTerminal()
+            return true
+        }
+        focusTerminal()
+        return false
+    }
 
     Shortcut {
         sequence: StandardKey.Find
@@ -32,6 +65,22 @@ Page {
         onActivated: {
             searchField.forceActiveFocus()
             searchField.selectAll()
+        }
+    }
+
+    Shortcut {
+        sequence: StandardKey.Copy
+        enabled: sshPage.visible && sshPage.multiSelActive
+                 && !searchField.activeFocus && !terminalKeySink.activeFocus
+        onActivated: sshPage.copyMultiSelection()
+    }
+
+    Shortcut {
+        sequence: "Escape"
+        enabled: sshPage.visible && sshPage.multiSelActive && !terminalKeySink.activeFocus
+        onActivated: {
+            sshPage.clearMultiSelection()
+            focusTerminal()
         }
     }
 
@@ -82,7 +131,7 @@ Page {
         id: cursorBlinkTimer
         interval: 530
         repeat: true
-        running: sshPage.visible && connected && terminalKeySink.activeFocus
+        running: sshPage.visible && connected && terminalKeySink.activeFocus && Qt.application.state === Qt.ApplicationActive
         onTriggered: cursorBlinkOn = !cursorBlinkOn
         onRunningChanged: cursorBlinkOn = true
     }
@@ -154,13 +203,20 @@ Page {
             searchField.selectAll()
             return true
         }
-        // Ctrl+C with active text selection copies selection instead of sending SIGINT
+        // Ctrl+C with active multi-line or single-line selection copies instead of sending SIGINT
         if ((mods & Qt.ControlModifier) && !(mods & Qt.ShiftModifier) && !(mods & Qt.AltModifier)
-            && key === Qt.Key_C && sshPage.selectedTerminalText !== "") {
-            sshapp.copyToClipboard(sshPage.selectedTerminalText)
-            sshPage.selectedTerminalText = ""
-            setToast("Copied selection", false)
-            return true
+            && key === Qt.Key_C) {
+            if (sshPage.multiSelActive) {
+                sshPage.copyMultiSelection()
+                return true
+            }
+            if (sshPage.selectedTerminalText !== "") {
+                sshapp.copyToClipboard(sshPage.selectedTerminalText)
+                sshPage.selectedTerminalText = ""
+                sshPage.selClearTick += 1
+                setToast("Copied selection", false)
+                return true
+            }
         }
         // Standard Ctrl+A..Z control characters (Ctrl+C, Ctrl+D, Ctrl+L, Ctrl+Z, Ctrl+R, etc.)
         if ((mods & Qt.ControlModifier) && !(mods & Qt.AltModifier) && key >= Qt.Key_A && key <= Qt.Key_Z) {
@@ -184,6 +240,10 @@ Page {
             return true
         }
         if (key === Qt.Key_Escape) {
+            if (sshPage.multiSelActive) {
+                sshPage.clearMultiSelection()
+                return true
+            }
             sshapp.sendControlChar(27)
             return true
         }
@@ -400,6 +460,21 @@ Page {
         function onCountChanged() {
             if (sshPage.visible && autoScrollLog && logModel && !logModel.paused && logModel.count > 0)
                 Qt.callLater(scrollToBottom)
+        }
+        function onModelReset() {
+            sshPage.clearMultiSelection()
+        }
+        function onRowsRemoved(parent, first, last) {
+            if (!sshPage.multiSelActive || first !== 0) return
+            var removed = last - first + 1
+            sshPage.multiSelAnchor -= removed
+            sshPage.multiSelEnd -= removed
+            if (sshPage.multiSelAnchor < 0 && sshPage.multiSelEnd < 0) {
+                sshPage.clearMultiSelection()
+            } else {
+                sshPage.multiSelAnchor = Math.max(0, sshPage.multiSelAnchor)
+                sshPage.multiSelEnd = Math.max(0, sshPage.multiSelEnd)
+            }
         }
         function onSearchNavigated() {
             if (logModel && logModel.currentHitRow >= 0) {
@@ -1414,6 +1489,103 @@ Page {
                             onWidthChanged: ptyResizeTimer.restart()
                             onHeightChanged: ptyResizeTimer.restart()
 
+                            Timer {
+                                id: sshEdgeScrollTimer
+                                interval: 35
+                                repeat: true
+                                property int dir: 0
+                                onTriggered: {
+                                    if (!sshRowSelectHandler.active || !sshRowSelectHandler.dragSelecting || dir === 0) {
+                                        stop()
+                                        return
+                                    }
+                                    var minY = logListView.originY
+                                    var maxY = minY + Math.max(0, logListView.contentHeight - logListView.height)
+                                    var nextY = Math.max(minY, Math.min(maxY, logListView.contentY + dir * 20))
+                                    programmaticScroll = true
+                                    logListView.contentY = nextY
+                                    lastLogContentY = nextY
+                                    programmaticScroll = false
+                                    var probeY = dir < 0 ? 4 : Math.max(4, logListView.height - 6)
+                                    var row = logListView.indexAt(16, probeY + logListView.contentY)
+                                    if (row >= 0)
+                                        sshPage.multiSelEnd = row
+                                }
+                            }
+
+                            PointHandler {
+                                id: sshRowSelectHandler
+                                acceptedButtons: Qt.LeftButton
+                                target: null
+                                property int pressRow: -1
+                                property bool dragSelecting: false
+
+                                onActiveChanged: {
+                                    if (active) {
+                                        if (point.position.x > logListView.width - 14) {
+                                            pressRow = -1
+                                            dragSelecting = false
+                                            return
+                                        }
+                                        var hitX = Math.max(8, Math.min(logListView.width - 18, point.position.x))
+                                        var row = logListView.indexAt(hitX, point.position.y + logListView.contentY)
+                                        if (row < 0) {
+                                            pressRow = -1
+                                            dragSelecting = false
+                                            return
+                                        }
+                                        var shiftDown = (typeof windowAppearance !== "undefined" && windowAppearance)
+                                                        ? windowAppearance.isShiftPressed() : false
+                                        if (shiftDown && sshPage.multiSelAnchor >= 0) {
+                                            sshPage.multiSelEnd = row
+                                            sshPage.multiSelActive = true
+                                            pressRow = sshPage.multiSelAnchor
+                                            dragSelecting = true
+                                            sshPage.selectedTerminalText = ""
+                                            sshPage.selClearTick += 1
+                                            autoScrollLog = false
+                                        } else {
+                                            pressRow = row
+                                            dragSelecting = false
+                                            sshPage.multiSelActive = false
+                                            sshPage.multiSelAnchor = row
+                                            sshPage.multiSelEnd = row
+                                        }
+                                    } else {
+                                        dragSelecting = false
+                                        pressRow = -1
+                                        sshEdgeScrollTimer.stop()
+                                    }
+                                }
+
+                                onPointChanged: {
+                                    if (!active || pressRow < 0)
+                                        return
+                                    var py = point.position.y
+                                    var clampedY = Math.max(2, Math.min(logListView.height - 2, py))
+                                    var hitX = Math.max(8, Math.min(logListView.width - 18, point.position.x))
+                                    var row = logListView.indexAt(hitX, clampedY + logListView.contentY)
+                                    if (row >= 0 && (dragSelecting || row !== pressRow)) {
+                                        if (!dragSelecting) {
+                                            dragSelecting = true
+                                            sshPage.multiSelActive = true
+                                            sshPage.multiSelAnchor = pressRow
+                                            sshPage.selectedTerminalText = ""
+                                            sshPage.selClearTick += 1
+                                            autoScrollLog = false
+                                        }
+                                        sshPage.multiSelEnd = row
+                                    }
+                                    if (dragSelecting && (py < 16 || py > logListView.height - 16)) {
+                                        sshEdgeScrollTimer.dir = py < 16 ? -1 : 1
+                                        if (!sshEdgeScrollTimer.running)
+                                            sshEdgeScrollTimer.start()
+                                    } else {
+                                        sshEdgeScrollTimer.stop()
+                                    }
+                                }
+                            }
+
                             // Deterministic wheel scrolling (both up & down) with immediate auto-scroll unlock
                             WheelHandler {
                                 target: null
@@ -1458,14 +1630,28 @@ Page {
                                                                            && model.tag === "RX"
                                                                            && connected
                                                                            && terminalKeySink.activeFocus
+                                readonly property bool isMultiSelected: sshPage.multiSelActive
+                                                                        && index >= sshPage.multiSelMin
+                                                                        && index <= sshPage.multiSelMax
                                 width: logListView.width - 4
                                 height: Math.max(AppleTheme.logFontSize + 2, lineRow.implicitHeight)
                                 radius: 2
-                                color: model.isCurrentHit
-                                       ? AppleTheme.searchCurrentBg
-                                       : (model.isSearchHit
-                                          ? AppleTheme.searchHitBg
-                                          : (rMouse.containsMouse ? AppleTheme.surfaceHover : "transparent"))
+                                color: isMultiSelected
+                                       ? AppleTheme.accentTint
+                                       : (model.isCurrentHit
+                                          ? AppleTheme.searchCurrentBg
+                                          : (model.isSearchHit
+                                             ? AppleTheme.searchHitBg
+                                             : (rMouse.containsMouse ? AppleTheme.surfaceHover : "transparent")))
+
+                                Rectangle {
+                                    visible: isMultiSelected
+                                    anchors.left: parent.left
+                                    anchors.top: parent.top
+                                    anchors.bottom: parent.bottom
+                                    width: 2
+                                    color: AppleTheme.accent
+                                }
 
                                 MouseArea {
                                     id: rMouse
@@ -1475,9 +1661,14 @@ Page {
                                     cursorShape: connected ? Qt.IBeamCursor : Qt.ArrowCursor
                                     onPressed: function(mouse) {
                                         if (mouse.button === Qt.RightButton) {
+                                            if (sshPage.multiSelActive) {
+                                                sshPage.copyMultiSelection()
+                                                return
+                                            }
                                             if (sshPage.selectedTerminalText !== "" && sshapp) {
                                                 sshapp.copyToClipboard(sshPage.selectedTerminalText)
                                                 sshPage.selectedTerminalText = ""
+                                                sshPage.selClearTick += 1
                                                 setToast("Copied selection", false)
                                             } else if (connected) {
                                                 pasteClipboardToTerminal()
@@ -1490,6 +1681,7 @@ Page {
                                     }
                                     onDoubleClicked: {
                                         if (sshapp) {
+                                            sshPage.clearMultiSelection()
                                             sshapp.copyToClipboard(model.displayText || model.formattedLine)
                                             setToast("Copied line", false)
                                         }
@@ -1567,13 +1759,25 @@ Page {
                                             color: "#BF5AF2"
                                         }
 
+                                        readonly property int clearTick: sshPage.selClearTick
+                                        onClearTickChanged: if (selectedText.length > 0) deselect()
+
                                         onSelectedTextChanged: {
+                                            if (sshPage.multiSelActive) {
+                                                if (selectedText.length > 0) deselect()
+                                                return
+                                            }
                                             if (selectedText && selectedText.length > 0)
                                                 sshPage.selectedTerminalText = selectedText
                                         }
 
                                         Keys.onPressed: function(event) {
                                             if ((event.modifiers & Qt.ControlModifier) && event.key === Qt.Key_C) {
+                                                if (sshPage.multiSelActive) {
+                                                    sshPage.copyMultiSelection()
+                                                    event.accepted = true
+                                                    return
+                                                }
                                                 var sel = rowText.selectedText || sshPage.selectedTerminalText
                                                 if (sel && sel.length > 0 && sshapp) {
                                                     sshapp.copyToClipboard(sel)
@@ -1585,6 +1789,12 @@ Page {
                                                     return
                                                 }
                                             }
+                                            if (event.key === Qt.Key_Escape && sshPage.multiSelActive) {
+                                                sshPage.clearMultiSelection()
+                                                terminalKeySink.forceActiveFocus()
+                                                event.accepted = true
+                                                return
+                                            }
                                             if (connected) {
                                                 terminalKeySink.forceActiveFocus()
                                                 if (forwardDirectTerminalKey(event))
@@ -1595,13 +1805,14 @@ Page {
                                         TapHandler {
                                             acceptedButtons: Qt.LeftButton
                                             onTapped: {
-                                                if (rowText.selectedText.length === 0) {
+                                                if (rowText.selectedText.length === 0 && !sshPage.multiSelActive) {
                                                     sshPage.selectedTerminalText = ""
                                                     terminalKeySink.forceActiveFocus()
                                                 }
                                             }
                                             onDoubleTapped: {
                                                 if (sshapp) {
+                                                    sshPage.clearMultiSelection()
                                                     sshapp.copyToClipboard(model.displayText || model.formattedLine)
                                                     rowText.deselect()
                                                     sshPage.selectedTerminalText = ""
@@ -1614,6 +1825,10 @@ Page {
                                         TapHandler {
                                             acceptedButtons: Qt.RightButton
                                             onTapped: {
+                                                if (sshPage.multiSelActive) {
+                                                    sshPage.copyMultiSelection()
+                                                    return
+                                                }
                                                 var sel = rowText.selectedText || sshPage.selectedTerminalText
                                                 if (sel && sel.length > 0 && sshapp) {
                                                     sshapp.copyToClipboard(sel)
@@ -1675,6 +1890,63 @@ Page {
                                 anchors.fill: parent
                                 cursorShape: Qt.PointingHandCursor
                                 onClicked: terminalKeySink.forceActiveFocus()
+                            }
+                        }
+
+                        // Floating multi-line selection pill (positioned below focus indicator)
+                        Rectangle {
+                            visible: sshPage.multiSelActive && sshPage.multiSelCount > 0
+                            anchors.top: parent.top
+                            anchors.right: parent.right
+                            anchors.topMargin: connected ? 30 : 8
+                            anchors.rightMargin: 12
+                            implicitWidth: sshSelPillRow.implicitWidth + 16
+                            height: 24
+                            radius: 12
+                            color: AppleTheme.cardBg
+                            border.width: 1
+                            border.color: AppleTheme.accent
+
+                            RowLayout {
+                                id: sshSelPillRow
+                                anchors.centerIn: parent
+                                spacing: 6
+
+                                Label {
+                                    text: sshPage.multiSelCount + (sshPage.multiSelCount === 1 ? qsTr(" line") : qsTr(" lines"))
+                                    font.family: AppleTheme.fontMono
+                                    font.pixelSize: 10
+                                    font.bold: true
+                                    color: AppleTheme.accent
+                                }
+                                Label {
+                                    text: qsTr("Copy")
+                                    font.pixelSize: 10
+                                    font.bold: true
+                                    color: sshCopySelMouse.containsMouse ? AppleTheme.accent : AppleTheme.textPrimary
+                                    MouseArea {
+                                        id: sshCopySelMouse
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: sshPage.copyMultiSelection()
+                                    }
+                                }
+                                Label {
+                                    text: "×"
+                                    font.pixelSize: 12
+                                    color: sshClearSelMouse.containsMouse ? AppleTheme.textPrimary : AppleTheme.textTertiary
+                                    MouseArea {
+                                        id: sshClearSelMouse
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: {
+                                            sshPage.clearMultiSelection()
+                                            focusTerminal()
+                                        }
+                                    }
+                                }
                             }
                         }
 

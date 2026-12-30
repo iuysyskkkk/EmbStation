@@ -121,6 +121,7 @@ public:
     Q_INVOKABLE void nextSearchHit();
     Q_INVOKABLE void prevSearchHit();
     Q_INVOKABLE QString formattedLineAt(int row) const;
+    Q_INVOKABLE QString copyRangeText(int startRow, int endRow, bool plainDisplayOnly = false) const;
     Q_INVOKABLE QString allVisibleText(int maxLines = 2000) const;
 
     QVector<SerialLogEntry> snapshotEntries() const;

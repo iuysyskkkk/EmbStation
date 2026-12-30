@@ -816,9 +816,15 @@ Page {
         }
     }
 
+    onVisibleChanged: {
+        if (!visible && protocolSpecPopup.opened)
+            protocolSpecPopup.close()
+    }
+
     // ── Protocol Reference Modal (C Firmware Snippets) ────────
     Popup {
         id: protocolSpecPopup
+        popupType: Popup.Item
         anchors.centerIn: parent
         width: 560
         modal: true

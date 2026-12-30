@@ -4,6 +4,7 @@
 #include <QMetaObject>
 #include <QPointer>
 #include <atomic>
+#include <memory>
 #include <mutex>
 #include <thread>
 
@@ -119,6 +120,22 @@ struct ScopedLinkRoMta {
     }
 };
 
+struct SharedLinkWaitState {
+    HANDLE event = nullptr;
+    std::atomic<AsyncStatus> status{ AsyncStatus::Started };
+
+    SharedLinkWaitState()
+        : event(CreateEventW(nullptr, TRUE, FALSE, nullptr))
+    {}
+    ~SharedLinkWaitState()
+    {
+        if (event) {
+            CloseHandle(event);
+            event = nullptr;
+        }
+    }
+};
+
 template <typename TResult, typename TOut>
 bool awaitLinkAsyncOp(IAsyncOperation<TResult> *op,
                       TOut *outResult,
@@ -127,18 +144,16 @@ bool awaitLinkAsyncOp(IAsyncOperation<TResult> *op,
 {
     if (!op)
         return false;
-    ScopedLinkEvent done;
-    if (!done.handle)
+    auto state = std::make_shared<SharedLinkWaitState>();
+    if (!state->event)
         return false;
 
-    std::atomic<AsyncStatus> finalStatus{ AsyncStatus::Started };
-    HANDLE evtHandle = done.handle;
     auto cb = Callback<Implements<RuntimeClassFlags<ClassicCom>,
                                   IAsyncOperationCompletedHandler<TResult>,
                                   FtmBase>>(
-        [evtHandle, &finalStatus](IAsyncOperation<TResult> *, AsyncStatus status) -> HRESULT {
-            finalStatus.store(status);
-            SetEvent(evtHandle);
+        [state](IAsyncOperation<TResult> *, AsyncStatus status) -> HRESULT {
+            state->status.store(status);
+            SetEvent(state->event);
             return S_OK;
         });
 
@@ -148,7 +163,7 @@ bool awaitLinkAsyncOp(IAsyncOperation<TResult> *op,
         return false;
     }
 
-    const DWORD waitRes = WaitForSingleObject(done.handle, timeoutMs);
+    const DWORD waitRes = WaitForSingleObject(state->event, timeoutMs);
     if (waitRes != WAIT_OBJECT_0) {
         ComPtr<IAsyncInfo> asyncInfo;
         if (SUCCEEDED(op->QueryInterface(IID_PPV_ARGS(&asyncInfo))) && asyncInfo)
@@ -157,7 +172,7 @@ bool awaitLinkAsyncOp(IAsyncOperation<TResult> *op,
         return false;
     }
 
-    if (finalStatus.load() != AsyncStatus::Completed) {
+    if (state->status.load() != AsyncStatus::Completed) {
         ComPtr<IAsyncInfo> asyncInfo;
         HRESULT errHr = E_FAIL;
         if (SUCCEEDED(op->QueryInterface(IID_PPV_ARGS(&asyncInfo))) && asyncInfo)

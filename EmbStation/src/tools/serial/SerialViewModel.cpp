@@ -2,7 +2,9 @@
 #include "core/ClipboardHelper.h"
 #include "core/ExportService.h"
 #include "core/ProtocolUtils.h"
+#include "core/WindowAppearanceHelper.h"
 
+#include <QCoreApplication>
 #include <QDateTime>
 #include <QDesktopServices>
 #include <QDir>
@@ -16,6 +18,7 @@
 #include <QSerialPortInfo>
 #include <QSettings>
 #include <QStandardPaths>
+#include <QThreadPool>
 #include <QUrl>
 
 namespace {
@@ -65,9 +68,17 @@ SerialViewModel::SerialViewModel(ExportService *exportService,
     connect(&m_rateTimer, &QTimer::timeout, this, &SerialViewModel::onRateTick);
     m_rateTimer.start();
 
-    m_hotplugTimer.setInterval(3000);
+    m_hotplugTimer.setInterval(2000);
     connect(&m_hotplugTimer, &QTimer::timeout, this, &SerialViewModel::onHotplugTick);
-    m_hotplugTimer.start();
+    connect(this, &SerialViewModel::connectedChanged, this, &SerialViewModel::updateHotplugInterval);
+    connect(this, &SerialViewModel::connectionStateChanged, this, &SerialViewModel::updateHotplugInterval);
+    QTimer::singleShot(0, this, [this]() {
+        if (auto *helper = WindowAppearanceHelper::activeInstance()) {
+            connect(helper, &WindowAppearanceHelper::deviceTopologyChanged,
+                    this, &SerialViewModel::onHotplugTick);
+        }
+        updateHotplugInterval();
+    });
 
     m_reconnectDelayTimer.setSingleShot(true);
     connect(&m_reconnectDelayTimer, &QTimer::timeout, this, &SerialViewModel::onReconnectDelayTimeout);
@@ -132,8 +143,10 @@ void SerialViewModel::refreshPortsAsync(bool triggerHotplugChecks)
     if (m_portScanRunning.exchange(true))
         return;
 
+    // Run on reusable global QThreadPool instead of spawning/destroying OS threads per poll,
+    // and dispatch completion via QCoreApplication so QPointer is only dereferenced on the GUI thread.
     QPointer<SerialViewModel> guard(this);
-    QThread *worker = QThread::create([guard, triggerHotplugChecks]() {
+    QThreadPool::globalInstance()->start([guard, triggerHotplugChecks]() {
         QStringList nextPorts;
         QStringList nextDisplay;
         QHash<QString, QString> nextHints;
@@ -161,20 +174,18 @@ void SerialViewModel::refreshPortsAsync(bool triggerHotplugChecks)
             nextDescriptions.insert(portInfo.portName.toUpper(), desc);
         }
 
-        if (!guard)
-            return;
-        QMetaObject::invokeMethod(
-            guard.data(),
-            [guard, nextPorts, nextDisplay, nextHints, nextDescriptions, triggerHotplugChecks]() {
-                if (!guard)
-                    return;
-                guard->m_portScanRunning.store(false);
-                guard->applyEnumeratedPorts(nextPorts, nextDisplay, nextHints, nextDescriptions, triggerHotplugChecks);
-            },
-            Qt::QueuedConnection);
+        if (auto *app = QCoreApplication::instance()) {
+            QMetaObject::invokeMethod(
+                app,
+                [guard, nextPorts, nextDisplay, nextHints, nextDescriptions, triggerHotplugChecks]() {
+                    if (!guard)
+                        return;
+                    guard->m_portScanRunning.store(false);
+                    guard->applyEnumeratedPorts(nextPorts, nextDisplay, nextHints, nextDescriptions, triggerHotplugChecks);
+                },
+                Qt::QueuedConnection);
+        }
     });
-    connect(worker, &QThread::finished, worker, &QObject::deleteLater);
-    worker->start();
 }
 
 void SerialViewModel::applyEnumeratedPorts(const QStringList &nextPorts,
@@ -223,10 +234,17 @@ void SerialViewModel::applyEnumeratedPorts(const QStringList &nextPorts,
 
 void SerialViewModel::updateHotplugInterval()
 {
+    // Only run periodic fallback polling while actively monitoring a live/reconnecting COM port;
+    // when idle (or in RTT mode), stop the timer completely and rely on Win32 WM_DEVICECHANGE!
     const bool activeComWatch = (!m_rttActive && (m_connected || m_waitingReconnect));
-    const int targetMs = activeComWatch ? 1000 : 3000;
-    if (m_hotplugTimer.interval() != targetMs)
-        m_hotplugTimer.setInterval(targetMs);
+    if (activeComWatch) {
+        if (m_hotplugTimer.interval() != 2000)
+            m_hotplugTimer.setInterval(2000);
+        if (!m_hotplugTimer.isActive())
+            m_hotplugTimer.start();
+    } else if (m_hotplugTimer.isActive()) {
+        m_hotplugTimer.stop();
+    }
 }
 
 QString SerialViewModel::activePortDescription() const
@@ -1162,7 +1180,7 @@ void SerialViewModel::onWorkerClosed(const QString &portName, const QString &rea
     emit connectedChanged();
     emit activePortChanged();
     emit savedSessionsChanged();
-    refreshPorts();
+    refreshPortsAsync(false);
 }
 
 void SerialViewModel::onWorkerError(const QString &message)

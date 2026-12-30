@@ -576,6 +576,39 @@ QString SerialLogModel::formattedLineAt(int row) const
     return formatFullLine(entry, m_viewMode, m_showTimestamp);
 }
 
+QString SerialLogModel::copyRangeText(int startRow, int endRow, bool plainDisplayOnly) const
+{
+    const int total = static_cast<int>(m_visibleIds.size());
+    if (total <= 0)
+        return QString();
+    int lo = qMax(0, qMin(startRow, endRow));
+    int hi = qMin(total - 1, qMax(startRow, endRow));
+    if (lo > hi)
+        return QString();
+    constexpr int kMaxCopyRows = 5000;
+    if (hi - lo + 1 > kMaxCopyRows)
+        hi = lo + kMaxCopyRows - 1;
+
+    QStringList lines;
+    lines.reserve(hi - lo + 1);
+    for (int i = lo; i <= hi; ++i) {
+        const int entryIdx = static_cast<int>(m_visibleIds[static_cast<size_t>(i)] - m_baseSeq);
+        if (entryIdx < 0 || entryIdx >= static_cast<int>(m_entries.size()))
+            continue;
+        const SerialLogEntry &entry = m_entries[static_cast<size_t>(entryIdx)];
+        if (plainDisplayOnly) {
+            const QString body = formatPayload(entry, m_viewMode);
+            if (m_showTimestamp && !entry.timestamp.isEmpty())
+                lines.append(entry.timestamp + QLatin1Char(' ') + body);
+            else
+                lines.append(body);
+        } else {
+            lines.append(formatFullLine(entry, m_viewMode, m_showTimestamp));
+        }
+    }
+    return lines.join(QLatin1Char('\n'));
+}
+
 QString SerialLogModel::allVisibleText(int maxLines) const
 {
     const int total = static_cast<int>(m_visibleIds.size());

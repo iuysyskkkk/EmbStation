@@ -853,11 +853,15 @@ void SftpClient::readerLoop(QString initialPassword)
     if (!hRead)
         return;
 
-    while (!m_closing.load()) {
+    // Keep draining hRead until EOF even while m_closing is true so ClosePseudoConsole()
+    // can always flush and return immediately without deadlocking the GUI thread.
+    while (true) {
         DWORD bytesRead = 0;
         const BOOL ok = ReadFile(hRead, buf, sizeof(buf), &bytesRead, nullptr);
         if (!ok || bytesRead == 0)
             break;
+        if (m_closing.load())
+            continue;
 
         const QByteArray norm = SshPtyTelemetrySource::normalizeConPtyChunk(
             QByteArray(buf, static_cast<int>(bytesRead)), &lastRow, &pendingEsc, &lineHasContent);

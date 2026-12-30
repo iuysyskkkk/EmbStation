@@ -547,7 +547,19 @@ void UsbHidTelemetrySource::runReader()
         return;
 
     QByteArray buf(qMax(64, m_inputReportLen), '\0');
+    QByteArray coalesced;
+    coalesced.reserve(65536);
+    ULONGLONG lastFlushMs = GetTickCount64();
+    constexpr int kMaxCoalescedBytes = 2 * 1024 * 1024;
     HANDLE waitHandles[2] = { readEvt, stopEvt };
+
+    auto flushCoalesced = [&]() {
+        if (!coalesced.isEmpty()) {
+            emit bytesReceived(coalesced);
+            coalesced.clear();
+            lastFlushMs = GetTickCount64();
+        }
+    };
 
     while (!m_stop.load()) {
         ResetEvent(readEvt);
@@ -559,13 +571,27 @@ void UsbHidTelemetrySource::runReader()
         if (!ok) {
             const DWORD err = GetLastError();
             if (err == ERROR_IO_PENDING) {
-                const DWORD w = WaitForMultipleObjects(2, waitHandles, FALSE, INFINITE);
-                if (w == WAIT_OBJECT_0 + 1 || m_stop.load()) {
+                const DWORD waitTimeout = coalesced.isEmpty() ? INFINITE : 16;
+                const DWORD w = WaitForMultipleObjects(2, waitHandles, FALSE, waitTimeout);
+                if (w == WAIT_TIMEOUT) {
+                    flushCoalesced();
+                    const DWORD w2 = WaitForMultipleObjects(2, waitHandles, FALSE, INFINITE);
+                    if (w2 == WAIT_OBJECT_0 + 1 || m_stop.load()) {
+                        CancelIoEx(h, &ov);
+                        DWORD dummy = 0;
+                        GetOverlappedResult(h, &ov, &dummy, TRUE);
+                        break;
+                    }
+                    if (w2 != WAIT_OBJECT_0)
+                        continue;
+                } else if (w == WAIT_OBJECT_0 + 1 || m_stop.load()) {
                     CancelIoEx(h, &ov);
+                    DWORD dummy = 0;
+                    GetOverlappedResult(h, &ov, &dummy, TRUE);
                     break;
-                }
-                if (w != WAIT_OBJECT_0)
+                } else if (w != WAIT_OBJECT_0) {
                     continue;
+                }
                 if (!GetOverlappedResult(h, &ov, &bytesRead, FALSE)) {
                     const DWORD ovErr = GetLastError();
                     if (!m_stop.load() && ovErr != ERROR_OPERATION_ABORTED) {
@@ -585,10 +611,17 @@ void UsbHidTelemetrySource::runReader()
             const QByteArray payload = extractInputPayload(
                 QByteArray(buf.constData(), static_cast<int>(bytesRead)),
                 m_stripReportId);
-            if (!payload.isEmpty())
-                emit bytesReceived(payload);
+            if (!payload.isEmpty()) {
+                if (coalesced.size() + payload.size() > kMaxCoalescedBytes)
+                    coalesced.remove(0, qMin(coalesced.size(), (coalesced.size() + payload.size()) - kMaxCoalescedBytes));
+                coalesced.append(payload);
+                const ULONGLONG nowMs = GetTickCount64();
+                if (coalesced.size() >= 16384 || (nowMs - lastFlushMs) >= 16)
+                    flushCoalesced();
+            }
         }
     }
+    flushCoalesced();
 
     CloseHandle(readEvt);
     if (m_connected.exchange(false))
@@ -953,6 +986,18 @@ void WinUsbTelemetrySource::runReader()
     const int chunkSize = qMax(4096, m_maxPacketSize * 64);
     QByteArray buf(chunkSize, Qt::Uninitialized);
     HANDLE waitHandles[2] = { readEvt, stopEvt };
+    constexpr int kMaxCoalescedBytes = 2 * 1024 * 1024;
+    QByteArray coalesced;
+    coalesced.reserve(65536);
+    ULONGLONG lastFlushMs = GetTickCount64();
+
+    auto flushCoalesced = [&]() {
+        if (!coalesced.isEmpty()) {
+            emit bytesReceived(coalesced);
+            coalesced.clear();
+            lastFlushMs = GetTickCount64();
+        }
+    };
 
     while (!m_stop.load()) {
         ResetEvent(readEvt);
@@ -971,13 +1016,33 @@ void WinUsbTelemetrySource::runReader()
         if (!ok) {
             const DWORD err = GetLastError();
             if (err == ERROR_IO_PENDING) {
-                const DWORD w = WaitForMultipleObjects(2, waitHandles, FALSE, INFINITE);
-                if (w == WAIT_OBJECT_0 + 1 || m_stop.load()) {
+                const DWORD waitMs = coalesced.isEmpty() ? INFINITE : 16;
+                const DWORD w = WaitForMultipleObjects(2, waitHandles, FALSE, waitMs);
+                if (w == WAIT_TIMEOUT) {
+                    flushCoalesced();
+                    const DWORD w2 = WaitForMultipleObjects(2, waitHandles, FALSE, INFINITE);
+                    if (w2 == WAIT_OBJECT_0 + 1 || m_stop.load()) {
+                        api.abortPipe(m_winUsbInterface, m_inPipeId);
+                        DWORD dummy = 0;
+                        if (api.getOverlapped)
+                            api.getOverlapped(m_winUsbInterface, &ov, &dummy, TRUE);
+                        else
+                            GetOverlappedResult(static_cast<HANDLE>(m_deviceHandle), &ov, &dummy, TRUE);
+                        break;
+                    }
+                    if (w2 != WAIT_OBJECT_0)
+                        continue;
+                } else if (w == WAIT_OBJECT_0 + 1 || m_stop.load()) {
                     api.abortPipe(m_winUsbInterface, m_inPipeId);
+                    DWORD dummy = 0;
+                    if (api.getOverlapped)
+                        api.getOverlapped(m_winUsbInterface, &ov, &dummy, TRUE);
+                    else
+                        GetOverlappedResult(static_cast<HANDLE>(m_deviceHandle), &ov, &dummy, TRUE);
                     break;
-                }
-                if (w != WAIT_OBJECT_0)
+                } else if (w != WAIT_OBJECT_0) {
                     continue;
+                }
                 DWORD ovBytes = 0;
                 const BOOL ovOk = api.getOverlapped
                                       ? api.getOverlapped(m_winUsbInterface, &ov, &ovBytes, FALSE)
@@ -988,12 +1053,15 @@ void WinUsbTelemetrySource::runReader()
                         emit errorOccurred(QStringLiteral("WinUSB disconnected: %1").arg(formatWin32Error(ovErr)));
                         break;
                     }
-                    if (ovErr == ERROR_SEM_TIMEOUT)
+                    if (ovErr == ERROR_SEM_TIMEOUT) {
+                        flushCoalesced();
                         continue;
+                    }
                     break;
                 }
                 transferred = ovBytes;
             } else if (err == ERROR_SEM_TIMEOUT) {
+                flushCoalesced();
                 continue;
             } else {
                 if (!m_stop.load() && err != ERROR_OPERATION_ABORTED)
@@ -1002,9 +1070,17 @@ void WinUsbTelemetrySource::runReader()
             }
         }
 
-        if (transferred > 0)
-            emit bytesReceived(QByteArray(buf.constData(), static_cast<int>(transferred)));
+        if (transferred > 0) {
+            const int n = static_cast<int>(transferred);
+            if (coalesced.size() + n > kMaxCoalescedBytes)
+                coalesced.remove(0, qMin(coalesced.size(), (coalesced.size() + n) - kMaxCoalescedBytes));
+            coalesced.append(buf.constData(), n);
+            const ULONGLONG nowMs = GetTickCount64();
+            if (coalesced.size() >= 65536 || (nowMs - lastFlushMs) >= 16)
+                flushCoalesced();
+        }
     }
+    flushCoalesced();
 
     CloseHandle(readEvt);
     if (m_connected.exchange(false))

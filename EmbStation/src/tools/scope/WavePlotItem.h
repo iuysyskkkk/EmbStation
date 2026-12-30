@@ -59,6 +59,7 @@ private:
     void scheduleDataRepaint();
     void scheduleInteractiveRepaint();
     void scheduleCrosshairRepaint();
+    bool canRenderNow() const;
     bool isLogicGroup() const;
     QRectF plotRect() const;
     void resolveYRange(double xMin, double xMax, double *outYMin, double *outYMax, bool allowSmoothUpdate = false) const;
@@ -106,6 +107,7 @@ private:
     double m_overlayLastYMin = 0.0;
     double m_overlayLastYMax = 0.0;
     bool m_overlayHasPainted = false;
+    QMetaObject::Connection m_windowExposedConn;
 };
 
 #endif // WAVEPLOTITEM_H

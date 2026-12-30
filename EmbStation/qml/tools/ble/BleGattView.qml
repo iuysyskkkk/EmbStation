@@ -167,9 +167,15 @@ Item {
         }
     }
 
+    onVisibleChanged: {
+        if (!visible && writePopup.opened)
+            writePopup.close()
+    }
+
     // ── Apple Write Modal ────────────────────────────────────
     Popup {
         id: writePopup
+        popupType: Popup.Item
         modal: true
         focus: true
         anchors.centerIn: parent

@@ -973,6 +973,7 @@ ApplicationWindow {
         sourceComponent: Component {
             Popup {
         id: settingsPopup
+        popupType: Popup.Item
         anchors.centerIn: Overlay.overlay
         width: 560
         height: Math.min(window.height - 60, 680)
@@ -1334,6 +1335,7 @@ ApplicationWindow {
         sourceComponent: Component {
             Popup {
         id: aboutPopup
+        popupType: Popup.Item
         anchors.centerIn: Overlay.overlay
         width: 400
         modal: true
@@ -1453,6 +1455,7 @@ ApplicationWindow {
         sourceComponent: Component {
             Popup {
         id: pluginPopup
+        popupType: Popup.Item
         anchors.centerIn: Overlay.overlay
         width: 660
         height: Math.min(window.height - 60, 620)
@@ -1852,6 +1855,7 @@ ApplicationWindow {
         sourceComponent: Component {
             Popup {
         id: mcpPopup
+        popupType: Popup.Item
         anchors.centerIn: Overlay.overlay
         width: Math.min(640, window.width - 48)
         height: Math.min(600, window.height - 64)
@@ -1860,6 +1864,8 @@ ApplicationWindow {
         padding: 20
 
         property string copyToast: ""
+
+        Overlay.modal: Rectangle { color: Qt.rgba(0, 0, 0, AppleTheme.dark ? 0.55 : 0.25) }
 
         background: Rectangle {
             radius: AppleTheme.radiusLg

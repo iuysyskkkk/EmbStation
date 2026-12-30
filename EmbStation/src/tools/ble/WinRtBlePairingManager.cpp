@@ -8,6 +8,7 @@
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <memory>
 #include <mutex>
 #include <thread>
 
@@ -155,6 +156,22 @@ struct ScopedRoMta {
     }
 };
 
+struct SharedPairingWaitState {
+    HANDLE event = nullptr;
+    std::atomic<AsyncStatus> status{ AsyncStatus::Started };
+
+    SharedPairingWaitState()
+        : event(CreateEventW(nullptr, TRUE, FALSE, nullptr))
+    {}
+    ~SharedPairingWaitState()
+    {
+        if (event) {
+            CloseHandle(event);
+            event = nullptr;
+        }
+    }
+};
+
 template <typename TResult, typename TOut>
 bool awaitAsyncOp(IAsyncOperation<TResult> *op,
                   TOut *outResult,
@@ -163,18 +180,16 @@ bool awaitAsyncOp(IAsyncOperation<TResult> *op,
 {
     if (!op)
         return false;
-    ScopedWinEvent done;
-    if (!done.handle)
+    auto state = std::make_shared<SharedPairingWaitState>();
+    if (!state->event)
         return false;
 
-    std::atomic<AsyncStatus> finalStatus{ AsyncStatus::Started };
-    HANDLE evtHandle = done.handle;
     auto cb = Callback<Implements<RuntimeClassFlags<ClassicCom>,
                                   IAsyncOperationCompletedHandler<TResult>,
                                   FtmBase>>(
-        [evtHandle, &finalStatus](IAsyncOperation<TResult> *, AsyncStatus status) -> HRESULT {
-            finalStatus.store(status);
-            SetEvent(evtHandle);
+        [state](IAsyncOperation<TResult> *, AsyncStatus status) -> HRESULT {
+            state->status.store(status);
+            SetEvent(state->event);
             return S_OK;
         });
 
@@ -184,7 +199,7 @@ bool awaitAsyncOp(IAsyncOperation<TResult> *op,
         return false;
     }
 
-    const DWORD waitRes = WaitForSingleObject(done.handle, timeoutMs);
+    const DWORD waitRes = WaitForSingleObject(state->event, timeoutMs);
     if (waitRes != WAIT_OBJECT_0) {
         ComPtr<IAsyncInfo> asyncInfo;
         if (SUCCEEDED(op->QueryInterface(IID_PPV_ARGS(&asyncInfo))) && asyncInfo)
@@ -193,7 +208,7 @@ bool awaitAsyncOp(IAsyncOperation<TResult> *op,
         return false;
     }
 
-    if (finalStatus.load() != AsyncStatus::Completed) {
+    if (state->status.load() != AsyncStatus::Completed) {
         ComPtr<IAsyncInfo> asyncInfo;
         HRESULT errHr = E_FAIL;
         if (SUCCEEDED(op->QueryInterface(IID_PPV_ARGS(&asyncInfo))) && asyncInfo)

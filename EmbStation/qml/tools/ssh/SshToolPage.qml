@@ -94,6 +94,7 @@ Page {
         property string lastSshAlias: ""
         property bool lastSshRememberPwd: false
         property bool lastShowTimestamp: false
+        property bool lastScrollOnSend: true
     }
 
     TextMetrics {
@@ -169,12 +170,19 @@ Page {
         programmaticScroll = false
     }
 
+    function jumpToLatestOnSend() {
+        if (!sshUiSettings.lastScrollOnSend) return
+        autoScrollLog = true
+        Qt.callLater(function() { scrollToBottom(true) })
+    }
+
     function pasteClipboardToTerminal() {
         if (!sshapp || !connected) return
         var clip = sshapp.readClipboardText()
         if (clip && clip !== "") {
             clip = clip.replace(/\r\n/g, "\r").replace(/\n/g, "\r")
             sshapp.sendRawTerminalInput(clip)
+            jumpToLatestOnSend()
         }
     }
 
@@ -221,11 +229,13 @@ Page {
         // Standard Ctrl+A..Z control characters (Ctrl+C, Ctrl+D, Ctrl+L, Ctrl+Z, Ctrl+R, etc.)
         if ((mods & Qt.ControlModifier) && !(mods & Qt.AltModifier) && key >= Qt.Key_A && key <= Qt.Key_Z) {
             sshapp.sendControlChar(key - Qt.Key_A + 1)
+            jumpToLatestOnSend()
             return true
         }
 
         if (key === Qt.Key_Return || key === Qt.Key_Enter) {
             sshapp.sendRawTerminalInput("\r")
+            jumpToLatestOnSend()
             return true
         }
         if (key === Qt.Key_Backspace) {
@@ -233,10 +243,12 @@ Page {
             if (terminalKeySink.preeditText && terminalKeySink.preeditText.length > 0)
                 return false
             sshapp.sendControlChar(127)
+            jumpToLatestOnSend()
             return true
         }
         if (key === Qt.Key_Tab || key === Qt.Key_Backtab) {
             sshapp.sendControlChar(9)
+            jumpToLatestOnSend()
             return true
         }
         if (key === Qt.Key_Escape) {
@@ -245,17 +257,18 @@ Page {
                 return true
             }
             sshapp.sendControlChar(27)
+            jumpToLatestOnSend()
             return true
         }
-        if (key === Qt.Key_Up)       { sshapp.sendRawTerminalInput("\x1b[A"); return true }
-        if (key === Qt.Key_Down)     { sshapp.sendRawTerminalInput("\x1b[B"); return true }
-        if (key === Qt.Key_Right)    { sshapp.sendRawTerminalInput("\x1b[C"); return true }
-        if (key === Qt.Key_Left)     { sshapp.sendRawTerminalInput("\x1b[D"); return true }
-        if (key === Qt.Key_Home)     { sshapp.sendRawTerminalInput("\x1b[H"); return true }
-        if (key === Qt.Key_End)      { sshapp.sendRawTerminalInput("\x1b[F"); return true }
-        if (key === Qt.Key_Delete)   { sshapp.sendRawTerminalInput("\x1b[3~"); return true }
-        if (key === Qt.Key_PageUp)   { sshapp.sendRawTerminalInput("\x1b[5~"); return true }
-        if (key === Qt.Key_PageDown) { sshapp.sendRawTerminalInput("\x1b[6~"); return true }
+        if (key === Qt.Key_Up)       { sshapp.sendRawTerminalInput("\x1b[A"); jumpToLatestOnSend(); return true }
+        if (key === Qt.Key_Down)     { sshapp.sendRawTerminalInput("\x1b[B"); jumpToLatestOnSend(); return true }
+        if (key === Qt.Key_Right)    { sshapp.sendRawTerminalInput("\x1b[C"); jumpToLatestOnSend(); return true }
+        if (key === Qt.Key_Left)     { sshapp.sendRawTerminalInput("\x1b[D"); jumpToLatestOnSend(); return true }
+        if (key === Qt.Key_Home)     { sshapp.sendRawTerminalInput("\x1b[H"); jumpToLatestOnSend(); return true }
+        if (key === Qt.Key_End)      { sshapp.sendRawTerminalInput("\x1b[F"); jumpToLatestOnSend(); return true }
+        if (key === Qt.Key_Delete)   { sshapp.sendRawTerminalInput("\x1b[3~"); jumpToLatestOnSend(); return true }
+        if (key === Qt.Key_PageUp)   { sshapp.sendRawTerminalInput("\x1b[5~"); jumpToLatestOnSend(); return true }
+        if (key === Qt.Key_PageDown) { sshapp.sendRawTerminalInput("\x1b[6~"); jumpToLatestOnSend(); return true }
 
         // Printable text & Windows IME commits are handled cleanly by terminalKeySink.onTextEdited
         return false
@@ -1213,6 +1226,19 @@ Page {
                             }
                         }
 
+                        AppleCheckBox {
+                            id: sshScrollOnSendCheck
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: qsTr("TX → Latest")
+                            checked: sshUiSettings.lastScrollOnSend
+                            ToolTip.visible: hovered
+                            ToolTip.text: qsTr("Automatically jump to the latest terminal output when sending input")
+                            onToggled: {
+                                sshUiSettings.lastScrollOnSend = checked
+                                focusTerminal()
+                            }
+                        }
+
                         Rectangle {
                             width: 1; height: 16
                             anchors.verticalCenter: parent.verticalCenter
@@ -1453,8 +1479,10 @@ Page {
                             activeFocusOnTab: true
                             inputMethodHints: Qt.ImhNoPredictiveText | Qt.ImhNoAutoUppercase
                             onTextEdited: {
-                                if (text.length > 0 && connected && sshapp)
+                                if (text.length > 0 && connected && sshapp) {
                                     sshapp.sendRawTerminalInput(text)
+                                    jumpToLatestOnSend()
+                                }
                                 text = ""
                             }
                             Keys.onPressed: function(event) {

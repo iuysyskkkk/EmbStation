@@ -122,6 +122,7 @@ Page {
         property int lastChecksumIdx: 0
         property string lastRxViewMode: "ASCII"
         property bool lastShowTimestamp: true
+        property bool lastScrollOnSend: true
         property int lastLoopMs: 200
         property bool lastDtr: true
         property bool lastRts: false
@@ -250,6 +251,12 @@ Page {
         }
     }
 
+    function jumpToLatestOnSend() {
+        if (!serialUiSettings.lastScrollOnSend) return
+        autoScrollLog = true
+        Qt.callLater(function() { scrollToBottom(true) })
+    }
+
     function sendCurrentPayload(addToHistory, clearAfter) {
         if (!serialapp || !connected) return
         if (!hexValid) {
@@ -261,6 +268,7 @@ Page {
         var ok = serialapp.sendText(payloadText, asHex,
                                     newlineCombo.currentText, checksumCombo.currentText)
         if (ok) {
+            jumpToLatestOnSend()
             if (addToHistory !== false && payloadText.trim() !== "")
                 recordSendHistory(payloadText, asHex)
             if (clearAfter) {
@@ -417,6 +425,7 @@ Page {
         var ok = serialapp.sendText(item.payload, !!item.asHex,
                                     newlineCombo.currentText, checksumCombo.currentText)
         if (ok) {
+            jumpToLatestOnSend()
             quickSendModel.setProperty(index, "hitCount", (item.hitCount || 0) + 1)
             saveQuickSends()
             setToast("Sent " + item.title, false)
@@ -1679,6 +1688,16 @@ Page {
                                     serialUiSettings.lastShowTimestamp = checked
                                 }
                             }
+                        }
+
+                        AppleCheckBox {
+                            id: scrollOnSendCheck
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: qsTr("TX → Latest")
+                            checked: serialUiSettings.lastScrollOnSend
+                            ToolTip.visible: hovered
+                            ToolTip.text: qsTr("Automatically jump to the latest log line when sending data")
+                            onToggled: serialUiSettings.lastScrollOnSend = checked
                         }
                     }
                 }

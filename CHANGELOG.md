@@ -2,6 +2,12 @@
 
 All notable changes to **EmbStation (Embedded Workstation)** are documented in this file.
 
+## [v4.12.2] - 2026-12-30
+
+### Features
+- **Optional "TX → Latest" Auto-Scroll on Send (`SerialToolPage`, `SshToolPage`)**:
+  - Added a persisted `TX → Latest` checkbox next to `Time` in both Serial/RTT and SSH log toolbars (enabled by default). When checked, sending any payload, Quick Send command, or SSH terminal input immediately re-enables auto-follow and jumps to the latest log line even if you were scrolled up reviewing history.
+
 ## [v4.12.1] - 2026-12-30
 
 ### Bug Fixes
